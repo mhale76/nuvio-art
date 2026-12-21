@@ -46,7 +46,6 @@ INTERVAL = int(os.environ.get("CHECK_INTERVAL", "900"))
 LISTEN_PORT = 8411
 REPORT_PATH = "/data/report.json"
 
-THIN_WARN = 350          # channels with a single stream before we grumble
 HORIZON_WARN_HOURS = 6   # guide data ahead of now
 
 _lock = threading.Lock()
@@ -57,6 +56,13 @@ def _get(url, headers=None, timeout=30):
     req = urllib.request.Request(url, headers=headers or {})
     with urllib.request.urlopen(req, timeout=timeout) as r:
         return r.read()
+
+
+def _items(parsed):
+    """Some Dispatcharr endpoints paginate, some return a bare list."""
+    if isinstance(parsed, dict):
+        return parsed.get("results", parsed)
+    return parsed
 
 
 def _post(url, payload, headers=None, timeout=30):
@@ -97,14 +103,12 @@ def check_profiles(tok):
         if p is not None:
             in_use[p] = in_use.get(p, 0) + 1
 
-    accounts = json.loads(_get(DISPATCHARR + "/api/m3u/accounts/", h))
-    accounts = accounts.get("results", accounts)
+    accounts = _items(json.loads(_get(DISPATCHARR + "/api/m3u/accounts/", h)))
     stuck = []
     for a in accounts:
         if not a.get("is_active"):
             continue
-        profs = json.loads(_get("%s/api/m3u/accounts/%s/profiles/" % (DISPATCHARR, a["id"]), h))
-        profs = profs.get("results", profs)
+        profs = _items(json.loads(_get("%s/api/m3u/accounts/%s/profiles/" % (DISPATCHARR, a["id"]), h)))
         for p in profs:
             if not p.get("is_active"):
                 continue
@@ -119,8 +123,7 @@ def check_profiles(tok):
 
 def check_channels(tok):
     h = {"Authorization": "Bearer " + tok}
-    chans = json.loads(_get(DISPATCHARR + "/api/channels/channels/?page_size=1000", h))
-    chans = chans.get("results", chans)
+    chans = _items(json.loads(_get(DISPATCHARR + "/api/channels/channels/?page_size=1000", h)))
     depth = {}
     empty = []
     for c in chans:
@@ -129,10 +132,11 @@ def check_channels(tok):
         if n == 0:
             empty.append(c.get("channel_number"))
     thin = depth.get(1, 0)
-    return {"ok": thin <= THIN_WARN and not empty,
+    return {"ok": not empty,
             "total": len(chans), "by_stream_count": depth,
             "single_stream": thin, "empty": sorted(x for x in empty if x is not None),
-            "note": "single-stream channels have no fallback; empty ones cannot play at all"}
+            "note": "single_stream is informational: those channels have no fallback. "
+                    "Only an empty stack is treated as a fault, because it cannot play at all."}
 
 
 def check_epg(tok):
@@ -149,8 +153,7 @@ def check_epg(tok):
         if latest is None or d > latest:
             latest = d
     hours = round((latest - now).total_seconds() / 3600, 1) if latest else -1
-    srcs = json.loads(_get(DISPATCHARR + "/api/epg/sources/", h))
-    srcs = srcs.get("results", srcs)
+    srcs = _items(json.loads(_get(DISPATCHARR + "/api/epg/sources/", h)))
     bad = [{"name": s.get("name"), "status": s.get("status")}
            for s in srcs if s.get("is_active", True) and s.get("status") not in ("success", None)]
     return {"ok": hours >= HORIZON_WARN_HOURS and not bad,
@@ -160,8 +163,7 @@ def check_epg(tok):
 
 def check_stale(tok):
     h = {"Authorization": "Bearer " + tok}
-    accounts = json.loads(_get(DISPATCHARR + "/api/m3u/accounts/", h))
-    accounts = accounts.get("results", accounts)
+    accounts = _items(json.loads(_get(DISPATCHARR + "/api/m3u/accounts/", h)))
     stale = []
     for a in accounts:
         for g in a.get("channel_groups") or []:
