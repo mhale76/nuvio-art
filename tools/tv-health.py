@@ -32,6 +32,7 @@ Settings come from the environment, so no credentials live in this file:
   DISPATCHARR_USER  required for the Dispatcharr checks
   DISPATCHARR_PASS  required for the Dispatcharr checks
   REWRITER_URL      default http://192.168.1.29:8410
+  IGNORE_EPG_SOURCES comma-separated source names that are idle by design
   CHECK_INTERVAL    seconds, default 900
 """
 import json, os, re, threading, time, urllib.error, urllib.request
@@ -47,6 +48,11 @@ LISTEN_PORT = 8411
 REPORT_PATH = "/data/report.json"
 
 HORIZON_WARN_HOURS = 6   # guide data ahead of now
+# Sources that are idle by design and must not be reported as faults.
+# "Dummy (4K intl)" carries no programmes at all; epg-freshness.py already
+# ignores the same source (noted 18 Nov).
+IGNORE_SOURCES = {n.strip() for n in
+                  os.environ.get("IGNORE_EPG_SOURCES", "Dummy (4K intl)").split(",") if n.strip()}
 
 _lock = threading.Lock()
 _report = {"at": None, "ok": None, "checks": {}}
@@ -155,7 +161,10 @@ def check_epg(tok):
     hours = round((latest - now).total_seconds() / 3600, 1) if latest else -1
     srcs = _items(json.loads(_get(DISPATCHARR + "/api/epg/sources/", h)))
     bad = [{"name": s.get("name"), "status": s.get("status")}
-           for s in srcs if s.get("is_active", True) and s.get("status") not in ("success", None)]
+           for s in srcs
+           if s.get("is_active", True)
+           and s.get("name") not in IGNORE_SOURCES
+           and s.get("status") not in ("success", None)]
     return {"ok": hours >= HORIZON_WARN_HOURS and not bad,
             "hours_ahead": hours, "programmes": len(stops), "failing_sources": bad,
             "note": "guide running dry usually means a stalled playout or a dead source"}
