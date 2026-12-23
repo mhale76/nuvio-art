@@ -18,6 +18,16 @@ to something that actually went wrong, not something that theoretically could.
                     guide running out, usually noticed when the telly says
                     "No Information".
 
+                    1.1.0: hours_ahead is the latest stop across the WHOLE
+                    merged guide, so a source with a week of data hides one
+                    that died. On 23 Dec the ErsatzTV source had not imported
+                    since 21 Dec, its refresh_interval was 0, the Plex Shows
+                    guide was empty on the telly, and this check reported 166
+                    hours ahead and ok. Status was "success" throughout: that
+                    field means the last import parsed, not that one happened.
+                    So each active source is now also judged on how long ago
+                    it actually landed.
+
   stale_streams     Renaming a Dispatcharr channel group orphaned 25 streams
                     against a 7-day deletion timer on 20 Dec.
 
@@ -160,14 +170,41 @@ def check_epg(tok):
             latest = d
     hours = round((latest - now).total_seconds() / 3600, 1) if latest else -1
     srcs = _items(json.loads(_get(DISPATCHARR + "/api/epg/sources/", h)))
+    active = [s for s in srcs
+              if s.get("is_active", True) and s.get("name") not in IGNORE_SOURCES]
     bad = [{"name": s.get("name"), "status": s.get("status")}
-           for s in srcs
-           if s.get("is_active", True)
-           and s.get("name") not in IGNORE_SOURCES
-           and s.get("status") not in ("success", None)]
-    return {"ok": hours >= HORIZON_WARN_HOURS and not bad,
-            "hours_ahead": hours, "programmes": len(stops), "failing_sources": bad,
-            "note": "guide running dry usually means a stalled playout or a dead source"}
+           for s in active if s.get("status") not in ("success", None)]
+    stale = []
+    for s in active:
+        up = s.get("updated_at")
+        iv = s.get("refresh_interval") or 0
+        # An interval of 0 means nothing auto-refreshes this source. Some are
+        # driven from elsewhere (Provider EPG rides the Xtream sync), so 0 is
+        # not a fault by itself; judge every source on when it last landed.
+        # The floor is 26 hours, not 48: ErsatzTV builds only two days of
+        # playout ahead, so a source fed from it runs the guide dry well
+        # inside two days. On 23 Dec the gap was 47 hours and the telly was
+        # already showing "No Information", which a 48-hour limit would miss.
+        limit = max(2 * iv, 26)
+        if not up:
+            stale.append({"name": s.get("name"), "age_hours": None,
+                          "limit_hours": limit, "refresh_interval": iv,
+                          "why": "never imported"})
+            continue
+        try:
+            t = datetime.strptime(up[:19], "%Y-%m-%dT%H:%M:%S").replace(tzinfo=timezone.utc)
+        except ValueError:
+            continue
+        age = round((now - t).total_seconds() / 3600, 1)
+        if age > limit:
+            stale.append({"name": s.get("name"), "age_hours": age,
+                          "limit_hours": limit, "refresh_interval": iv,
+                          "why": "no import within twice its refresh interval"})
+    return {"ok": hours >= HORIZON_WARN_HOURS and not bad and not stale,
+            "hours_ahead": hours, "programmes": len(stops),
+            "failing_sources": bad, "stale_sources": stale,
+            "note": "hours_ahead is the whole merged guide, so one healthy source "
+                    "hides a dead one; stale_sources is the check that catches that"}
 
 
 def check_stale(tok):
