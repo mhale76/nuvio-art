@@ -418,7 +418,7 @@
       '<button class="chip' + (D.season && D.season.n === x.n ? ' on' : '') + '" data-season="' + x.n + '">Series ' + x.n + '</button>').join('') + '</div><div id="eps">' + episodes() + '</div>';
     const shows = j.showings.slice(0, 8);
     if (shows.length) h += '<h2 class="dh">' + (t && t.kind === 'movie' ? 'Showing again' : 'Other showings') + '</h2><div class="shows">' + shows.map((x) =>
-      '<a class="show" href="#/prog/' + x.ch + '/' + x.s + '"><span class="mid"><b>' + dayLabel(x.s) + ', ' + hm(x.s) + '</b><span>' +
+      '<a class="showrow" href="#/prog/' + x.ch + '/' + x.s + '"><span class="mid"><b>' + dayLabel(x.s) + ', ' + hm(x.s) + '</b><span>' +
       esc((x.num == null ? '' : x.num + ' ') + x.name) + (x.ep || x.st ? ' &middot; ' + esc([x.ep, x.st].filter(Boolean).join(' ')) : '') + '</span></span>' +
       (x.s <= now ? '<span class="live">On now</span>' : '') + '</a>').join('') + '</div>';
     h += '<div class="credit">' + (t ? 'Details and artwork come from TMDB. This app uses the TMDB API but is not endorsed or certified by TMDB.'
