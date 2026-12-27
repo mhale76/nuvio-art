@@ -43,7 +43,7 @@ const os = require('os');
 const crypto = require('crypto');
 const { spawn } = require('child_process');
 
-const VERSION = '0.1.0';
+const VERSION = '0.2.0';
 const DISPATCHARR = (process.env.DISPATCHARR_URL || 'http://192.168.1.29:9191').replace(/\/$/, '');
 const PORT = parseInt(process.env.PORT || '8412', 10);
 const REFRESH_MS = parseInt(process.env.REFRESH_MINUTES || '30', 10) * 60000;
@@ -293,6 +293,11 @@ async function handle(req, res) {
     const c = state.byId.get(m[1]);
     const client = (url.searchParams.get('c') || '').replace(/[^\w-]/g, '').slice(0, 40);
     if (!c || !client) return json(res, 404, { error: 'unknown channel' });
+    // One client watches one channel: joining a new one leaves the old one
+    // straight away, so a quick channel change never holds two connections.
+    for (const other of [...sessions.values()]) {
+      if (other.ch !== c.id && other.viewers.delete(client) && !other.viewers.size) endSession(other, 'viewer changed channel');
+    }
     let sess = sessions.get(c.id);
     if (!sess) {
       if (sessions.size >= MAX_SESSIONS) return json(res, 503, { error: 'busy', detail: 'too many channels playing through Home TV' });

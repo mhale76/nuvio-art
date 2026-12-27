@@ -13,6 +13,7 @@
   const ICON = {
     back: '<svg aria-hidden="true" viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></svg>',
     star: '<svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 4l2.5 5.2 5.7.8-4.1 4 1 5.6L12 17l-5.1 2.6 1-5.6-4.1-4 5.7-.8z"/></svg>',
+    list: '<svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 6h16M4 12h10M4 18h13"/></svg>',
     full: '<svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg>'
   };
   const ACCENTS = [
@@ -174,24 +175,111 @@
   }
 
   // ---------- watch ----------
-  function stopPlay() {
+  // The player page is built once and then re-tuned in place, so changing
+  // channel does not drop out of full screen.
+  const W = { group: '', open: false, hide: 0, bannerT: 0, touch: null };
+  function endSession() {
     const p = S.play; S.play = null;
     if (!p) return;
     clearInterval(p.timer);
     if (p.hls) { try { p.hls.destroy(); } catch (e) { /* gone */ } }
     if (p.session) navigator.sendBeacon('/api/stop?s=' + p.session + '&c=' + cid);
   }
-  async function watch(id) {
-    const c = byId(id);
-    if (!c) { view.innerHTML = '<div class="page">' + (emptyState() || '<div class="msg">That channel is not in the line-up.</div>') + '</div>'; return; }
-    S.last = id; store.set('last', id);
-    view.innerHTML = '<div class="watch"><div class="stage" id="stage"><a class="back" href="#/home" aria-label="Back">' + ICON.back + '</a>' +
-      '<video id="v" playsinline controls></video><div class="over" id="over">Starting ' + esc(c.name) + '</div></div>' +
+  function stopPlay() { endSession(); W.open = false; clearTimeout(W.hide); clearTimeout(W.bannerT); }
+  const curId = () => { const m = /^#\/watch\/([\w-]+)/.exec(location.hash); return m ? m[1] : ''; };
+  const inFull = () => !!document.fullscreenElement && document.fullscreenElement.id === 'stage';
+  function poke() {
+    const st = document.getElementById('stage'); if (!st) return;
+    st.classList.add('show'); clearTimeout(W.hide);
+    W.hide = setTimeout(() => { const el = document.getElementById('stage'); if (el && !W.open) el.classList.remove('show'); }, 4000);
+  }
+  function listChannels() {
+    if (W.group === '__fav') return S.favs.map(byId).filter(Boolean);
+    return S.channels.filter((c) => c.group === W.group);
+  }
+  function renderList() {
+    const box = document.getElementById('chlist'); if (!box) return;
+    const cur = curId();
+    const tabs = groups().map((g) => [g, g]).concat(S.favs.length ? [['__fav', 'Favourites']] : []);
+    box.innerHTML = '<div class="clhead"><h2>Channels</h2><button class="rb" data-listclose aria-label="Close channel list">&times;</button></div>' +
+      '<div class="cltabs">' + tabs.map((t) => '<button class="chip' + (W.group === t[0] ? ' on' : '') + '" data-lg="' + esc(t[0]) + '">' + esc(t[1]) + '</button>').join('') + '</div>' +
+      '<div class="clrows">' + (listChannels().map((c) =>
+        '<button class="clrow' + (c.id === cur ? ' on' : '') + '" data-tune="' + c.id + '"' + (c.id === cur ? ' aria-current="true"' : '') + '>' +
+        '<span class="num">' + esc(c.num == null ? '' : c.num) + '</span><span class="mid"><b>' + esc(c.name) + '</b>' +
+        '<span>' + esc(c.now ? c.now.t : 'No information') + '</span>' +
+        (c.next ? '<span class="nx">' + hm(c.next.s) + ' ' + esc(c.next.t) + '</span>' : '') + '</span></button>').join('') ||
+        '<div class="clempty">No channels here yet.</div>') + '</div>';
+    const on = box.querySelector('.clrow.on'); if (on) on.scrollIntoView({ block: 'center' });
+    const tab = box.querySelector('.cltabs .on'); if (tab) tab.scrollIntoView({ inline: 'center', block: 'nearest' });
+  }
+  function setList(open) {
+    const box = document.getElementById('chlist'), scrim = document.getElementById('scrim');
+    if (!box) return;
+    W.open = open;
+    if (open) {
+      const c = byId(curId());
+      if (c && !listChannels().some((x) => x.id === c.id)) W.group = c.group;
+      renderList();
+    }
+    box.classList.toggle('open', open); box.setAttribute('aria-hidden', String(!open));
+    const st = document.getElementById('stage'); if (st) st.classList.toggle('listopen', open);
+    if (scrim) scrim.hidden = !open;
+    poke();
+  }
+  function go(id) { if (id && id !== curId()) location.replace('#/watch/' + id); }
+  function zap(dir) {
+    const c = byId(curId()); if (!c) return;
+    if (!listChannels().some((x) => x.id === c.id)) W.group = c.group;
+    const list = listChannels(); const i = list.findIndex((x) => x.id === c.id);
+    if (list.length > 1) go(list[(i + dir + list.length) % list.length].id);
+  }
+  function banner(c) {
+    const b = document.getElementById('banner'); if (!b) return;
+    b.innerHTML = '<span class="num">' + esc(c.num == null ? '' : c.num) + '</span><span><b>' + esc(c.name) + '</b>' + (c.now ? '<span>' + esc(c.now.t) + '</span>' : '') + '</span>';
+    b.classList.add('show'); clearTimeout(W.bannerT);
+    W.bannerT = setTimeout(() => { const el = document.getElementById('banner'); if (el) el.classList.remove('show'); }, 3500);
+  }
+  function watchShell() {
+    view.innerHTML = '<div class="watch"><div class="stage show" id="stage"><video id="v" playsinline controls></video>' +
+      '<div class="over" id="over"></div>' +
+      '<div class="hud"><a class="rb" href="#/home" aria-label="Back">' + ICON.back + '</a>' +
+      '<button class="rb wide" data-list>' + ICON.list + 'Channels</button><span style="flex:1"></span>' +
+      '<button class="rb" data-full aria-label="Full screen">' + ICON.full + '</button></div>' +
+      '<div class="banner" id="banner"></div><div class="scrim" id="scrim" data-listclose hidden></div>' +
+      '<aside class="chlist" id="chlist" aria-label="Channels" aria-hidden="true"></aside></div>' +
       '<div class="page winfo" id="info"></div></div>';
-    const play = S.play = { id, session: '', hls: null, timer: 0 };
+    const st = document.getElementById('stage');
+    W.open = false; W.group = '';
+    ['pointermove', 'pointerdown'].forEach((t) => st.addEventListener(t, poke, { passive: true }));
+    st.addEventListener('touchstart', (ev) => {
+      const t = ev.touches[0];
+      W.touch = ev.touches.length === 1 && !ev.target.closest('.chlist,.hud') ? { x: t.clientX, y: t.clientY } : null;
+    }, { passive: true });
+    st.addEventListener('touchend', (ev) => {
+      if (!W.touch || !inFull()) { W.touch = null; return; }
+      const t = ev.changedTouches[0], dx = t.clientX - W.touch.x, dy = t.clientY - W.touch.y; W.touch = null;
+      if (Math.abs(dy) > 70 && Math.abs(dy) > 2 * Math.abs(dx)) zap(dy < 0 ? 1 : -1);
+      else if (dx > 70 && Math.abs(dx) > 2 * Math.abs(dy)) setList(true);
+    }, { passive: true });
+    st.addEventListener('fullscreenchange', () => {
+      if (inFull() && screen.orientation && screen.orientation.lock) screen.orientation.lock('landscape').catch(() => {});
+      poke();
+    });
+    poke();
+  }
+  async function tune(id) {
+    endSession();
     const over = document.getElementById('over'), v = document.getElementById('v');
-    const fail = (title, detail) => { if (S.play === play) over.innerHTML = '<b>' + esc(title) + '</b><span style="font-size:13px">' + esc(detail) + '</span><button class="btn" data-retry>Try again</button>'; };
-    info(c);
+    const c = byId(id);
+    over.hidden = false;
+    if (!c) { over.textContent = S.loaded ? 'That channel is not in the line-up.' : 'Loading channels'; return; }
+    S.last = id; store.set('last', id);
+    if (!W.group) W.group = c.group;
+    const play = S.play = { id, session: '', hls: null, timer: 0 };
+    over.textContent = 'Starting ' + c.name;
+    try { v.pause(); v.removeAttribute('src'); v.load(); } catch (e) { /* nothing loaded */ }
+    const fail = (title, detail) => { if (S.play === play) { over.hidden = false; over.innerHTML = '<b>' + esc(title) + '</b><span style="font-size:13px">' + esc(detail) + '</span><button class="btn" data-retry>Try again</button>'; } };
+    banner(c); info(c); if (W.open) renderList();
     play.timer = setInterval(() => { if (S.play === play) info(c); }, 60000);
     let j;
     try { j = await api('/api/play/' + id + '?c=' + cid); } catch (e) {
@@ -200,12 +288,12 @@
     }
     if (S.play !== play) { navigator.sendBeacon('/api/stop?s=' + j.session + '&c=' + cid); return; }
     play.session = j.session;
-    const start = () => v.play().then(() => { over.remove(); }).catch(() => {
-      over.innerHTML = '<button class="btn" data-tap>Tap to play</button>';
-    });
+    const start = () => { if (S.play !== play) return; v.play().then(() => { over.hidden = true; }).catch(() => {
+      over.hidden = false; over.innerHTML = '<button class="btn" data-tap>Tap to play</button>';
+    }); };
     if (window.Hls && window.Hls.isSupported()) {
       play.hls = new window.Hls({ liveSyncDurationCount: 3, lowLatencyMode: false });
-      play.hls.on(window.Hls.Events.ERROR, (ev, d) => { if (d.fatal) fail('Playback stopped', d.details || 'The stream ended. A TV may have needed the connection.'); });
+      play.hls.on(window.Hls.Events.ERROR, (ev, d) => { if (d.fatal) fail('Playback stopped', 'The stream ended. A TV may have needed the connection.'); });
       play.hls.loadSource(j.url); play.hls.attachMedia(v);
       play.hls.on(window.Hls.Events.MANIFEST_PARSED, start);
     } else if (v.canPlayType('application/vnd.apple.mpegurl')) {
@@ -258,29 +346,40 @@
   function route() {
     const parts = location.hash.replace(/^#\/?/, '').split('/');
     const name = parts[0] || 'home';
-    if (name !== 'watch') stopPlay(); else if (S.play && S.play.id !== parts[1]) stopPlay();
+    if (name !== 'watch') stopPlay();
     document.querySelectorAll('.tabs a').forEach((a) => a.classList.toggle('on', a.dataset.tab === name));
     if (name === 'guide') guide();
-    else if (name === 'watch') { if (!S.play) watch(parts[1]); }
+    else if (name === 'watch') { if (!document.getElementById('stage')) watchShell(); if (!S.play || S.play.id !== parts[1]) tune(parts[1]); }
     else if (name === 'settings') settings();
     else if (name === 'search') search();
     else home();
-    if (name !== 'watch' || !S.play) view.scrollTop = 0;
+    if (name !== 'watch') view.scrollTop = 0;
   }
   view.addEventListener('click', (ev) => {
-    const t = ev.target.closest('[data-group],[data-shift],[data-ch],[data-close],[data-retry],[data-tap],[data-fav],[data-full],[data-th],[data-accent]');
+    const t = ev.target.closest('[data-list],[data-listclose],[data-tune],[data-lg],[data-group],[data-shift],[data-ch],[data-close],[data-retry],[data-tap],[data-fav],[data-full],[data-th],[data-accent]');
     if (!t) return;
     const d = t.dataset;
-    if ('group' in d) { S.group = d.group; store.set('group', S.group); route(); }
+    if ('list' in d) setList(!W.open);
+    else if ('listclose' in d) setList(false);
+    else if ('tune' in d) { setList(false); go(d.tune); }
+    else if ('lg' in d) { W.group = d.lg; renderList(); }
+    else if ('group' in d) { S.group = d.group; store.set('group', S.group); route(); }
     else if ('shift' in d) { G.start = +d.shift ? G.start + d.shift * 3600000 : 0; guide(); }
     else if ('ch' in d) pick(d.ch, +d.s);
     else if ('close' in d) document.getElementById('sheet').innerHTML = '';
-    else if ('retry' in d) { const id = S.play && S.play.id; stopPlay(); if (id) watch(id); }
-    else if ('tap' in d) { const v = document.getElementById('v'); v.play().then(() => { const o = document.getElementById('over'); if (o) o.remove(); }).catch(() => {}); }
+    else if ('retry' in d) { const id = S.play && S.play.id; if (id) tune(id); }
+    else if ('tap' in d) { const v = document.getElementById('v'); v.play().then(() => { document.getElementById('over').hidden = true; }).catch(() => {}); }
     else if ('fav' in d) { toggleFav(d.fav); const c = byId(d.fav); if (c) info(c); }
-    else if ('full' in d) { const st = document.getElementById('stage'); const v = document.getElementById('v'); if (st.requestFullscreen) st.requestFullscreen(); else if (v.webkitEnterFullscreen) v.webkitEnterFullscreen(); }
+    else if ('full' in d) { const st = document.getElementById('stage'); const v = document.getElementById('v'); if (inFull()) document.exitFullscreen(); else if (st.requestFullscreen) st.requestFullscreen().catch(() => {}); else if (v.webkitEnterFullscreen) v.webkitEnterFullscreen(); }
     else if ('th' in d) { store.set('theme', d.th); applyLook(); settings(); }
     else if ('accent' in d) { store.set('accent', d.accent); applyLook(); settings(); }
+  });
+  window.addEventListener('keydown', (ev) => {
+    if (!document.getElementById('stage') || ev.target.closest('input')) return;
+    if (ev.key === 'c' || ev.key === 'C') setList(!W.open);
+    else if (ev.key === 'Escape' && W.open && !inFull()) setList(false);
+    else if (ev.key === 'PageUp') zap(-1);
+    else if (ev.key === 'PageDown') zap(1);
   });
   window.addEventListener('hashchange', route);
   window.addEventListener('pagehide', stopPlay);
@@ -288,6 +387,7 @@
     await loadChannels();
     const name = location.hash.replace(/^#\/?/, '').split('/')[0] || 'home';
     if (name === 'home' && view.scrollTop < 40) home();
+    if (name === 'watch' && W.open) renderList();
   }, 60000);
 
   applyLook();

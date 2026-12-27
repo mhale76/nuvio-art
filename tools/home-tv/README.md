@@ -17,8 +17,14 @@ browser on the home network. Stage 1 of the plan in the project doc
   Dispatcharr refuses the stream because the connections are in use, the player
   says so.
 
-Not in stage 1: programme pages with TMDB data, the slide-out channel list,
-dropping a phone when a TV needs the connection.
+Added in 0.2.0: a slide-out channel list on the player. It opens on the group of
+the channel being watched, has a group switcher, and shows now and next. In full
+screen, swipe up or down to change channel and swipe right to open the list. On a
+keyboard, C toggles the list and Page Up and Page Down change channel. Changing
+channel releases the old stream at once.
+
+Not built yet: programme pages with TMDB data, dropping a phone when a TV needs
+the connection.
 
 ## Files
 
