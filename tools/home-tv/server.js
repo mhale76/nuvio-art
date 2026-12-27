@@ -45,6 +45,7 @@
      /api/play/<id>?c=<client>   start (or join) playback, returns the HLS url
      /api/stop?s=<session>&c=<client>   leave playback
      /hls/<session>/<client>/<file>     playlist and segments
+     /api/search?q=                     programmes in the whole guide, by title
      /logo/<id>              channel logo, fetched once and cached
      /api/programme?ch=<id>&s=<start>   one programme: guide data, other showings,
                              and TMDB details when a key is set and the title matches
@@ -59,7 +60,7 @@ const os = require('os');
 const crypto = require('crypto');
 const { spawn } = require('child_process');
 
-const VERSION = '0.7.0';
+const VERSION = '0.8.0';
 const DISPATCHARR = (process.env.DISPATCHARR_URL || 'http://192.168.1.29:9191').replace(/\/$/, '');
 const PORT = parseInt(process.env.PORT || '8412', 10);
 const REFRESH_MS = parseInt(process.env.REFRESH_MINUTES || '30', 10) * 60000;
@@ -703,6 +704,25 @@ async function handle(req, res) {
     if (t && t.kind === 'tv') eps = await season(t.id, ep ? ep.s : (t.seasons[0] || { n: 1 }).n);
     return json(res, 200, { now, img: TMDB_IMG, channel: { id: c.id, num: c.num, name: c.name }, prog: pr,
       ep, tmdb: t, season: eps, showings: shows, tmdbStatus: !TMDB_KEY ? 'key not set' : tmdbState.error || 'ok' });
+  }
+
+  // Programmes anywhere in the guide whose title contains the words asked for. One row per
+  // title: its next showing, and how many showings there are in all.
+  if (p === '/api/search') {
+    const q = norm(url.searchParams.get('q') || '');
+    if (q.length < 2) return json(res, 200, { now, total: 0, progs: [] });
+    const out = [];
+    for (const [k, arr] of titles) {
+      const at = k.indexOf(q);
+      if (at < 0) continue;
+      const up = arr.filter((x) => x.p.e > now).sort((a, b) => a.p.s - b.p.s);
+      if (!up.length) continue;
+      const f = up[0];
+      out.push({ t: f.p.t, ch: f.c.id, num: f.c.num, name: f.c.name, s: f.p.s, e: f.p.e, n: up.length,
+        on: f.p.s <= now, rank: at === 0 ? 0 : k.indexOf(' ' + q) >= 0 ? 1 : 2 });
+    }
+    out.sort((a, b) => (b.on - a.on) || (a.rank - b.rank) || (a.s - b.s));
+    return json(res, 200, { now, total: out.length, progs: out.slice(0, 40) });
   }
 
   if (p === '/api/season') {

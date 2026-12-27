@@ -95,8 +95,9 @@
     const last = byId(S.last);
     const favs = S.favs.map(byId).filter(Boolean);
     const date = new Date(S.now).toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long' });
-    let h = '<div class="page"><div class="top"><div><div class="mu" style="font-size:13px">' + esc(date) + ', ' + hm(S.now) + '</div><h1>On now</h1></div></div>';
+    let h = '<div class="page homep"><div class="top"><div><div class="mu" style="font-size:13px">' + esc(date) + ', ' + hm(S.now) + '</div><h1>On now</h1></div></div>';
     h += emptyState();
+    h += '<div class="hometop">';
     if (last) {
       const p = last.now;
       h += '<a class="hero" href="#/watch/' + last.id + '"><span class="mu" style="font-size:12px">Carry on watching: ' + esc((last.num == null ? '' : last.num + ' ') + last.name) + '</span>' +
@@ -104,26 +105,45 @@
         (p ? '<div class="span"><span>' + hm(p.s) + '</span><span class="bar"><i style="width:' + pct(p, S.now).toFixed(0) + '%"></i></span><span>' + hm(p.e) + '</span></div>' : '') + '</a>';
     }
     if (favs.length) {
-      h += '<div class="sec"><h2>Favourites</h2></div><div class="favs">' + favs.map((c) =>
-        '<a class="fav" href="#/watch/' + c.id + '"><b>' + esc(c.num == null ? '' : c.num) + '</b><span>' + esc(c.name) + '</span></a>').join('') + '</div>';
+      h += '<div class="favblock"><div class="sec"><h2>Favourites</h2></div><div class="favs">' + favs.map((c) =>
+        '<a class="fav" href="#/watch/' + c.id + '"><b>' + esc(c.num == null ? '' : c.num) + '</b><span>' + esc(c.name) + '</span></a>').join('') + '</div></div>';
     }
+    h += '</div>';
     h += '<div class="sec"><h2>Channels</h2><span class="mu" style="font-size:13px">' + shown().length + '</span></div>' + chips();
     h += '<div class="rows">' + shown().map(row).join('') + '</div></div>';
     view.innerHTML = h;
   }
 
   // ---------- search ----------
+  // Channels are matched here; programmes are matched by the server across the whole guide.
+  const Q = { s: '', seq: 0, timer: 0 };
   function search() {
-    view.innerHTML = '<div class="page"><div class="top"><h1>Search</h1></div>' +
-      '<label class="mu" for="q" style="display:block;margin-bottom:8px;font-size:13px">Channel or programme on now</label>' +
-      '<input class="find" id="q" type="search" autocomplete="off"><div class="rows" id="hits"></div></div>';
+    view.innerHTML = '<div class="page searchp"><div class="top"><h1>Search</h1></div>' +
+      '<label class="mu" for="q" style="display:block;margin-bottom:8px;font-size:13px">A channel, or any programme in the guide</label>' +
+      '<input class="find" id="q" type="search" autocomplete="off"><div id="hits"></div></div>';
     const q = document.getElementById('q'), hits = document.getElementById('hits');
-    q.addEventListener('input', () => {
-      const s = q.value.trim().toLowerCase();
-      hits.innerHTML = s.length < 2 ? '' : S.channels.filter((c) =>
-        c.name.toLowerCase().includes(s) || String(c.num) === s || (c.now && c.now.t.toLowerCase().includes(s)) ||
-        (c.next && c.next.t.toLowerCase().includes(s))).slice(0, 60).map(row).join('') || '<div class="msg mu">Nothing found</div>';
-    });
+    const hit = (x, now) => '<a class="showrow" href="#/prog/' + x.ch + '/' + x.s + '"><span class="mid"><b>' + esc(x.t) + '</b><span>' +
+      (x.on ? 'Until ' + hm(x.e) : dayLabel(x.s) + ', ' + hm(x.s)) + ' &middot; ' + esc((x.num == null ? '' : x.num + ' ') + x.name) +
+      (x.n > 1 ? ' &middot; ' + (x.n - 1) + ' more showing' + (x.n > 2 ? 's' : '') : '') + '</span></span>' + (x.on ? '<span class="live">On now</span>' : '') + '</a>';
+    const run = () => {
+      const text = Q.s = q.value.trim(), low = text.toLowerCase();
+      clearTimeout(Q.timer);
+      const my = ++Q.seq;
+      if (text.length < 2) { hits.innerHTML = ''; return; }
+      const chans = S.channels.filter((c) => c.name.toLowerCase().includes(low) || String(c.num) === low).slice(0, 24);
+      const draw = (j) => {
+        if (my !== Q.seq || !document.getElementById('hits')) return;
+        let h = chans.length ? '<div class="sec"><h2>Channels</h2><span class="mu" style="font-size:13px">' + chans.length + '</span></div><div class="rows">' + chans.map(row).join('') + '</div>' : '';
+        if (j === null) h += '<div class="msg mu">Searching the guide</div>';
+        else if (j.progs.length) h += '<div class="sec"><h2>Programmes</h2><span class="mu" style="font-size:13px">' + (j.total > j.progs.length ? 'first ' + j.progs.length + ' of ' + j.total : j.total) + '</span></div><div class="shows hits">' + j.progs.map((x) => hit(x, j.now)).join('') + '</div>';
+        else if (!chans.length) h += '<div class="msg mu">Nothing found</div>';
+        hits.innerHTML = h;
+      };
+      draw(null);
+      Q.timer = setTimeout(() => { api('/api/search?q=' + encodeURIComponent(text)).then(draw).catch(() => draw({ progs: [], total: 0 })); }, 250);
+    };
+    q.addEventListener('input', run);
+    if (Q.s) { q.value = Q.s; run(); }   // coming back from a details page: the search is still there
     q.focus();
   }
 
@@ -163,7 +183,7 @@
     if (now >= G.start && now < j.end) grid.scrollLeft = Math.max(0, x(now) - chw - 40);
   }
   // Keep the mini player clear of the Guide's quick sheet.
-  function lift(px) { document.getElementById('player').style.setProperty('--lift', (px || 0) + 'px'); }
+  function lift(px) { document.getElementById('player').style.setProperty('--lift', (window.innerWidth >= 1100 ? 0 : px || 0) + 'px'); }   // on wide screens the sheet is a side panel
   async function pick(chId, s) {
     const c = byId(chId), sheet = document.getElementById('sheet');
     if (!c || !sheet) return;
@@ -558,7 +578,7 @@
     let h = '<div class="detail"><div class="dhero' + (hero ? '' : ' none') + '">' + (hero ? '<img src="' + esc(hero) + '" alt="">' : '') +
       '<button class="rb dback" data-back aria-label="Back">' + ICON.back + '</button>' +
       '<button class="rb dfav star' + (isFav(c.id) ? ' on' : '') + '" data-dfav="' + c.id + '" aria-label="Favourite channel" aria-pressed="' + isFav(c.id) + '">' + ICON.star + '</button></div>' +
-      '<div class="page dbody"><h1>' + esc(t ? t.title : p.t) + '</h1><div class="dmeta">' + meta.map((m) => (m.startsWith('<span') ? m : '<span>' + m + '</span>')).join('') + '</div>';
+      '<div class="page dbody"><div class="dmain"><h1>' + esc(t ? t.title : p.t) + '</h1><div class="dmeta">' + meta.map((m) => (m.startsWith('<span') ? m : '<span>' + m + '</span>')).join('') + '</div>';
     h += '<div class="card dnow">' + (on ? '<span class="live">On now</span> <span class="mu">' + esc((c.num == null ? '' : c.num + ' ') + c.name) + ', ' + minsLeft(p, now) + ' min left</span>' +
         '<div class="span" style="margin-top:8px"><span>' + hm(p.s) + '</span><span class="bar"><i style="width:' + pct(p, now).toFixed(0) + '%"></i></span><span>' + hm(p.e) + '</span></div>'
       : '<b>' + dayLabel(p.s) + ', ' + hm(p.s) + ' to ' + hm(p.e) + '</b><div class="mu" style="font-size:12px;margin-top:2px">' + esc((c.num == null ? '' : c.num + ' ') + c.name) + (p.e <= now ? ', already shown' : '') + '</div>') + '</div>';
@@ -575,17 +595,21 @@
           '<b>' + esc(x.n) + '</b><span>' + esc(x.r) + '</span></div>';
       }).join('') + '</div>';
     }
-    if (t && t.kind === 'tv' && t.seasons.length) h += '<h2 class="dh">Episodes</h2><div class="chips dseasons">' + t.seasons.map((x) =>
+    h += '</div>';
+    let side = '';
+    if (t && t.kind === 'tv' && t.seasons.length) side += '<h2 class="dh">Episodes</h2><div class="chips dseasons">' + t.seasons.map((x) =>
       '<button class="chip' + (D.season && D.season.n === x.n ? ' on' : '') + '" data-season="' + x.n + '">Series ' + x.n + '</button>').join('') + '</div><div id="eps">' + episodes() + '</div>';
     const shows = j.showings.slice(0, 8);
-    if (shows.length) h += '<h2 class="dh">' + (t && t.kind === 'movie' ? 'Showing again' : 'Other showings') + '</h2><div class="shows">' + shows.map((x) =>
+    if (shows.length) side += '<h2 class="dh">' + (t && t.kind === 'movie' ? 'Showing again' : 'Other showings') + '</h2><div class="shows">' + shows.map((x) =>
       '<a class="showrow" href="#/prog/' + x.ch + '/' + x.s + '"><span class="mid"><b>' + dayLabel(x.s) + ', ' + hm(x.s) + '</b><span>' +
       esc((x.num == null ? '' : x.num + ' ') + x.name) + (x.ep || x.st ? ' &middot; ' + esc([x.ep, x.st].filter(Boolean).join(' ')) : '') + '</span></span>' +
       (x.s <= now ? '<span class="live">On now</span>' : '') + '</a>').join('') + '</div>';
+    if (side) h += '<div class="dside">' + side + '</div>';
     h += '<div class="credit">' + (t ? 'Details and artwork come from TMDB. This app uses the TMDB API but is not endorsed or certified by TMDB.'
       : j.tmdbStatus === 'key not set' ? 'Guide details only. Add a TMDB key to the app for cast and artwork.'
       : j.tmdbStatus !== 'ok' ? 'Guide details only. TMDB: ' + esc(j.tmdbStatus) + '.' : 'Guide details only. No match was found on TMDB.') + '</div></div></div>';
     view.innerHTML = h;
+    if (!side) view.querySelector('.dbody').classList.add('solo');
   }
   function episodes() {
     const j = D.j, se = D.season, now = Date.now();

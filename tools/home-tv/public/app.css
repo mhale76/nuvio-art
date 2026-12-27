@@ -263,6 +263,17 @@ a.next { color: inherit; }
   .tabs a { flex: 0 0 44px; flex-direction: row; justify-content: flex-start; gap: 10px; padding: 0 12px; border-radius: 12px; font-size: 14px; }
   .tabs a.on { background: var(--acc); color: var(--on-acc); }
   .page { max-width: 980px; }
+  /* Home: a wide page, with channels in columns and favourites beside the carry-on card */
+  .homep { max-width: 1400px; padding: 24px 32px 32px; }
+  .hometop { display: grid; grid-template-columns: minmax(320px, 460px) minmax(0, 1fr); gap: 0 32px; align-items: start; }
+  .hometop > :only-child { grid-column: 1 / -1; }
+  .favblock .sec { margin-top: 0; }
+  .favs { flex-wrap: wrap; overflow: visible; margin: 0; padding: 0; }
+  .fav { width: 112px; height: 72px; }
+  .homep .rows, .searchp .rows { display: grid; grid-template-columns: repeat(auto-fill, minmax(340px, 1fr)); column-gap: 32px; }
+  .homep .chips { flex-wrap: wrap; overflow: visible; margin: 0; padding: 0 0 4px; }
+  .searchp { max-width: 1100px; }
+  .hits { display: grid; grid-template-columns: repeat(auto-fill, minmax(340px, 1fr)); gap: 8px 16px; }
   .content.watching { display: grid; grid-template-columns: minmax(0, 1.7fr) minmax(300px, 1fr); align-items: start; }
   .content.watching main { height: 100%; }
   .player.full .stage { max-height: 100dvh; }
@@ -275,5 +286,20 @@ a.next { color: inherit; }
   .player.mini { right: 16px; bottom: calc(16px + var(--lift, 0px)); width: 340px; }
   .dhero { max-height: 420px; }
   .detail .page { max-width: 760px; }
+  .dwatch { width: auto; min-width: 260px; padding: 0 28px; }
 }
 @media (prefers-reduced-motion: no-preference) { .bar > i { transition: width 0.4s; } }
+
+/* Laptops and wide tablets: details in two columns, and the Guide's quick sheet as a side panel */
+@media (min-width: 1100px) {
+  .detail .dbody { max-width: 1280px; padding: 8px 32px 32px; display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(340px, 1fr); column-gap: 48px; align-items: start; }
+  .detail .dbody.solo { max-width: 820px; display: block; }
+  .dbody .credit { grid-column: 1 / -1; }
+  .dside > .dh:first-child { margin-top: 6px; }
+  .dhero { max-height: 380px; }
+  .gpage { display: grid; grid-template-columns: minmax(0, 1fr) auto; grid-template-rows: auto minmax(0, 1fr); }
+  .ghead { grid-column: 1 / -1; }
+  #sheet .sheet { width: 360px; margin: 0 16px 16px 4px; }
+  #sheet .sheet p { -webkit-line-clamp: 10; }
+  #sheet .acts { flex-wrap: wrap; }
+}

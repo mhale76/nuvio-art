@@ -76,6 +76,16 @@ Added in 0.7.0: player extras.
   tracks) every time one is played, in `/data/tracks.json`. Read it at
   `/api/tracks`. This is what reaches the app after Dispatcharr.
 
+Added in 0.8.0: programme search and wide-screen pages.
+
+- Search finds programmes by title across the whole guide (`/api/search?q=`),
+  one row per title with its next showing and how many more there are, and
+  channels by name or number. Coming back from a details page keeps the search.
+- On screens 900 wide and up, Home shows channels in columns with favourites
+  beside the carry-on card. From 1100 wide, the details page has two columns
+  (episodes and other showings on the right) and the Guide's quick sheet is a
+  panel on the right.
+
 Not built yet: sound track choice, subtitles, reminders.
 
 ## Files
