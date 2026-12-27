@@ -64,7 +64,7 @@ const os = require('os');
 const crypto = require('crypto');
 const { spawn } = require('child_process');
 
-const VERSION = '0.12.0';
+const VERSION = '0.12.1';
 const DISPATCHARR = (process.env.DISPATCHARR_URL || 'http://192.168.1.29:9191').replace(/\/$/, '');
 const PORT = parseInt(process.env.PORT || '8412', 10);
 const REFRESH_MS = parseInt(process.env.REFRESH_MINUTES || '30', 10) * 60000;
@@ -602,9 +602,9 @@ function matchEpisode(list, pr, epName) {
 // Every link the app finds or is given is kept here, per title and per service, with where it
 // came from. The best one wins: checked by you, then the service's own data, then Wikidata or a
 // guess whose page was opened and matched, then an unchecked guess. A link marked wrong is never
-// offered again. Programme links are kept for good; episode links for 30 days.
+// offered again. Links are kept for good. One found by the links service goes when that service
+// answers and no longer lists it; one you gave or checked goes only when you mark it wrong.
 const RANK = { you: 5, service: 4, wikidata: 3, checked: 3, title: 2 };
-const EP_KEEP_MS = 30 * 86400000;
 const links = { titles: {}, dirty: false };
 try {
   const j = JSON.parse(fs.readFileSync(LINKS_FILE, 'utf8'));
@@ -726,7 +726,7 @@ async function waysFor(t, pr, names, epName, dbg, epNo) {
     }
     if (sa.paid) more = true;
     const e = saEpisode(sa, epNo, [pr.st, epName]);
-    if (e) for (const o of e.o) { eps.push({ id: o.id, name: SA_NAMES[o.id] || o.id, url: o.u }); credit = true; }
+    if (e) for (const o of e.o) { eps.push({ id: o.id, name: SA_NAMES[o.id] || o.id, url: o.u, by: 'sa' }); credit = true; }
     if (dbg) dbg.links = { servicesWithOwnPage: sa.list.length, seasonsWithEpisodeLinks: sa.seasons.length, episodesWithLinks: sa.seasons.reduce((n, x) => n + x.eps.length, 0), thisEpisodeFound: !!e };
   }
   if (dbg) Object.assign(dbg, { serviceLinks: !STREAM_KEY ? 'key not set' : saState.error || (sa ? 'found' : 'title not in its list'), linkLookupsToday: saState.used });
@@ -743,7 +743,7 @@ async function waysFor(t, pr, names, epName, dbg, epNo) {
       const epList = await bbcEpisodes(pid);
       const ep = matchEpisode(epList, pr, epName);
       if (dbg) Object.assign(dbg.bbc, { episodesOnIplayer: epList.length, withSummary: epList.filter((x) => x.syn).length, guideHasEpisodeTitle: !!(pr.st || epName), guideDescriptionWords: words(pr.d).length, matched: !!ep });
-      if (ep && !eps.some((x) => x.id === 'iplayer')) eps.push({ id: 'iplayer', name: 'BBC iPlayer', url: 'https://www.bbc.co.uk/iplayer/episode/' + ep.pid + '/' + slug(t.title + ' ' + ep.title) });
+      if (ep && !eps.some((x) => x.id === 'iplayer')) eps.push({ id: 'iplayer', name: 'BBC iPlayer', by: 'bbc', url: 'https://www.bbc.co.uk/iplayer/episode/' + ep.pid + '/' + slug(t.title + ' ' + ep.title) });
     }
   }
 
@@ -795,24 +795,22 @@ async function waysFor(t, pr, names, epName, dbg, epNo) {
       if (isBad(e.url)) continue;
       rec = linkRec(key, title, true);
       const slot = rec.e[ek] = rec.e[ek] || {};
-      if (!slot[e.id] || slot[e.id].src !== 'you') { if (!slot[e.id] || slot[e.id].url !== e.url) links.dirty = true; slot[e.id] = { url: e.url, src: 'service', name: e.name, at: slot[e.id] && slot[e.id].url === e.url ? slot[e.id].at : now }; }
-    }
-    if (rec) for (const k of Object.keys(rec.e)) {   // old episode links go
-      for (const sid of Object.keys(rec.e[k])) if (now - rec.e[k][sid].at > EP_KEEP_MS) { delete rec.e[k][sid]; links.dirty = true; }
-      if (!Object.keys(rec.e[k]).length) delete rec.e[k];
+      if (!slot[e.id] || slot[e.id].src !== 'you') { if (!slot[e.id] || slot[e.id].url !== e.url) links.dirty = true; slot[e.id] = { url: e.url, src: 'service', name: e.name, by: e.by, at: slot[e.id] && slot[e.id].url === e.url ? slot[e.id].at : now }; }
     }
     const slot = (rec && rec.e[ek]) || {};
     for (const sid of Object.keys(slot)) {
       const st = slot[sid];
       if (isBad(st.url)) continue;
-      if (st.src !== 'you' && sa && !eps.some((e) => e.id === sid && e.url === st.url)) continue;   // found earlier, not offered today
+      // found by the links service earlier, and that service now answers without it: it has gone
+      if (st.src !== 'you' && st.by !== 'bbc' && sa && !eps.some((e) => e.id === sid && e.url === st.url)) { delete slot[sid]; links.dirty = true; continue; }
       const i = out.findIndex((x) => x.sid === sid && !x.ep);
       const at = i >= 0 ? out[i] : null;
       out.splice(i >= 0 ? i : out.length, 0, { name: at ? at.name : st.name, logo: at ? at.logo : await logoFor(st.name), kind: 'This episode', url: st.url, direct: true,
         note: st.src === 'you' ? 'checked by you' : '', src: st.src, sid, ep: true });
     }
+    if (rec && rec.e[ek] && !Object.keys(rec.e[ek]).length) delete rec.e[ek];
   }
-  if (dbg) dbg.store = { kept: rec ? Object.keys(rec.s).length : 0, checkedByYou: rec ? Object.values(rec.s).filter((x) => x.src === 'you').length : 0,
+  if (dbg) dbg.store = { episodeLinksKept: rec ? Object.values(rec.e).reduce((n, e) => n + Object.keys(e).length, 0) : 0, kept: rec ? Object.keys(rec.s).length : 0, checkedByYou: rec ? Object.values(rec.s).filter((x) => x.src === 'you').length : 0,
     markedWrong: rec ? Object.keys(rec.bad).length : 0, guesses: rec ? Object.values(rec.chk) : [] };
   const nuvio = !t ? '' : t.imdb ? 'nuvio://' + (t.kind === 'tv' ? 'series' : 'movie') + '/' + t.imdb
     : 'nuvio://tmdb/' + (t.kind === 'tv' ? 'tv' : 'movie') + '/' + t.id;

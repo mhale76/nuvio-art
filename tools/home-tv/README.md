@@ -155,8 +155,11 @@ Added in 0.12.0: our own store of links (`/data/links.json`).
 - **Paste a link** under the buttons takes text with an `https` address in it
   (a share from an app), for the programme or for this one episode. The
   service is read from the address. `utm_` tracking is removed.
-- Programme links are kept for good. Episode links are kept 30 days. An
-  episode is identified by its number, else its episode title, else the day.
+- All links are kept for good (0.12.1; episode links used to expire after 30
+  days). An episode is identified by its number, else its episode title, else
+  the day. An episode link found by the links service goes when that service
+  answers and no longer lists it. One you gave or checked goes only when you
+  mark it wrong.
 - A link from the links service is dropped when that service answers and no
   longer lists it. When the service cannot be asked, kept links are still offered.
 - `POST /api/link` with `{ch, s, text|url, name, scope, ok}`. `/health` shows
