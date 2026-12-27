@@ -60,7 +60,7 @@ const os = require('os');
 const crypto = require('crypto');
 const { spawn } = require('child_process');
 
-const VERSION = '0.9.4';
+const VERSION = '0.10.0';
 const DISPATCHARR = (process.env.DISPATCHARR_URL || 'http://192.168.1.29:9191').replace(/\/$/, '');
 const PORT = parseInt(process.env.PORT || '8412', 10);
 const REFRESH_MS = parseInt(process.env.REFRESH_MINUTES || '30', 10) * 60000;
@@ -85,6 +85,7 @@ const TMDB_TTL_MS = 7 * 86400000;
 const TRACKS_FILE = process.env.TRACKS_FILE || '/data/tracks.json';
 const WIKIDATA = process.env.WIKIDATA_URL || 'https://www.wikidata.org/wiki/Special:EntityData/';
 const BBC_PROG = process.env.BBC_PROGRAMMES_URL || 'https://www.bbc.co.uk/programmes/';
+const WIKIDATA_API = process.env.WIKIDATA_API || 'https://www.wikidata.org/w/api.php';
 
 const state = { channels: [], byId: new Map(), guide: new Map(), programmes: 0,
   refreshedAt: null, error: null, horizon: null };
@@ -318,9 +319,9 @@ function shapeWatch(d) {
 // a title; the rest go to TMDB's own where-to-watch page for the title, which links on.
 const slug = (t) => norm(t).replace(/ /g, '-');
 const DIRECT = [
-  [/^bbc iplayer$/i, (t) => 'https://www.bbc.co.uk/iplayer/search?q=' + encodeURIComponent(t)],
-  [/^netflix$/i, (t) => 'https://www.netflix.com/search?q=' + encodeURIComponent(t)],
-  [/^channel 4$/i, (t) => 'https://www.channel4.com/programmes/' + slug(t)]
+  [/^bbc iplayer$/i, (t) => 'https://www.bbc.co.uk/iplayer/search?q=' + encodeURIComponent(t), 'search'],
+  [/^netflix$/i, (t) => 'https://www.netflix.com/search?q=' + encodeURIComponent(t), 'search'],
+  [/^channel 4$/i, (t) => 'https://www.channel4.com/programmes/' + slug(t), '']
 ];
 // A programme shown on a UK broadcaster's channel is almost always in that broadcaster's own
 // app, and TMDB's list often misses those. So the channel it is on decides this, not TMDB.
@@ -340,30 +341,88 @@ async function providerLogos() {
   });
   return j || {};
 }
-// iPlayer addresses carry the BBC's own programme id (b006t0bv for Countryfile), which cannot be
-// worked out from a title. Wikidata lists it for many programmes (property P827), and TMDB gives
-// the Wikidata id. With it, the iPlayer button opens the programme's own page with all its episodes.
-// Wikidata's id can be for one episode or one series, not the whole programme (for Countryfile it
-// gave an episode). So each id is checked with the BBC's own programme data and followed up to the
-// top-level programme, and it is only used when that programme's title is the one we are showing.
-// If anything is unsure the answer is "not known", and the button falls back to iPlayer's search.
+// ---------- direct links into services ----------
+// A service's address for a title carries the service's own id for it, which cannot be worked out
+// from the title. Wikidata, an open database, records those ids for many titles: each kind of id
+// is a "property" with a name ("Netflix ID") and an address pattern. TMDB gives a title's Wikidata
+// entry. So: read the ids on the entry, find the property that belongs to a service by its name,
+// and fill in its address pattern. Nothing here is guessed: no id found means no direct link.
+
 async function getJson(address) {
-  const r = await fetch(address, { headers: { Accept: 'application/json', 'User-Agent': UA + ' (home use; github.com/mhale76/nuvio-art)' }, signal: AbortSignal.timeout(6000) });
+  const r = await fetch(address, { headers: { Accept: 'application/json', 'User-Agent': UA + ' (home use; github.com/mhale76/nuvio-art)' }, signal: AbortSignal.timeout(7000) });
   if (r.status === 404) return null;
   if (!r.ok) throw new Error(String(r.status));
   return r.json();
 }
-async function bbcPid(qid, title) {
-  if (!/^Q\d+$/.test(qid || '')) return '';
-  const v = await cached('bbc2|' + qid, async () => {
+const best = (claims) => (claims || []).filter((c) => c.rank !== 'deprecated' && c.mainsnak && c.mainsnak.datavalue)
+  .sort((x, y) => (y.rank === 'preferred') - (x.rank === 'preferred')).map((c) => String(c.mainsnak.datavalue.value));
+
+// The ids on a title's Wikidata entry: { P827: ['b006t0bv'], P1874: ['80057281'], ... }
+function wdIds(qid) {
+  if (!/^Q\d+$/.test(qid || '')) return null;
+  return cached('wd|' + qid, async () => {
     try {
       const wd = await getJson(WIKIDATA + qid + '.json');
       if (!wd) return null;
       const e = Object.values(wd.entities || {})[0] || {};
-      const pids = ((e.claims || {}).P827 || []).filter((c) => c.rank !== 'deprecated')
-        .sort((x, y) => (y.rank === 'preferred') - (x.rank === 'preferred'))
-        .map((c) => c.mainsnak && c.mainsnak.datavalue && c.mainsnak.datavalue.value)
-        .filter((x) => /^[a-z0-9]{8,12}$/.test(x || '')).slice(0, 3);
+      const out = {};
+      for (const [prop, claims] of Object.entries(e.claims || {})) {
+        if (!claims[0] || !claims[0].mainsnak || claims[0].mainsnak.datatype !== 'external-id') continue;
+        const vals = best(claims).filter((v) => v.length < 120).slice(0, 3);
+        if (vals.length) out[prop] = vals;
+      }
+      return out;
+    } catch (err) { return undefined; }
+  });
+}
+
+// The id properties that belong to one service, found by name: [{id, label, fmt}]
+function serviceProps(key) {
+  return cached('wds|' + key, async () => {
+    try {
+      const found = await getJson(WIKIDATA_API + '?action=wbsearchentities&format=json&language=en&uselang=en&type=property&limit=20&search=' + encodeURIComponent(key));
+      const ids = ((found || {}).search || []).filter((x) => String(x.label || '').toLowerCase().indexOf(key) === 0 && / id$/i.test(x.label || '')).map((x) => x.id).slice(0, 8);
+      if (!ids.length) return [];
+      const got = await getJson(WIKIDATA_API + '?action=wbgetentities&format=json&props=labels%7Cclaims&languages=en&ids=' + ids.join('%7C'));
+      const out = [];
+      for (const id of ids) {
+        const e = ((got || {}).entities || {})[id];
+        if (!e) continue;
+        const fmt = best((e.claims || {}).P1630).find((v) => /^https:\/\/[^\s"<>]+$/.test(v) && v.indexOf('$1') > 0) || '';
+        if (fmt) out.push({ id, label: e.labels && e.labels.en ? e.labels.en.value : '', fmt });
+      }
+      return out;
+    } catch (err) { return undefined; }
+  });
+}
+// Which name to look a service up by. Empty: do not try. Amazon is left out because its ids
+// differ from country to country, so a recorded one may open the wrong shop.
+function serviceKey(name) {
+  const n = name.toLowerCase();
+  if (/amazon|prime video|^sky|^now( tv)?$|bbc iplayer/.test(n)) return '';
+  if (n === '5' || n === 'my5') return 'my5';
+  if (n.indexOf('apple tv') === 0) return 'apple tv';
+  return n;
+}
+async function directLink(name, t, ids) {
+  const key = serviceKey(name);
+  if (!key || !ids) return '';
+  const props = (await serviceProps(key) || []).filter((x) => ids[x.id]);
+  if (!props.length) return '';
+  const want = t.kind === 'tv' ? /series|show|programme|tv/i : /movie|film/i;
+  const pick = props.find((x) => want.test(x.label)) || props[0];
+  const v = ids[pick.id][0];
+  return /^[A-Za-z0-9_\-./:%+~=]+$/.test(v) ? pick.fmt.replace('$1', v) : '';
+}
+
+// BBC. Wikidata's BBC id can be for one episode or one series, not the whole programme (for
+// Countryfile it gave an episode). So each id is checked with the BBC's own programme data and
+// followed up to the top-level programme, and used only when that programme's title is ours.
+async function bbcPid(ids, title) {
+  const pids = ((ids || {}).P827 || []).filter((x) => /^[a-z0-9]{8,12}$/.test(x));
+  if (!pids.length) return '';
+  const v = await cached('bbc3|' + pids.join(',') + '|' + norm(title), async () => {
+    try {
       for (const pid of pids) {
         const j = await getJson(BBC_PROG + pid + '.json');
         let top = j && j.programme;
@@ -375,15 +434,70 @@ async function bbcPid(qid, title) {
   });
   return v || '';
 }
-// t: the TMDB match or null. title: the programme's title. names: channels it is shown on.
-async function waysFor(t, title, names) {
+// The episodes of a BBC programme that iPlayer has now, from the BBC's programme data. The list
+// changes daily, so it is kept for three hours only. The shape of the data is not relied on:
+// every entry marked as an episode with an id is taken, wherever it sits.
+const bbcEps = new Map();
+async function bbcEpisodes(pid) {
+  const hit = bbcEps.get(pid);
+  if (hit && Date.now() - hit.at < 3 * 3600000) return hit.list;
+  const list = [], seen = new Set();
+  const walk = (o, depth) => {
+    if (!o || typeof o !== 'object' || depth > 8) return;
+    if (Array.isArray(o)) { for (const x of o) walk(x, depth + 1); return; }
+    if (typeof o.pid === 'string' && o.type === 'episode' && /^[a-z0-9]{8,12}$/.test(o.pid) && !seen.has(o.pid)) {
+      seen.add(o.pid);
+      list.push({ pid: o.pid, title: String(o.title || ''), syn: String(o.short_synopsis || o.medium_synopsis || o.synopsis || '') });
+    }
+    for (const k of Object.keys(o)) if (k !== 'parent') walk(o[k], depth + 1);
+  };
+  try {
+    for (let page = 1; page <= 2; page++) {
+      const j = await getJson(BBC_PROG + pid + '/episodes/player.json' + (page > 1 ? '?page=' + page : ''));
+      const before = list.length;
+      walk(j, 0);
+      if (!j || list.length === before || list.length < 20) break;
+    }
+  } catch (err) { if (!list.length) return hit ? hit.list : []; }
+  bbcEps.set(pid, { at: Date.now(), list });
+  if (bbcEps.size > 200) bbcEps.delete(bbcEps.keys().next().value);
+  return list;
+}
+// Which of those is the one in the guide: by episode title, or by the description, which the
+// guide takes from the broadcaster and so usually matches the BBC's own summary.
+const words = (t) => norm(String(t || '').replace(/\[[A-Z,]+\]/g, ' ')).split(' ').filter((w) => w.length > 2);
+function matchEpisode(list, pr, epName) {
+  // 1. by episode title: the guide's own, or the one TMDB gives for this series and episode number
+  for (const name of [pr.st, epName]) {
+    const k = norm(name || '');
+    if (k.length < 4) continue;
+    const hits = list.filter((x) => norm(x.title) === k);
+    if (hits.length === 1) return hits[0];
+  }
+  // 2. by description. Only a clear winner counts: a programme whose summaries all read alike
+  //    (or a tie) gives no answer, and the button then opens the programme page.
+  const mine = new Set(words(pr.d));
+  if (mine.size < 6) return null;
+  let top = null, score = 0, second = 0;
+  for (const e of list) {
+    const theirs = words(e.syn);
+    if (theirs.length < 5) continue;
+    const share = theirs.filter((w) => mine.has(w)).length / theirs.length;
+    if (share > score) { second = score; score = share; top = e; } else if (share > second) second = share;
+  }
+  return score >= 0.7 && score - second >= 0.15 ? top : null;
+}
+
+// t: the TMDB match or null. pr: the programme in the guide. names: channels it is shown on.
+async function waysFor(t, pr, names, epName) {
+  const title = cleanTitle(pr.t);
   const w = (t && t.watch) || { link: '', list: [], more: false };
   // A paid tier of a service already listed ("ITVX Premium" beside "ITVX") is the same place to go.
   const base = (n) => n.replace(/\s+premium$/i, '');
   const have = new Set(w.list.map((x) => x.name.toLowerCase()));
   const list = w.list.filter((x) => base(x.name) === x.name || !have.has(base(x.name).toLowerCase())).map((x) => {
     const d = DIRECT.find((r) => r[0].test(x.name));
-    return { name: x.name, logo: x.logo, kind: x.kind, url: d ? d[1](t.title) : w.link, direct: !!d, note: d ? '' : 'via TMDB' };
+    return { name: x.name, logo: x.logo, kind: x.kind, url: d ? d[1](t.title) : w.link, direct: !!d, note: d ? d[2] : 'via TMDB' };
   }).filter((x) => x.url);
   const own = [];
   for (const [re, name, url, exact] of BROADCASTERS) {
@@ -392,21 +506,35 @@ async function waysFor(t, title, names) {
     const i = list.findIndex((x) => base(x.name).toLowerCase() === name.toLowerCase());
     const logo = i >= 0 ? list[i].logo : '';
     if (i >= 0) list.splice(i, 1);
-    own.push({ name, logo, kind: 'Shown on ' + on, url: url(title), direct: true, note: exact ? '' : 'open and search' });
+    own.push({ name, logo, kind: 'Shown on ' + on, url: url(title), direct: true, note: exact ? (name === 'BBC iPlayer' ? 'search' : '') : 'open and search' });
   }
   if (own.some((x) => !x.logo) && TMDB_KEY) {
     const logos = await providerLogos();
     for (const x of own) if (!x.logo) x.logo = logos[x.name.toLowerCase()] || logos[(x.name === '5' ? 'my5' : x.name).toLowerCase()] || '';
   }
-  const all = own.concat(list);
-  const bbc = all.find((x) => x.name === 'BBC iPlayer');
-  if (bbc && t && t.wikidata) {
-    const pid = await bbcPid(t.wikidata, t.title);
-    if (pid) { bbc.url = 'https://www.bbc.co.uk/iplayer/episodes/' + pid + '/' + slug(t.title); bbc.note = 'all episodes'; }
+  let all = own.concat(list);
+  const ids = t && t.wikidata ? await wdIds(t.wikidata) : null;
+  if (ids) {
+    // the title's own page on each service, where its id is recorded
+    await Promise.all(all.map(async (x) => {
+      const u = await directLink(x.name, t, ids);
+      if (u) { x.url = u; x.direct = true; x.note = 'its own page'; }
+    }));
+    const bbc = all.find((x) => x.name === 'BBC iPlayer');
+    const pid = bbc ? await bbcPid(ids, t.title) : '';
+    if (pid) {
+      bbc.url = 'https://www.bbc.co.uk/iplayer/episodes/' + pid + '/' + slug(t.title); bbc.note = 'all episodes';
+      const ep = matchEpisode(await bbcEpisodes(pid), pr, epName);
+      if (ep) {
+        all = all.slice();
+        all.splice(all.indexOf(bbc), 0, { name: 'BBC iPlayer', logo: bbc.logo, kind: 'This episode', direct: true, note: '',
+          url: 'https://www.bbc.co.uk/iplayer/episode/' + ep.pid + '/' + slug(t.title + ' ' + ep.title) });
+      }
+    }
   }
   const nuvio = !t ? '' : t.imdb ? 'nuvio://' + (t.kind === 'tv' ? 'series' : 'movie') + '/' + t.imdb
     : 'nuvio://tmdb/' + (t.kind === 'tv' ? 'tv' : 'movie') + '/' + t.id;
-  if (!nuvio && !own.length && !list.length) return null;
+  if (!nuvio && !all.length) return null;
   return { nuvio, link: w.link, more: w.more, list: all };
 }
 function shapeMovie(d) {
@@ -417,6 +545,7 @@ function shapeMovie(d) {
     genres: (d.genres || []).map((g) => g.name).slice(0, 3), rating: d.vote_count > 20 ? Math.round(d.vote_average * 10) / 10 : 0,
     overview: d.overview || '', backdrop: d.backdrop_path || '', poster: d.poster_path || '', cert,
     imdb: /^tt\d+$/.test(d.imdb_id || '') ? d.imdb_id : '', watch: shapeWatch(d),
+    wikidata: /^Q\d+$/.test((d.external_ids || {}).wikidata_id || '') ? d.external_ids.wikidata_id : '',
     by: crew.filter((c) => c.job === 'Director').map((c) => c.name).slice(0, 2),
     cast: ((d.credits || {}).cast || []).slice(0, 10).map((c) => ({ n: c.name, r: c.character || '', p: c.profile_path || '' })) };
 }
@@ -454,9 +583,9 @@ async function lookup(p, ch) {
     return hit ? { mt: hit.mt, id: hit.id } : null;
   });
   if (!found) return null;
-  return cached(found.mt + '|' + found.id + '|w2', async () => {   // "w2": answers kept by earlier versions lack where-to-watch and the Wikidata id
+  return cached(found.mt + '|' + found.id + '|w3', async () => {   // "w3": answers kept by earlier versions lack where-to-watch and the Wikidata id
     const d = found.mt === 'movie'
-      ? await tmdbGet('/movie/' + found.id + '?language=en-GB&append_to_response=credits,release_dates,watch/providers')
+      ? await tmdbGet('/movie/' + found.id + '?language=en-GB&append_to_response=credits,release_dates,watch/providers,external_ids')
       : await tmdbGet('/tv/' + found.id + '?language=en-GB&append_to_response=aggregate_credits,content_ratings,watch/providers,external_ids');
     if (!d) return d;
     return found.mt === 'movie' ? shapeMovie(d) : shapeTv(d);
@@ -822,7 +951,7 @@ async function handle(req, res) {
     let eps = null;
     if (t && t.kind === 'tv') eps = await season(t.id, ep ? ep.s : (t.seasons[0] || { n: 1 }).n);
     return json(res, 200, { now, img: TMDB_IMG, channel: { id: c.id, num: c.num, name: c.name }, prog: pr,
-      ep, tmdb: t, ways: await waysFor(t, cleanTitle(pr.t), [c.name].concat(shows.map((x) => x.name))), season: eps, showings: shows, tmdbStatus: !TMDB_KEY ? 'key not set' : tmdbState.error || 'ok' });
+      ep, tmdb: t, ways: await waysFor(t, pr, [c.name].concat(shows.map((x) => x.name)), eps && ep ? ((eps.episodes || []).find((x) => x.n === ep.e) || {}).name : ''), season: eps, showings: shows, tmdbStatus: !TMDB_KEY ? 'key not set' : tmdbState.error || 'ok' });
   }
 
   // Programmes anywhere in the guide whose title contains the words asked for. One row per

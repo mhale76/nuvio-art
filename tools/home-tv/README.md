@@ -102,6 +102,23 @@ programme is shown on (BBC channels: iPlayer; ITV: ITVX; Channel 4, E4, More4,
 Film4: Channel 4; Channel 5 channels: 5), because TMDB's UK list often misses
 those. It shows even when the title has no TMDB match.
 
+Added in 0.9.4 and 0.10.0: direct links, sourced from open data.
+
+- A service's address for a title carries the service's own id for it. Wikidata
+  records those ids for many titles. TMDB gives the title's Wikidata entry; the
+  app reads the ids on it, finds the id property belonging to each listed service
+  by name ("Netflix ID", "Disney+ series ID"), and fills in that property's
+  address pattern. A button then says "its own page". No id, no direct link.
+  Amazon is left out: its ids differ between countries.
+- BBC: the Wikidata id is checked against the BBC's programme data
+  (`bbc.co.uk/programmes/<id>.json`), followed up to the top-level programme and
+  used only if the title matches. The iPlayer button then opens the programme's
+  page ("all episodes"). The programme's available episodes are read from the
+  same data, and the one in the guide is matched by episode title or by
+  description, giving a second button, "This episode". A tie or a weak match
+  gives no episode button.
+- Settings for tests only: `WIKIDATA_URL`, `WIKIDATA_API`, `BBC_PROGRAMMES_URL`.
+
 Not built yet: sound track choice, subtitles, reminders.
 
 ## Files
