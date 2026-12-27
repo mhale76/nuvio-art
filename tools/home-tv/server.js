@@ -60,7 +60,7 @@ const os = require('os');
 const crypto = require('crypto');
 const { spawn } = require('child_process');
 
-const VERSION = '0.9.2';
+const VERSION = '0.9.3';
 const DISPATCHARR = (process.env.DISPATCHARR_URL || 'http://192.168.1.29:9191').replace(/\/$/, '');
 const PORT = parseInt(process.env.PORT || '8412', 10);
 const REFRESH_MS = parseInt(process.env.REFRESH_MINUTES || '30', 10) * 60000;
@@ -83,6 +83,7 @@ const TMDB_IMG = process.env.TMDB_IMG || 'https://image.tmdb.org/t/p/';
 const CACHE_FILE = process.env.CACHE_FILE || '/data/tmdb-cache.json';
 const TMDB_TTL_MS = 7 * 86400000;
 const TRACKS_FILE = process.env.TRACKS_FILE || '/data/tracks.json';
+const WIKIDATA = process.env.WIKIDATA_URL || 'https://www.wikidata.org/wiki/Special:EntityData/';
 
 const state = { channels: [], byId: new Map(), guide: new Map(), programmes: 0,
   refreshedAt: null, error: null, horizon: null };
@@ -338,6 +339,24 @@ async function providerLogos() {
   });
   return j || {};
 }
+// iPlayer addresses carry the BBC's own programme id (b006t0bv for Countryfile), which cannot be
+// worked out from a title. Wikidata lists it for many programmes (property P827), and TMDB gives
+// the Wikidata id. With it, the iPlayer button opens the programme's own page with all its episodes.
+async function bbcPid(qid) {
+  if (!/^Q\d+$/.test(qid || '')) return '';
+  const v = await cached('bbc|' + qid, async () => {
+    try {
+      const r = await fetch(WIKIDATA + qid + '.json', { headers: { Accept: 'application/json', 'User-Agent': UA + ' (home use; github.com/mhale76/nuvio-art)' }, signal: AbortSignal.timeout(6000) });
+      if (r.status === 404) return null;
+      if (!r.ok) return undefined;
+      const e = Object.values((await r.json()).entities || {})[0] || {};
+      const c = ((e.claims || {}).P827 || [])[0];
+      const pid = c && c.mainsnak && c.mainsnak.datavalue && c.mainsnak.datavalue.value;
+      return /^[a-z0-9]{8,12}$/.test(pid || '') ? pid : null;
+    } catch (err) { return undefined; }
+  });
+  return v || '';
+}
 // t: the TMDB match or null. title: the programme's title. names: channels it is shown on.
 async function waysFor(t, title, names) {
   const w = (t && t.watch) || { link: '', list: [], more: false };
@@ -361,10 +380,16 @@ async function waysFor(t, title, names) {
     const logos = await providerLogos();
     for (const x of own) if (!x.logo) x.logo = logos[x.name.toLowerCase()] || logos[(x.name === '5' ? 'my5' : x.name).toLowerCase()] || '';
   }
+  const all = own.concat(list);
+  const bbc = all.find((x) => x.name === 'BBC iPlayer');
+  if (bbc && t && t.wikidata) {
+    const pid = await bbcPid(t.wikidata);
+    if (pid) { bbc.url = 'https://www.bbc.co.uk/iplayer/episodes/' + pid + '/' + slug(t.title); bbc.note = 'all episodes'; }
+  }
   const nuvio = !t ? '' : t.imdb ? 'nuvio://' + (t.kind === 'tv' ? 'series' : 'movie') + '/' + t.imdb
     : 'nuvio://tmdb/' + (t.kind === 'tv' ? 'tv' : 'movie') + '/' + t.id;
   if (!nuvio && !own.length && !list.length) return null;
-  return { nuvio, link: w.link, more: w.more, list: own.concat(list) };
+  return { nuvio, link: w.link, more: w.more, list: all };
 }
 function shapeMovie(d) {
   const gb = ((d.release_dates || {}).results || []).find((x) => x.iso_3166_1 === 'GB');
@@ -386,6 +411,7 @@ function shapeTv(d) {
     genres: (d.genres || []).map((g) => g.name).slice(0, 3), rating: d.vote_count > 20 ? Math.round(d.vote_average * 10) / 10 : 0,
     overview: d.overview || '', backdrop: d.backdrop_path || '', poster: d.poster_path || '', cert: gb ? gb.rating || '' : '',
     imdb: /^tt\d+$/.test((d.external_ids || {}).imdb_id || '') ? d.external_ids.imdb_id : '', watch: shapeWatch(d),
+    wikidata: /^Q\d+$/.test((d.external_ids || {}).wikidata_id || '') ? d.external_ids.wikidata_id : '',
     by: (d.created_by || []).map((c) => c.name).slice(0, 2),
     cast: ((d.aggregate_credits || {}).cast || []).slice(0, 10).map((c) => ({ n: c.name, r: ((c.roles || [])[0] || {}).character || '', p: c.profile_path || '' })) };
 }
@@ -410,7 +436,7 @@ async function lookup(p, ch) {
     return hit ? { mt: hit.mt, id: hit.id } : null;
   });
   if (!found) return null;
-  return cached(found.mt + '|' + found.id + '|w', async () => {   // "w": answers kept before 0.9.0 had no where-to-watch
+  return cached(found.mt + '|' + found.id + '|w2', async () => {   // "w2": answers kept by earlier versions lack where-to-watch and the Wikidata id
     const d = found.mt === 'movie'
       ? await tmdbGet('/movie/' + found.id + '?language=en-GB&append_to_response=credits,release_dates,watch/providers')
       : await tmdbGet('/tv/' + found.id + '?language=en-GB&append_to_response=aggregate_credits,content_ratings,watch/providers,external_ids');
