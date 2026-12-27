@@ -182,7 +182,7 @@
   // ---------- watch ----------
   // The player page is built once and then re-tuned in place, so changing
   // channel does not drop out of full screen.
-  const W = { group: '', open: false, hide: 0, bannerT: 0, touch: null, mode: 'off', pauseT: 0, lastId: '' };
+  const W = { group: '', open: false, hide: 0, bannerT: 0, touch: null, mode: 'off', pauseT: 0, lastId: '', from: '', cur: null };
   const PAUSE_LIMIT_MS = 120000;   // a paused stream still holds a connection, so let it go
   function endSession() {
     const p = S.play; S.play = null;
@@ -201,6 +201,7 @@
     document.getElementById('content').classList.toggle('watching', mode === 'full');
     if (!v) return;
     v.controls = mode === 'full';
+    pauseInfo();
     if (mode !== 'full') {
       if (W.open) setList(false);
       if (inFull()) document.exitFullscreen().catch(() => {});
@@ -213,6 +214,7 @@
     if (W.mode !== 'full') return setMode('off');
     const over = document.getElementById('over');
     over.hidden = false;
+    pauseInfo(false);
     over.innerHTML = '<b>Stopped after a long pause</b><span style="font-size:13px">This frees the connection for the TVs.</span><button class="btn" data-retry>Carry on watching</button>';
   }
   const curId = () => { const m = /^#\/watch\/([\w-]+)/.exec(location.hash); return m ? m[1] : (S.play ? S.play.id : ''); };
@@ -268,11 +270,35 @@
     b.classList.add('show'); clearTimeout(W.bannerT);
     W.bannerT = setTimeout(() => { const el = document.getElementById('banner'); if (el) el.classList.remove('show'); }, 3500);
   }
+  // Programme details over the picture while paused. Always dark, whatever the theme,
+  // because it sits on the picture. Kept to the left so it clears the play button.
+  function pauseInfo(force) {
+    const box = document.getElementById('pinfo'), st = document.getElementById('stage'), v = document.getElementById('v'), over = document.getElementById('over');
+    if (!box) return;
+    const c = S.play && byId(S.play.id);
+    const on = force !== false && !!(c && S.play.session && !S.play.failed && W.mode === 'full' && v.paused && v.readyState >= 2 && over.hidden);
+    box.hidden = !on; st.classList.toggle('paused', on);
+    if (!on) return;
+    const w = W.cur && W.cur.id === c.id ? W.cur : null;
+    const now = Date.now() + (w ? w.off : 0), cur = w && w.cur && w.cur.e > now ? w.cur : null, next = w && w.next;
+    let h = '<div class="pch">' + esc((c.num == null ? '' : c.num + ' ') + c.name) + '</div>';
+    if (cur) {
+      h += '<a class="pt" href="#/prog/' + c.id + '/' + cur.s + '">' + esc(cur.t) + '<span aria-hidden="true"> &rsaquo;</span></a>';
+      if (cur.ep || cur.st) h += '<div class="pep">' + esc([cur.ep, cur.st].filter(Boolean).join(' ')) + '</div>';
+      h += '<div class="ptime"><span>' + hm(cur.s) + '</span><span class="pbar"><i style="width:' + pct(cur, now).toFixed(0) + '%"></i></span><span>' + hm(cur.e) + '</span></div>';
+      if (cur.d) h += '<p class="pd">' + esc(cur.d) + '</p>';
+    } else h += '<div class="pt">' + esc(c.name) + '</div>';
+    if (next) h += '<div class="pnext">Next ' + hm(next.s) + ' &middot; ' + esc(next.t) + '</div>';
+    box.innerHTML = '<div class="pin">' + h + '</div>';
+  }
+  // The video's own full-screen button is switched off (controlslist): it fills the screen with the
+  // video alone, where Back, Channels and the paused details cannot show. The app's button fills
+  // the screen with the whole stage instead.
   function ensureStage() {
     if (document.getElementById('stage')) return;
-    document.getElementById('player').innerHTML = '<div class="stage show" id="stage"><video id="v" playsinline controls></video>' +
-      '<div class="over" id="over"></div>' +
-      '<div class="hud"><a class="rb" href="#/home" aria-label="Back">' + ICON.back + '</a>' +
+    document.getElementById('player').innerHTML = '<div class="stage show" id="stage"><video id="v" playsinline controls controlslist="nofullscreen"></video>' +
+      '<div class="over" id="over"></div><div class="pinfo" id="pinfo" hidden></div>' +
+      '<div class="hud"><button class="rb wide" data-leave>' + ICON.back + 'Back</button>' +
       '<button class="rb wide" data-list>' + ICON.list + 'Channels</button><span style="flex:1"></span>' +
       '<button class="rb" data-full aria-label="Full screen">' + ICON.full + '</button></div>' +
       '<div class="banner" id="banner"></div><div class="scrim" id="scrim" data-listclose hidden></div>' +
@@ -295,8 +321,12 @@
       if (inFull() && screen.orientation && screen.orientation.lock) screen.orientation.lock('landscape').catch(() => {});
       poke();
     });
-    v.addEventListener('pause', () => { clearTimeout(W.pauseT); W.pauseT = setTimeout(autoStop, PAUSE_LIMIT_MS); });
-    v.addEventListener('playing', () => clearTimeout(W.pauseT));
+    v.addEventListener('pause', () => {
+      clearTimeout(W.pauseT); W.pauseT = setTimeout(autoStop, PAUSE_LIMIT_MS);
+      pauseInfo();
+      const c = S.play && byId(S.play.id); if (c && !document.getElementById('pinfo').hidden) info(c);   // bring the details up to date
+    });
+    ['play', 'playing'].forEach((t) => v.addEventListener(t, () => { if (t === 'playing') clearTimeout(W.pauseT); pauseInfo(); }));
     poke();
   }
   async function tune(id) {
@@ -309,7 +339,7 @@
     if (!W.group) W.group = c.group;
     document.getElementById('minilabel').textContent = (c.num == null ? '' : c.num + ' ') + c.name;
     const play = S.play = { id, session: '', hls: null, timer: 0 };
-    over.textContent = 'Starting ' + c.name;
+    over.textContent = 'Starting ' + c.name; pauseInfo(false);
     try { v.pause(); v.removeAttribute('src'); v.load(); } catch (e) { /* nothing loaded */ }
     const fail = (title, detail) => { if (S.play === play) { play.failed = true; if (W.mode === 'mini') return stopPlay(); over.hidden = false; over.innerHTML = '<b>' + esc(title) + '</b><span style="font-size:13px">' + esc(detail) + '</span><button class="btn" data-retry>Try again</button>'; } };
     info(c); if (W.open) renderList();
@@ -341,6 +371,8 @@
     try { j = await api('/api/channel/' + c.id); } catch (e) { /* show the channel alone */ }
     if (!document.getElementById('info')) return;
     const now = j.now, cur = j.progs.find((p) => p.s <= now && p.e > now), next = j.progs.filter((p) => p.s > now).slice(0, 4);
+    W.cur = { id: c.id, cur, next: next[0], off: now - Date.now() };
+    if (!document.getElementById('pinfo').hidden) pauseInfo();
     let h = '<div class="mu" style="font-size:13px">' + esc((c.num == null ? '' : c.num + ' ') + c.name) + '</div>' +
       (cur ? '<h1><a class="tlink" href="#/prog/' + c.id + '/' + cur.s + '">' + esc(cur.t) + '<span aria-hidden="true"> &rsaquo;</span></a></h1>' : '<h1>' + esc(c.name) + '</h1>');
     if (cur) {
@@ -473,7 +505,7 @@
   function route() {
     const parts = location.hash.replace(/^#\/?/, '').split('/');
     const name = parts[0] || 'home';
-    if (name !== 'watch') { if (S.play && !S.play.failed && document.getElementById('stage')) setMode('mini'); else stopPlay(); }
+    if (name !== 'watch') { W.from = location.hash; if (S.play && !S.play.failed && document.getElementById('stage')) setMode('mini'); else stopPlay(); }
     document.querySelectorAll('.tabs a').forEach((a) => a.classList.toggle('on', a.dataset.tab === name));
     lift(0);
     if (name !== 'prog') D.key = '';
@@ -495,10 +527,11 @@
       else if (S.play) location.hash = '#/watch/' + S.play.id;
       ev.preventDefault(); return;
     }
-    const t = ev.target.closest('[data-back],[data-dfav],[data-season],[data-ep],[data-list],[data-listclose],[data-tune],[data-lg],[data-group],[data-shift],[data-ch],[data-close],[data-retry],[data-tap],[data-fav],[data-full],[data-th],[data-accent]');
+    const t = ev.target.closest('[data-back],[data-leave],[data-dfav],[data-season],[data-ep],[data-list],[data-listclose],[data-tune],[data-lg],[data-group],[data-shift],[data-ch],[data-close],[data-retry],[data-tap],[data-fav],[data-full],[data-th],[data-accent]');
     if (!t) return;
     const d = t.dataset;
     if ('back' in d) { if (history.length > 1) history.back(); else location.hash = '#/guide'; }
+    else if ('leave' in d) location.hash = W.from || '#/home';   // back to the page the player was opened from; the stream carries on in the mini player
     else if ('dfav' in d) { toggleFav(d.dfav); renderDetail(); }
     else if ('season' in d) {
       const n = +d.season, j = D.j, key = D.key;

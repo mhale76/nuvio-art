@@ -36,6 +36,15 @@ sound on Home, Guide, Search, Settings and details pages. Tap it to go back to
 full size, or its X to stop. A stream paused for two minutes is stopped to free
 the connection, and closing the tab always stops it.
 
+Fixed in 0.4.1: the channel pop-up was unreadable in the light theme.
+
+Added in 0.5.0: a labelled Back button on the player, which returns to the page
+the player was opened from (the stream carries on in the mini player). While
+paused, the programme's details show over the left of the picture, and the
+title there opens the details page. The video's own full-screen button is
+switched off, because it filled the screen with the video alone, where Back,
+Channels and the paused details cannot show; use the app's full-screen button.
+
 Not built yet: dropping a phone when a TV needs the connection, reminders.
 
 ## Files

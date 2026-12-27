@@ -109,12 +109,32 @@ input.find { width: 100%; height: 48px; padding: 0 16px; border-radius: 24px; bo
 .over[hidden], .scrim[hidden] { display: none; }
 .hud { position: absolute; left: 12px; right: 12px; top: 12px; z-index: 3; display: flex; gap: 8px; opacity: 0; pointer-events: none; transition: opacity 0.2s; }
 .stage.show .hud { opacity: 1; pointer-events: auto; }
+.stage.paused .hud { opacity: 1; pointer-events: auto; }
 .stage.listopen .hud { opacity: 0; pointer-events: none; }
+/* programme details while paused: always dark, left side only so the play button stays clear */
+.pinfo { position: absolute; inset: 0; z-index: 1; pointer-events: none; color: #F2F4F7; background: linear-gradient(90deg, rgba(12, 15, 20, 0.92) 0%, rgba(12, 15, 20, 0.72) 42%, rgba(12, 15, 20, 0) 76%); }
+.pinfo[hidden], .over:not([hidden]) ~ .pinfo, .player.mini .pinfo, .stage.listopen .pinfo { display: none; }
+.pin { position: absolute; left: 16px; top: 66px; width: min(calc(50% - 52px), 560px); display: flex; flex-direction: column; gap: 4px; }
+.pch { font-size: 11px; line-height: 15px; color: #A3ADBB; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pt { font: 700 16px/20px var(--head); color: #F2F4F7; text-decoration: none; pointer-events: auto; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+.pt span { color: #A3ADBB; font-weight: 500; }
+.pep, .pnext { font-size: 11px; line-height: 15px; color: #A3ADBB; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ptime { display: flex; align-items: center; gap: 8px; font-size: 11px; color: #A3ADBB; margin-top: 2px; }
+.pbar { flex: 1; height: 4px; border-radius: 2px; background: rgba(242, 244, 247, 0.28); overflow: hidden; }
+.pbar > i { display: block; height: 100%; border-radius: 2px; background: var(--acc); }
+.pd { display: none; margin: 4px 0 0; font-size: 13px; line-height: 19px; color: #D5DAE2; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }
+.pep, .pnext { display: none; }
+.stage:fullscreen .pin { left: 24px; top: 72px; gap: 6px; }
+.stage:fullscreen .pch, .stage:fullscreen .ptime { font-size: 13px; line-height: 18px; }
+.stage:fullscreen .pt { font-size: 24px; line-height: 29px; }
+.stage:fullscreen .pep, .stage:fullscreen .pnext { display: block; font-size: 13px; line-height: 18px; }
+.stage:fullscreen .pd { display: -webkit-box; }
 .rb { flex-shrink: 0; min-width: 44px; height: 44px; border-radius: 22px; background: #0C0F14; color: #F2F4F7; display: flex; align-items: center; justify-content: center; gap: 8px; font-size: 14px; font-weight: 500; }
 .rb.wide { padding: 0 16px 0 12px; }
 .rb svg, .btn svg, .star svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 .banner { position: absolute; left: 12px; bottom: 64px; z-index: 3; max-width: calc(100% - 24px); padding: 10px 14px; border-radius: 14px; background: rgba(12, 15, 20, 0.92); color: #F2F4F7; display: flex; align-items: center; gap: 12px; opacity: 0; pointer-events: none; transition: opacity 0.2s; }
 .banner.show { opacity: 1; }
+.stage.paused .banner { opacity: 0; }
 .banner .num { font-size: 18px; font-weight: 700; }
 .banner b { display: block; font-size: 14px; }
 .banner span span { font-size: 12px; color: #A3ADBB; }
@@ -217,6 +237,11 @@ a.next { color: inherit; }
   .content.watching { display: grid; grid-template-columns: minmax(0, 1.7fr) minmax(300px, 1fr); align-items: start; }
   .content.watching main { height: 100%; }
   .player.full .stage { max-height: 100dvh; }
+  .pin { left: 24px; top: 72px; gap: 6px; }
+  .pch, .ptime { font-size: 13px; line-height: 18px; }
+  .pt { font-size: 24px; line-height: 29px; }
+  .pep, .pnext { display: block; font-size: 13px; line-height: 18px; }
+  .pd { display: -webkit-box; }
   .player.mini { right: 16px; bottom: calc(16px + var(--lift, 0px)); width: 340px; }
   .dhero { max-height: 420px; }
   .detail .page { max-width: 760px; }
