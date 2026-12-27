@@ -159,6 +159,8 @@
     grid.innerHTML = h;
     if (now >= G.start && now < j.end) grid.scrollLeft = Math.max(0, x(now) - chw - 40);
   }
+  // Keep the mini player clear of the Guide's quick sheet.
+  function lift(px) { document.getElementById('player').style.setProperty('--lift', (px || 0) + 'px'); }
   async function pick(chId, s) {
     const c = byId(chId), sheet = document.getElementById('sheet');
     if (!c || !sheet) return;
@@ -174,21 +176,46 @@
       '<div class="acts"><a class="btn" href="#/watch/' + c.id + '">' + (on ? 'Watch' : 'Go to channel') + '</a>' +
       (p ? '<a class="btn plain" href="#/prog/' + c.id + '/' + p.s + '">More details</a>' : '') +
       '<button class="btn plain icon" data-close aria-label="Close details">&times;</button></div></div>';
+    lift(sheet.offsetHeight);
   }
 
   // ---------- watch ----------
   // The player page is built once and then re-tuned in place, so changing
   // channel does not drop out of full screen.
-  const W = { group: '', open: false, hide: 0, bannerT: 0, touch: null };
+  const W = { group: '', open: false, hide: 0, bannerT: 0, touch: null, mode: 'off', pauseT: 0, lastId: '' };
+  const PAUSE_LIMIT_MS = 120000;   // a paused stream still holds a connection, so let it go
   function endSession() {
     const p = S.play; S.play = null;
+    clearTimeout(W.pauseT);
     if (!p) return;
     clearInterval(p.timer);
     if (p.hls) { try { p.hls.destroy(); } catch (e) { /* gone */ } }
     if (p.session) navigator.sendBeacon('/api/stop?s=' + p.session + '&c=' + cid);
   }
-  function stopPlay() { endSession(); W.open = false; clearTimeout(W.hide); clearTimeout(W.bannerT); }
-  const curId = () => { const m = /^#\/watch\/([\w-]+)/.exec(location.hash); return m ? m[1] : ''; };
+  function stopPlay() { endSession(); clearTimeout(W.hide); clearTimeout(W.bannerT); setMode('off'); }
+  // full: the player page. mini: a small floating player on every other page. off: nothing playing.
+  function setMode(mode) {
+    const host = document.getElementById('player'), v = document.getElementById('v');
+    W.mode = mode;
+    host.className = 'player ' + mode;
+    document.getElementById('content').classList.toggle('watching', mode === 'full');
+    if (!v) return;
+    v.controls = mode === 'full';
+    if (mode !== 'full') {
+      if (W.open) setList(false);
+      if (inFull()) document.exitFullscreen().catch(() => {});
+    }
+  }
+  function autoStop() {
+    const v = document.getElementById('v');
+    if (!v || !v.paused || !S.play || !S.play.session) return;
+    endSession();
+    if (W.mode !== 'full') return setMode('off');
+    const over = document.getElementById('over');
+    over.hidden = false;
+    over.innerHTML = '<b>Stopped after a long pause</b><span style="font-size:13px">This frees the connection for the TVs.</span><button class="btn" data-retry>Carry on watching</button>';
+  }
+  const curId = () => { const m = /^#\/watch\/([\w-]+)/.exec(location.hash); return m ? m[1] : (S.play ? S.play.id : ''); };
   const inFull = () => !!document.fullscreenElement && document.fullscreenElement.id === 'stage';
   function poke() {
     const st = document.getElementById('stage'); if (!st) return;
@@ -241,16 +268,17 @@
     b.classList.add('show'); clearTimeout(W.bannerT);
     W.bannerT = setTimeout(() => { const el = document.getElementById('banner'); if (el) el.classList.remove('show'); }, 3500);
   }
-  function watchShell() {
-    view.innerHTML = '<div class="watch"><div class="stage show" id="stage"><video id="v" playsinline controls></video>' +
+  function ensureStage() {
+    if (document.getElementById('stage')) return;
+    document.getElementById('player').innerHTML = '<div class="stage show" id="stage"><video id="v" playsinline controls></video>' +
       '<div class="over" id="over"></div>' +
       '<div class="hud"><a class="rb" href="#/home" aria-label="Back">' + ICON.back + '</a>' +
       '<button class="rb wide" data-list>' + ICON.list + 'Channels</button><span style="flex:1"></span>' +
       '<button class="rb" data-full aria-label="Full screen">' + ICON.full + '</button></div>' +
       '<div class="banner" id="banner"></div><div class="scrim" id="scrim" data-listclose hidden></div>' +
       '<aside class="chlist" id="chlist" aria-label="Channels" aria-hidden="true"></aside></div>' +
-      '<div class="page winfo" id="info"></div></div>';
-    const st = document.getElementById('stage');
+      '<div class="minibar"><span id="minilabel"></span><button data-ministop aria-label="Stop playing">&times;</button></div>';
+    const st = document.getElementById('stage'), v = document.getElementById('v');
     W.open = false; W.group = '';
     ['pointermove', 'pointerdown'].forEach((t) => st.addEventListener(t, poke, { passive: true }));
     st.addEventListener('touchstart', (ev) => {
@@ -267,6 +295,8 @@
       if (inFull() && screen.orientation && screen.orientation.lock) screen.orientation.lock('landscape').catch(() => {});
       poke();
     });
+    v.addEventListener('pause', () => { clearTimeout(W.pauseT); W.pauseT = setTimeout(autoStop, PAUSE_LIMIT_MS); });
+    v.addEventListener('playing', () => clearTimeout(W.pauseT));
     poke();
   }
   async function tune(id) {
@@ -275,12 +305,13 @@
     const c = byId(id);
     over.hidden = false;
     if (!c) { over.textContent = S.loaded ? 'That channel is not in the line-up.' : 'Loading channels'; return; }
-    S.last = id; store.set('last', id);
+    S.last = id; store.set('last', id); W.lastId = id;
     if (!W.group) W.group = c.group;
+    document.getElementById('minilabel').textContent = (c.num == null ? '' : c.num + ' ') + c.name;
     const play = S.play = { id, session: '', hls: null, timer: 0 };
     over.textContent = 'Starting ' + c.name;
     try { v.pause(); v.removeAttribute('src'); v.load(); } catch (e) { /* nothing loaded */ }
-    const fail = (title, detail) => { if (S.play === play) { over.hidden = false; over.innerHTML = '<b>' + esc(title) + '</b><span style="font-size:13px">' + esc(detail) + '</span><button class="btn" data-retry>Try again</button>'; } };
+    const fail = (title, detail) => { if (S.play === play) { play.failed = true; if (W.mode === 'mini') return stopPlay(); over.hidden = false; over.innerHTML = '<b>' + esc(title) + '</b><span style="font-size:13px">' + esc(detail) + '</span><button class="btn" data-retry>Try again</button>'; } };
     banner(c); info(c); if (W.open) renderList();
     play.timer = setInterval(() => { if (S.play === play) info(c); }, 60000);
     let j;
@@ -442,18 +473,28 @@
   function route() {
     const parts = location.hash.replace(/^#\/?/, '').split('/');
     const name = parts[0] || 'home';
-    if (name !== 'watch') stopPlay();
+    if (name !== 'watch') { if (S.play && !S.play.failed && document.getElementById('stage')) setMode('mini'); else stopPlay(); }
     document.querySelectorAll('.tabs a').forEach((a) => a.classList.toggle('on', a.dataset.tab === name));
+    lift(0);
     if (name !== 'prog') D.key = '';
     if (name === 'guide') guide();
-    else if (name === 'watch') { if (!document.getElementById('stage')) watchShell(); if (!S.play || S.play.id !== parts[1]) tune(parts[1]); }
+    else if (name === 'watch') {
+      ensureStage(); setMode('full');
+      view.innerHTML = '<div class="page winfo" id="info"></div>';
+      if (!S.play || S.play.id !== parts[1] || S.play.failed) tune(parts[1]); else { const c = byId(parts[1]); if (c) info(c); }
+    }
     else if (name === 'prog') prog(parts[1], parseInt(parts[2], 10));
     else if (name === 'settings') settings();
     else if (name === 'search') search();
     else home();
     if (name !== 'watch') view.scrollTop = 0;
   }
-  view.addEventListener('click', (ev) => {
+  document.getElementById('content').addEventListener('click', (ev) => {
+    if (W.mode === 'mini' && ev.target.closest('#player')) {
+      if (ev.target.closest('[data-ministop]')) stopPlay();
+      else if (S.play) location.hash = '#/watch/' + S.play.id;
+      ev.preventDefault(); return;
+    }
     const t = ev.target.closest('[data-back],[data-dfav],[data-season],[data-ep],[data-list],[data-listclose],[data-tune],[data-lg],[data-group],[data-shift],[data-ch],[data-close],[data-retry],[data-tap],[data-fav],[data-full],[data-th],[data-accent]');
     if (!t) return;
     const d = t.dataset;
@@ -472,8 +513,8 @@
     else if ('group' in d) { S.group = d.group; store.set('group', S.group); route(); }
     else if ('shift' in d) { G.start = +d.shift ? G.start + d.shift * 3600000 : 0; guide(); }
     else if ('ch' in d) pick(d.ch, +d.s);
-    else if ('close' in d) document.getElementById('sheet').innerHTML = '';
-    else if ('retry' in d) { const id = S.play && S.play.id; if (id) tune(id); }
+    else if ('close' in d) { document.getElementById('sheet').innerHTML = ''; lift(0); }
+    else if ('retry' in d) { const id = (S.play && S.play.id) || W.lastId; if (id) tune(id); }
     else if ('tap' in d) { const v = document.getElementById('v'); v.play().then(() => { document.getElementById('over').hidden = true; }).catch(() => {}); }
     else if ('fav' in d) { toggleFav(d.fav); const c = byId(d.fav); if (c) info(c); }
     else if ('full' in d) { const st = document.getElementById('stage'); const v = document.getElementById('v'); if (inFull()) document.exitFullscreen(); else if (st.requestFullscreen) st.requestFullscreen().catch(() => {}); else if (v.webkitEnterFullscreen) v.webkitEnterFullscreen(); }
@@ -481,14 +522,14 @@
     else if ('accent' in d) { store.set('accent', d.accent); applyLook(); settings(); }
   });
   window.addEventListener('keydown', (ev) => {
-    if (!document.getElementById('stage') || ev.target.closest('input')) return;
+    if (W.mode !== 'full' || ev.target.closest('input')) return;
     if (ev.key === 'c' || ev.key === 'C') setList(!W.open);
     else if (ev.key === 'Escape' && W.open && !inFull()) setList(false);
     else if (ev.key === 'PageUp') zap(-1);
     else if (ev.key === 'PageDown') zap(1);
   });
   window.addEventListener('hashchange', route);
-  window.addEventListener('pagehide', stopPlay);
+  window.addEventListener('pagehide', () => endSession());
   setInterval(async () => {
     await loadChannels();
     const name = location.hash.replace(/^#\/?/, '').split('/')[0] || 'home';

@@ -30,6 +30,12 @@ shows the guide description, other showings across the line-up, and, when
 a series and episode list with expanding rows. Without a key or a match it shows
 guide details only. TMDB answers are kept in `/data/tmdb-cache.json` for a week.
 
+Added in 0.4.0: a mini player. Leaving the player page no longer stops the
+stream: the picture shrinks to a small floating player that carries on with
+sound on Home, Guide, Search, Settings and details pages. Tap it to go back to
+full size, or its X to stop. A stream paused for two minutes is stopped to free
+the connection, and closing the tab always stops it.
+
 Not built yet: dropping a phone when a TV needs the connection, reminders.
 
 ## Files
