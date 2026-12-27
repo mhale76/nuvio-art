@@ -320,6 +320,57 @@ a.next { color: inherit; }
   #sheet .acts { flex-wrap: wrap; }
 }
 
+/* ---------- Home, the Discover version (phone, tablet, laptop). Prefix nh. ----------
+   A spotlight on what is on now, then rows that scroll sideways. The text over the picture is
+   always light, whatever the theme. */
+.nhp { padding-bottom: 28px; }
+.nhspot { position: relative; display: flex; align-items: flex-end; min-height: 340px; margin: 0 -20px; overflow: hidden; color: #F2F4F7;
+  background: linear-gradient(135deg, #2B3A67, #3A2B5E 60%, #1F4A45); }
+.nhspotart { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.nhshade { position: absolute; inset: 0; background: linear-gradient(180deg, rgba(12, 15, 20, 0.1) 0%, rgba(12, 15, 20, 0.55) 45%, rgba(12, 15, 20, 0.95) 100%); }
+.nhspottext { position: relative; width: 100%; padding: 96px 20px 20px; display: flex; flex-direction: column; gap: 8px; }
+.nhchips { display: flex; align-items: center; gap: 10px; font-size: 13px; font-weight: 500; min-width: 0; }
+.nhchips > span:last-child { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.nhlive { flex-shrink: 0; display: inline-flex; align-items: center; gap: 6px; padding: 3px 10px; border-radius: 999px; background: #FF5A5F; color: #0C0F14; font-size: 12px; font-weight: 600; }
+.nhlive i { width: 6px; height: 6px; border-radius: 50%; background: #0C0F14; }
+.nht { margin: 0; font: 700 30px/34px var(--head); }
+.nhmeta { font-size: 13px; color: #C9D0DA; }
+.nhprog { display: flex; align-items: center; gap: 10px; font-size: 12px; color: #C9D0DA; }
+.nhbar { flex: 1; max-width: 280px; height: 4px; border-radius: 2px; background: rgba(255, 255, 255, 0.25); overflow: hidden; }
+.nhbar i { display: block; height: 100%; background: var(--acc); }
+.nhspot p { margin: 0; max-width: 640px; font-size: 13px; line-height: 19px; color: #E1E5EB; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.nhbtns { display: flex; gap: 10px; margin-top: 6px; }
+.nhbtn { display: inline-flex; align-items: center; justify-content: center; gap: 8px; height: 46px; padding: 0 22px; border-radius: 999px; background: rgba(255, 255, 255, 0.18); color: #F2F4F7; font-size: 15px; font-weight: 600; }
+.nhbtn.nhmain { flex: 1; max-width: 220px; background: var(--acc); color: var(--on-acc); }
+.nhbtn svg { width: 16px; height: 16px; fill: currentColor; stroke: none; }
+.nhrow { margin-top: 22px; }
+.nhrow h2 { margin: 0 0 10px; font: 600 17px/22px var(--head); }
+.nhtrack { display: flex; gap: 12px; margin: 0 -20px; padding: 0 20px 4px; overflow-x: auto; scroll-padding: 0 20px; scroll-snap-type: x proximity; scrollbar-width: none; }
+.nhtrack::-webkit-scrollbar { display: none; }
+.nhcard { flex: 0 0 auto; width: 168px; min-width: 0; display: flex; flex-direction: column; scroll-snap-align: start; }
+.nhart { position: relative; display: block; aspect-ratio: 16 / 9; margin-bottom: 8px; border-radius: 12px; overflow: hidden; }
+.nhart img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.nhart::after { content: ''; position: absolute; inset: 0; background: linear-gradient(180deg, rgba(12, 15, 20, 0) 45%, rgba(12, 15, 20, 0.82) 100%); }
+.nhlab { position: absolute; left: 8px; right: 8px; bottom: 8px; z-index: 1; color: #F2F4F7; font-size: 12px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.nhtag { position: absolute; left: 8px; top: 8px; z-index: 1; padding: 2px 8px; border-radius: 999px; background: rgba(12, 15, 20, 0.8); color: #F2F4F7; font-size: 11px; font-weight: 600; }
+.nhart > i { position: absolute; left: 0; bottom: 0; z-index: 1; height: 3px; background: var(--acc); }
+.nhcard b { font-size: 14px; line-height: 19px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.nhsub { font-size: 12px; line-height: 16px; color: var(--mu); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+@media (min-width: 900px) {
+  .nhp { max-width: 1400px; padding: 24px 32px 32px; }
+  .nhspot { min-height: 420px; margin: 0; border-radius: 20px; }
+  .nhspottext { padding: 120px 32px 28px; }
+  .nht { font-size: 44px; line-height: 48px; }
+  .nhspot p { font-size: 15px; line-height: 22px; }
+  .nhtrack { gap: 16px; margin: 0 -32px; padding: 0 32px 8px; scroll-padding: 0 32px; }
+  .nhcard { width: 232px; }
+}
+@media (hover: hover) and (pointer: fine) {   /* a mouse has no swipe: show a thin bar to drag */
+  .nhtrack { scrollbar-width: thin; scrollbar-color: var(--track) transparent; }
+  .nhtrack::-webkit-scrollbar { display: block; height: 8px; }
+  .nhtrack::-webkit-scrollbar-thumb { border-radius: 4px; background: var(--track); }
+}
+
 /* ---------- Home TV on the big screen (/tv) ----------
    A 1920 by 1080 stage, scaled to fit by app.js. Sizes are in px on that stage. */
 html.tv, html.tv body { height: 100%; overflow: hidden; background: #000; }
@@ -340,6 +391,7 @@ html.tv .app { display: none; }
 .tvstage .tvmi:focus { outline-offset: 10px; border-radius: 4px; }
 .tvright { margin-left: auto; display: flex; align-items: center; gap: 14px; }
 .tvclock { font-family: var(--head); font-weight: 700; font-size: 30px; }
+.tvexit { font-size: 22px; }
 
 .tvbody { position: absolute; inset: 0; overflow: hidden; }
 .tvscroll { position: relative; padding-bottom: 60px; transition: transform 0.25s ease; }

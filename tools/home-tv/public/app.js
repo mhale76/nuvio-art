@@ -1,6 +1,12 @@
 /* Home TV, stage 1 front end. No build step: plain JavaScript, one file. */
 (function () {
   'use strict';
+  // A TV that opens the normal address goes to the big-screen page. Settings can force it either way
+  // on any device ("Big screen layout"), and the TV page's "Phone layout" button turns it off here.
+  const TV_UA = /Android TV|GoogleTV|Google TV|SHIELD|BRAVIA|\bAFT[A-Z0-9]{1,6}\b|Smart-?TV|SMART-TV|Tizen|Web0S|webOS|HbbTV|CrKey|\bTV\b/;
+  const tvMode = () => { try { const v = JSON.parse(localStorage.getItem('hometv.tvmode')); return v === 'on' || v === 'off' ? v : 'auto'; } catch (e) { return 'auto'; } };
+  const wantsTv = () => tvMode() === 'on' || (tvMode() === 'auto' && TV_UA.test(navigator.userAgent));
+  if (location.pathname !== '/tv' && wantsTv()) { location.replace('/tv'); return; }
   if (location.pathname === '/tv') return;   // the big-screen version, at the end of this file, takes over
   const view = document.getElementById('view');
   const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -101,7 +107,74 @@
   }
 
   // ---------- home ----------
-  function home() {
+  // Two versions. "Discover" is the one shown. The channel list version is kept, and hidden
+  // unless Settings > Home page says otherwise.
+  const homeStyle = () => (store.get('homestyle', 'discover') === 'classic' ? 'classic' : 'discover');
+  function home() { if (homeStyle() === 'classic') homeClassic(); else homeDiscover(); }
+
+  const H = { j: null, at: 0, busy: false, x: {}, y: 0, moved: 0 };
+  const TINTS = ['#2B3A67', '#3A2B5E', '#1F4A45', '#5A2E2E', '#4A3F1F', '#233B5C', '#3B2447', '#24384F'];
+  const pic = (u) => (/^https?:\/\//.test(u || '') ? '<img src="' + esc(u) + '" alt="" loading="lazy" onerror="this.remove()">' : '');
+  const chLabel = (c) => (c.num == null ? '' : c.num + ' ') + c.name;
+  function whenText(s) {
+    const d = new Date(s), t = new Date(S.now), day = (x) => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime();
+    const n = Math.round((day(d) - day(t)) / 86400000);
+    return (n === 0 ? 'Today' : n === 1 ? 'Tomorrow' : d.toLocaleDateString('en-GB', { weekday: 'long' })) + ' ' + hm(s);
+  }
+  // One card. o: href, ext (opens outside the app), img, tag, label, bar (per cent), title, sub.
+  const ncard = (o, i) => '<a class="nhcard" href="' + esc(o.href) + '"' + (o.ext ? ' target="_blank" rel="noopener"' : '') + '><span class="nhart" style="background:' + TINTS[i % TINTS.length] + '">' + pic(o.img) +
+    (o.tag ? '<span class="nhtag">' + esc(o.tag) + '</span>' : '') + (o.label ? '<span class="nhlab">' + esc(o.label) + '</span>' : '') +
+    (o.bar != null ? '<i style="width:' + o.bar + '%"></i>' : '') + '</span><b>' + esc(o.title) + '</b><span class="nhsub">' + esc(o.sub) + '</span></a>';
+  const nrow = (id, title, cards) => (cards.length ? '<section class="nhrow"><h2>' + esc(title) + '</h2><div class="nhtrack" data-nrow="' + id + '">' + cards.join('') + '</div></section>' : '');
+  async function loadDiscover() {
+    if (H.busy) return;
+    H.busy = true;
+    try { H.j = await api('/api/tv/home'); H.at = Date.now(); } catch (e) { /* keep what we have */ }
+    H.busy = false;
+  }
+  function drawDiscover() {
+    const j = H.j, now = S.now;
+    const date = new Date(now).toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long' });
+    let h = '<div class="page nhp"><div class="top"><div><div class="mu" style="font-size:13px">' + esc(date) + ', ' + hm(now) + '</div><h1>Home</h1></div></div>';
+    h += emptyState();
+    if (!j && S.loaded) h += '<div class="msg mu">Finding what is on</div>';
+    const imgOf = new Map(j ? j.onNow.map((x) => [x.id, x.img]) : []);
+    const chCard = (c, i) => ncard({ href: '#/watch/' + c.id, img: imgOf.get(c.id) || '', label: chLabel(c), bar: c.now ? pct(c.now, now).toFixed(0) : null,
+      title: c.now ? c.now.t : 'No information', sub: c.now ? 'Until ' + hm(c.now.e) : '' }, i);
+    const sp = j && j.spot;
+    if (sp) {
+      const bg = sp.backdrop ? j.img + (window.innerWidth >= 900 ? 'w1280' : 'w780') + sp.backdrop : sp.img;
+      h += '<section class="nhspot">' + (/^https?:\/\//.test(bg || '') ? '<img class="nhspotart" src="' + esc(bg) + '" alt="" onerror="this.remove()">' : '') +
+        '<div class="nhshade"></div><div class="nhspottext"><div class="nhchips"><span class="nhlive"><i></i>On now</span><span>' + esc(chLabel(sp)) + '</span></div>' +
+        '<h2 class="nht">' + esc(sp.t) + '</h2>' +
+        '<div class="nhmeta">' + esc(sp.meta.concat(hm(sp.s) + ' to ' + hm(sp.e)).join(' \u00b7 ')) + '</div>' +
+        '<div class="nhprog"><span class="nhbar"><i style="width:' + pct(sp, now).toFixed(0) + '%"></i></span><span>' + minsLeft(sp, now) + ' min left</span></div>' +
+        (sp.d ? '<p>' + esc(sp.d) + '</p>' : '') +
+        '<div class="nhbtns"><a class="nhbtn nhmain" href="#/watch/' + esc(sp.ch) + '">' + ICON.play + 'Watch</a>' +
+        '<a class="nhbtn" href="#/prog/' + esc(sp.ch) + '/' + sp.s + '">Details</a></div></div></section>';
+    }
+    const favs = S.favs.map(byId).filter(Boolean);
+    h += nrow('favs', 'Favourites', favs.map((c, i) => chCard(c, i + 1)));
+    const recentIds = store.get('recent', []).length ? store.get('recent', []) : (S.last ? [S.last] : []);
+    h += nrow('recent', 'Carry on watching', recentIds.map(byId).filter(Boolean).map((c, i) => chCard(c, i + 3)));
+    if (j) {
+      h += nrow('now', 'On now', j.onNow.map((c, i) => ncard({ href: '#/watch/' + c.id, img: c.img, label: chLabel(c), bar: pct(c, now).toFixed(0), title: c.t, sub: 'Until ' + hm(c.e) }, i)));
+      h += nrow('films', 'Films on TV, today and tomorrow', j.films.map((f, i) => ncard({ href: '#/prog/' + f.ch + '/' + f.s, img: f.img, tag: f.on ? 'On now' : '',
+        title: f.t, sub: (f.on ? 'Until ' + hm(f.e) : whenText(f.s)) + ' \u00b7 ' + chLabel(f) }, i + 5)));
+      h += nrow('catch', 'Catch up', j.catchup.map((x, i) => ncard({ href: x.url, ext: true, img: x.img, tag: x.name, title: x.t, sub: 'Opens ' + x.name }, i + 2)));
+    }
+    h += '</div>';
+    const x = H.x, y = H.y;
+    view.innerHTML = h;
+    view.querySelectorAll('[data-nrow]').forEach((el) => { if (x[el.dataset.nrow]) el.scrollLeft = x[el.dataset.nrow]; });
+    view.scrollTop = y;
+  }
+  function homeDiscover() {
+    drawDiscover();
+    if (Date.now() - H.at > 55000) loadDiscover().then(() => { if (S.page === 'home' && homeStyle() === 'discover') drawDiscover(); });
+  }
+
+  function homeClassic() {
     const last = byId(S.last);
     const favs = S.favs.map(byId).filter(Boolean);
     const date = new Date(S.now).toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long' });
@@ -472,6 +545,7 @@
     if (!c) { over.textContent = S.loaded ? 'That channel is not in the line-up.' : 'Loading channels'; return; }
     if (S.last && S.last !== id && byId(S.last)) { W.prev = S.last; store.set('prev', W.prev); }   // for the last-channel button
     S.last = id; store.set('last', id); W.lastId = id;
+    store.set('recent', [id].concat(store.get('recent', []).filter((x) => x !== id)).slice(0, 12));
     showPrev();
     if (!W.group) W.group = c.group;
     document.getElementById('minilabel').textContent = (c.num == null ? '' : c.num + ' ') + c.name;
@@ -709,6 +783,12 @@
       [['dark', 'Dark'], ['light', 'Light'], ['auto', 'Match device']].map((t) => '<button data-th="' + t[0] + '" aria-pressed="' + (theme === t[0]) + '" class="' + (theme === t[0] ? 'on' : '') + '">' + t[1] + '</button>').join('') + '</div>' +
       '<div style="display:flex;justify-content:space-between;margin:16px 0 10px;font-size:13px"><span class="mu">Highlight colour</span><b>' + a.label + '</b></div><div class="sw">' +
       ACCENTS.map((x) => '<button data-accent="' + x.id + '" aria-label="' + x.label + '" aria-pressed="' + (x.id === accent) + '" class="' + (x.id === accent ? 'on' : '') + '" style="background:' + x.hex + '"></button>').join('') + '</div></div>' +
+      '<div class="sec"><h2>Layout</h2></div><div class="card">' +
+      '<div class="mu" style="font-size:13px;margin-bottom:8px">Home page</div><div class="seg" role="group" aria-label="Home page">' +
+      [['discover', 'Discover'], ['classic', 'Channel list']].map((t) => '<button data-hs="' + t[0] + '" aria-pressed="' + (homeStyle() === t[0]) + '" class="' + (homeStyle() === t[0] ? 'on' : '') + '">' + t[1] + '</button>').join('') + '</div>' +
+      '<div class="mu" style="font-size:13px;margin:16px 0 8px">Big screen layout</div><div class="seg" role="group" aria-label="Big screen layout">' +
+      [['auto', 'Auto'], ['on', 'On'], ['off', 'Off']].map((t) => '<button data-tvm="' + t[0] + '" aria-pressed="' + (tvMode() === t[0]) + '" class="' + (tvMode() === t[0] ? 'on' : '') + '">' + t[1] + '</button>').join('') + '</div>' +
+      '<div class="mu" style="font-size:12px;margin-top:8px">Auto uses the big screen layout on TVs only. On opens it on this device, for use with a remote or the arrow keys.</div></div>' +
       '<div class="sec"><h2>About</h2></div><div class="card" id="about"><div class="kv"><span>Home TV</span><span class="mu">checking</span></div></div></div>';
     view.innerHTML = h;
     try {
@@ -729,6 +809,7 @@
   function route() {
     const parts = location.hash.replace(/^#\/?/, '').split('/');
     const name = parts[0] || 'home';
+    S.page = name;
     if (name !== 'watch') { W.from = location.hash; if (S.play && !S.play.failed && document.getElementById('stage')) setMode('mini'); else stopPlay(); }
     document.querySelectorAll('.tabs a').forEach((a) => a.classList.toggle('on', a.dataset.tab === name));
     lift(0);
@@ -743,7 +824,7 @@
     else if (name === 'settings') settings();
     else if (name === 'search') search();
     else home();
-    if (name !== 'watch') view.scrollTop = 0;
+    if (name !== 'watch') view.scrollTop = name === 'home' && homeStyle() === 'discover' ? H.y : 0;   // Home keeps its place, so Back from a film returns to the same row
   }
   document.getElementById('content').addEventListener('click', (ev) => {
     if (W.mode === 'mini' && ev.target.closest('#player')) {
@@ -752,7 +833,7 @@
       ev.preventDefault(); return;
     }
     if (W.opts && !ev.target.closest('#opts,[data-more]')) setOpts(false);   // a tap anywhere else closes the options
-    const t = ev.target.closest('[data-back],[data-leave],[data-prev],[data-more],[data-fit],[data-sleep],[data-lock],[data-dfav],[data-season],[data-ep],[data-list],[data-listclose],[data-tune],[data-lg],[data-group],[data-shift],[data-ch],[data-close],[data-retry],[data-stopwait],[data-tap],[data-fav],[data-full],[data-th],[data-accent],[data-ask],[data-verdict],[data-askclose],[data-paste],[data-savelink]');
+    const t = ev.target.closest('[data-back],[data-leave],[data-prev],[data-more],[data-fit],[data-sleep],[data-lock],[data-dfav],[data-season],[data-ep],[data-list],[data-listclose],[data-tune],[data-lg],[data-group],[data-shift],[data-ch],[data-close],[data-retry],[data-stopwait],[data-tap],[data-fav],[data-full],[data-hs],[data-tvm],[data-th],[data-accent],[data-ask],[data-verdict],[data-askclose],[data-paste],[data-savelink]');
     if (!t) return;
     const d = t.dataset;
     if ('back' in d) { if (history.length > 1) history.back(); else location.hash = '#/guide'; }
@@ -789,6 +870,8 @@
     else if ('paste' in d) { D.paste = !D.paste; D.said = ''; drawAsk(); const el = document.getElementById('wlink'); if (el) el.focus(); }
     else if ('savelink' in d) { const el = document.getElementById('wlink'); sendLink({ text: el ? el.value : '', scope: d.savelink },
       (r) => 'Saved: ' + r.name + (r.scope === 'episode' ? ', for this episode.' : ', for the programme.')); }
+    else if ('hs' in d) { store.set('homestyle', d.hs); H.x = {}; H.y = 0; settings(); }
+    else if ('tvm' in d) { store.set('tvmode', d.tvm); if (wantsTv()) location.href = '/tv'; else settings(); }
     else if ('th' in d) { store.set('theme', d.th); applyLook(); settings(); }
     else if ('accent' in d) { store.set('accent', d.accent); applyLook(); settings(); }
   });
@@ -800,11 +883,17 @@
     else if (ev.key === 'PageDown') zap(1);
   });
   // Remember where the row of groups has been scrolled to (scroll events do not bubble: capture).
-  view.addEventListener('scroll', (ev) => { const el = ev.target; if (el.classList && el.classList.contains('chips') && !el.classList.contains('dseasons')) S.chipX = el.scrollLeft; }, true);
+  view.addEventListener('scroll', (ev) => {
+    const el = ev.target;
+    if (el.classList && el.classList.contains('chips') && !el.classList.contains('dseasons')) S.chipX = el.scrollLeft;
+    else if (el.dataset && el.dataset.nrow) { H.x[el.dataset.nrow] = el.scrollLeft; H.moved = Date.now(); }
+    else if (el === view && S.page === 'home' && view.querySelector('.nhp')) { H.y = view.scrollTop; H.moved = Date.now(); }
+  }, true);
   const tabsNav = document.querySelector('nav.tabs');
   if (tabsNav) tabsNav.addEventListener('click', (ev) => {
     if (!ev.target.closest('a')) return;
     S.chipX = 0; const el = view.querySelector('.chips:not(.dseasons)'); if (el) el.scrollLeft = 0;
+    H.x = {}; H.y = 0; view.querySelectorAll('[data-nrow]').forEach((r) => { r.scrollLeft = 0; });
   });
   window.addEventListener('hashchange', route);
   window.addEventListener('pagehide', () => endSession());
@@ -818,7 +907,8 @@
   setInterval(async () => {
     await loadChannels();
     const name = location.hash.replace(/^#\/?/, '').split('/')[0] || 'home';
-    if (name === 'home' && view.scrollTop < 40) home();
+    if (name === 'home' && homeStyle() === 'discover') { if (Date.now() - H.moved > 4000) homeDiscover(); }   // not while a finger is moving it
+    else if (name === 'home' && view.scrollTop < 40) home();
     if (name === 'watch' && W.open) renderList();
   }, 60000);
 
@@ -868,7 +958,7 @@
   const now = () => Date.now() + T.off;
   const pct = (p) => Math.max(0, Math.min(100, ((now() - p.s) / (p.e - p.s)) * 100)).toFixed(0);
   const chName = (c) => (c.num == null ? '' : c.num + ' ') + c.name;
-  const pic = (u) => (/^https?:\/\//.test(u || '') ? '<img src="' + esc(u) + '" alt="" loading="lazy">' : '');
+  const pic = (u) => (/^https?:\/\//.test(u || '') ? '<img src="' + esc(u) + '" alt="" loading="lazy" onerror="this.remove()">' : '');
   function when(s) {
     const d = new Date(s), t = new Date(now()), day = (x) => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime();
     const n = Math.round((day(d) - day(t)) / 86400000);
@@ -886,7 +976,7 @@
     menu.className = 'tvmenu' + (T.page === 'home' && T.y === 0 ? ' seethru' : '');
     menu.innerHTML = '<span class="tvlogo">Home TV</span>' + MENU.map((m) =>
       '<button class="f tvmi' + (T.page === m.id ? ' on' : '') + '" data-k="menu:' + m.id + '" data-page="' + m.id + '"' + (T.page === m.id ? ' aria-current="page"' : '') + '>' + m.label + '</button>').join('') +
-      '<span class="tvright"><span class="tvclock" id="tvclock">' + hm(now()) + '</span></span>';
+      '<span class="tvright"><button class="f tvmi tvexit" data-k="menu:exit" data-exit>Phone layout</button><span class="tvclock" id="tvclock">' + hm(now()) + '</span></span>';
   }
   function home() {
     const h = T.home;
@@ -983,6 +1073,9 @@
       const near = Math.min(...c.map((x) => x.d));
       for (const x of c) if (x.d <= near + 40 * (a.height / Math.max(1, cur.offsetHeight)) && x.dx < score) { score = x.dx; best = x.e; }
     }
+    // Up into the menu always lands on the current page's name, never on whatever is nearest
+    // (so a stray OK cannot hit "Phone layout").
+    if (best && dir === 'up' && best.closest('.tvmenu') && !cur.closest('.tvmenu')) best = menu.querySelector('.tvmi.on') || best;
     if (best) focus(best);
   }
   // Each layer (details, a channel playing, the Live TV page) is a step in the browser's history,
@@ -1097,10 +1190,14 @@
   });
   stage.addEventListener('click', (ev) => {
     if (T.play && !ev.target.closest('[data-play]')) { const c = T.byId.get(T.play.id); if (c) strip(c); return; }
-    const t = ev.target.closest('[data-page],[data-play],[data-more],[data-open],[data-group],[data-close]');
+    const t = ev.target.closest('[data-page],[data-play],[data-more],[data-open],[data-group],[data-close],[data-exit]');
     if (!t) return;
     const d = t.dataset;
-    if ('page' in d) {
+    if ('exit' in d) {   // two presses, so it cannot happen by accident. Settings > Big screen layout brings it back
+      if (t.dataset.sure) { ls.set('tvmode', 'off'); location.href = '/'; }
+      else { t.dataset.sure = '1'; t.textContent = 'Press OK again for the phone layout'; t.addEventListener('blur', () => { delete t.dataset.sure; t.textContent = 'Phone layout'; }, { once: true }); }
+    }
+    else if ('page' in d) {
       if (d.page === T.page) return;
       if (d.page === 'home') { back(); return; }
       push(); T.page = d.page; draw(false); const m = menu.querySelector('.tvmi.on'); if (m) focus(m);

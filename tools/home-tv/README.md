@@ -197,6 +197,25 @@ Changed in 0.13.0: 5's programme page (`channel5.com/show/<name>`) is offered
 at once as a best guess and is never fetched to check, because the check gave
 wrong answers on 5's pages. Wrong still removes it.
 
+Added in 0.14.0:
+
+- **A new Home for the phone, tablet and laptop ("Discover").** A spotlight on
+  what is on now (Watch, Details), then rows that scroll sideways: Favourites,
+  Carry on watching (the last 12 channels played on this device), On now, Films
+  on TV today and tomorrow, Catch up. A channel card plays. A film card opens
+  details. A catch-up card opens the service. Home keeps its place, down and
+  sideways, so Back from a film returns to the same row. The Home button on the
+  menu bar goes back to the start. Uses `/api/tv/home`.
+- **The old Home (the channel list) is kept and hidden.** Settings > Layout >
+  Home page > Channel list brings it back on that device (`hometv.homestyle`).
+- **Big screen layout.** Settings > Layout > Big screen layout: Auto, On, Off
+  (`hometv.tvmode`). Auto sends a TV that opens the normal address to `/tv`,
+  going by the browser's name (Android TV, Shield, Fire TV, Bravia, Tizen,
+  webOS and others). On does the same on any device. The TV page has a "Phone
+  layout" button on its menu, which needs two presses and sets it to Off.
+  `/tv` typed by hand always opens the TV page.
+- On the TV page, Up into the menu always lands on the current page's name.
+
 Not built yet: sound track choice, subtitles, reminders.
 
 ## Files
