@@ -86,6 +86,17 @@ Added in 0.8.0: programme search and wide-screen pages.
   (episodes and other showings on the right) and the Guide's quick sheet is a
   panel on the right.
 
+Added in 0.9.0: other ways to watch, on the details page (needs a TMDB match).
+
+- **Nuvio**: a `nuvio://series/<imdb id>` or `nuvio://movie/<imdb id>` link, which
+  the Nuvio phone app opens on that title's page. Falls back to
+  `nuvio://tmdb/tv/<id>` when TMDB has no IMDb id.
+- **UK streaming services** that have the title, from TMDB's where-to-watch data
+  (JustWatch's, and credited on the page): free, subscription and with-adverts.
+  BBC iPlayer and Netflix open that service's search for the title, Channel 4
+  opens its programme page, and the others open TMDB's where-to-watch page for
+  the title. Nothing is played by this app.
+
 Not built yet: sound track choice, subtitles, reminders.
 
 ## Files

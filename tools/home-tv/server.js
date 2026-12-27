@@ -60,7 +60,7 @@ const os = require('os');
 const crypto = require('crypto');
 const { spawn } = require('child_process');
 
-const VERSION = '0.8.0';
+const VERSION = '0.9.0';
 const DISPATCHARR = (process.env.DISPATCHARR_URL || 'http://192.168.1.29:9191').replace(/\/$/, '');
 const PORT = parseInt(process.env.PORT || '8412', 10);
 const REFRESH_MS = parseInt(process.env.REFRESH_MINUTES || '30', 10) * 60000;
@@ -293,6 +293,43 @@ function pickResult(results, title, kind, year, mins) {
   return ok[0];
 }
 
+// Which UK services have a title, from TMDB (the data is JustWatch's). Subscription, free and
+// with-adverts only; channel add-ons and "with ads" tiers are folded into their parent service.
+function shapeWatch(d) {
+  const gb = (((d['watch/providers'] || {}).results) || {}).GB;
+  if (!gb) return null;
+  const seen = new Set(), list = [];
+  for (const [kind, label] of [['free', 'Free'], ['flatrate', 'Subscription'], ['ads', 'With adverts']]) {
+    for (const x of gb[kind] || []) {
+      let name = String(x.provider_name || '');
+      if (/Amazon Channel|Apple TV Channel|Roku Premium Channel/i.test(name)) continue;
+      name = name.replace(/\s+(standard|basic)?\s*with ads$/i, '').replace(/\bPlus\b/g, '+').replace(/\s+\+/g, '+').trim();
+      const k = name.toLowerCase();
+      if (!name || seen.has(k)) continue;
+      seen.add(k);
+      list.push({ name, logo: x.logo_path || '', kind: label });
+    }
+  }
+  return { link: gb.link || '', list: list.slice(0, 8), more: !!((gb.rent || []).length || (gb.buy || []).length) };
+}
+// Where a tap on a service goes. Only a few services have an address that can be built from
+// a title; the rest go to TMDB's own where-to-watch page for the title, which links on.
+const slug = (t) => norm(t).replace(/ /g, '-');
+const DIRECT = [
+  [/^bbc iplayer$/i, (t) => 'https://www.bbc.co.uk/iplayer/search?q=' + encodeURIComponent(t)],
+  [/^netflix$/i, (t) => 'https://www.netflix.com/search?q=' + encodeURIComponent(t)],
+  [/^channel 4$/i, (t) => 'https://www.channel4.com/programmes/' + slug(t)]
+];
+function waysFor(t) {
+  if (!t) return null;
+  const nuvio = t.imdb ? 'nuvio://' + (t.kind === 'tv' ? 'series' : 'movie') + '/' + t.imdb
+    : 'nuvio://tmdb/' + (t.kind === 'tv' ? 'tv' : 'movie') + '/' + t.id;
+  const w = t.watch || { link: '', list: [], more: false };
+  return { nuvio, link: w.link, more: w.more, list: w.list.map((x) => {
+    const d = DIRECT.find((r) => r[0].test(x.name));
+    return { name: x.name, logo: x.logo, kind: x.kind, url: d ? d[1](t.title) : w.link, direct: !!d };
+  }).filter((x) => x.url) };
+}
 function shapeMovie(d) {
   const gb = ((d.release_dates || {}).results || []).find((x) => x.iso_3166_1 === 'GB');
   const cert = gb ? (gb.release_dates.find((x) => x.certification) || {}).certification || '' : '';
@@ -300,6 +337,7 @@ function shapeMovie(d) {
   return { kind: 'movie', id: d.id, title: d.title, year: yearOf(d.release_date), runtime: d.runtime || 0,
     genres: (d.genres || []).map((g) => g.name).slice(0, 3), rating: d.vote_count > 20 ? Math.round(d.vote_average * 10) / 10 : 0,
     overview: d.overview || '', backdrop: d.backdrop_path || '', poster: d.poster_path || '', cert,
+    imdb: /^tt\d+$/.test(d.imdb_id || '') ? d.imdb_id : '', watch: shapeWatch(d),
     by: crew.filter((c) => c.job === 'Director').map((c) => c.name).slice(0, 2),
     cast: ((d.credits || {}).cast || []).slice(0, 10).map((c) => ({ n: c.name, r: c.character || '', p: c.profile_path || '' })) };
 }
@@ -311,6 +349,7 @@ function shapeTv(d) {
     seasons: (d.seasons || []).filter((x) => x.season_number > 0).map((x) => ({ n: x.season_number, count: x.episode_count })),
     genres: (d.genres || []).map((g) => g.name).slice(0, 3), rating: d.vote_count > 20 ? Math.round(d.vote_average * 10) / 10 : 0,
     overview: d.overview || '', backdrop: d.backdrop_path || '', poster: d.poster_path || '', cert: gb ? gb.rating || '' : '',
+    imdb: /^tt\d+$/.test((d.external_ids || {}).imdb_id || '') ? d.external_ids.imdb_id : '', watch: shapeWatch(d),
     by: (d.created_by || []).map((c) => c.name).slice(0, 2),
     cast: ((d.aggregate_credits || {}).cast || []).slice(0, 10).map((c) => ({ n: c.name, r: ((c.roles || [])[0] || {}).character || '', p: c.profile_path || '' })) };
 }
@@ -335,10 +374,10 @@ async function lookup(p, ch) {
     return hit ? { mt: hit.mt, id: hit.id } : null;
   });
   if (!found) return null;
-  return cached(found.mt + '|' + found.id, async () => {
+  return cached(found.mt + '|' + found.id + '|w', async () => {   // "w": answers kept before 0.9.0 had no where-to-watch
     const d = found.mt === 'movie'
-      ? await tmdbGet('/movie/' + found.id + '?language=en-GB&append_to_response=credits,release_dates')
-      : await tmdbGet('/tv/' + found.id + '?language=en-GB&append_to_response=aggregate_credits,content_ratings');
+      ? await tmdbGet('/movie/' + found.id + '?language=en-GB&append_to_response=credits,release_dates,watch/providers')
+      : await tmdbGet('/tv/' + found.id + '?language=en-GB&append_to_response=aggregate_credits,content_ratings,watch/providers,external_ids');
     if (!d) return d;
     return found.mt === 'movie' ? shapeMovie(d) : shapeTv(d);
   });
@@ -703,7 +742,7 @@ async function handle(req, res) {
     let eps = null;
     if (t && t.kind === 'tv') eps = await season(t.id, ep ? ep.s : (t.seasons[0] || { n: 1 }).n);
     return json(res, 200, { now, img: TMDB_IMG, channel: { id: c.id, num: c.num, name: c.name }, prog: pr,
-      ep, tmdb: t, season: eps, showings: shows, tmdbStatus: !TMDB_KEY ? 'key not set' : tmdbState.error || 'ok' });
+      ep, tmdb: t, ways: waysFor(t), season: eps, showings: shows, tmdbStatus: !TMDB_KEY ? 'key not set' : tmdbState.error || 'ok' });
   }
 
   // Programmes anywhere in the guide whose title contains the words asked for. One row per

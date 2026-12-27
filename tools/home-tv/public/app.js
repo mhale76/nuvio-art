@@ -588,6 +588,17 @@
     if (p.d) h += '<p class="dsyn">' + esc(p.d) + '</p>';
     if (t && t.overview && t.overview !== p.d) h += (p.d ? '<h2 class="dh">About the ' + (t.kind === 'tv' ? 'series' : 'film') + '</h2>' : '') + '<p class="dsyn' + (p.d ? ' mu' : '') + '">' + esc(t.overview) + '</p>';
     if (t && t.by.length) h += '<div class="mu dby">' + (t.kind === 'tv' ? 'Created by ' : 'Directed by ') + esc(t.by.join(' and ')) + '</div>';
+    // Other ways to watch: hand over to Nuvio, or to a streaming service that has the title in the UK.
+    const w = j.ways;
+    if (w) {
+      h += '<h2 class="dh">' + (t.kind === 'tv' ? 'Watch other episodes' : 'Watch any time') + '</h2><div class="ways">' +
+        '<a class="way" href="' + esc(w.nuvio) + '"><span class="wlogo nv" aria-hidden="true">N</span><span class="wt"><b>Nuvio</b><span>Opens it in the app</span></span></a>' +
+        w.list.map((x) => '<a class="way" href="' + esc(x.url) + '" target="_blank" rel="noopener">' +
+          (x.logo ? '<img class="wlogo" src="' + esc(img(x.logo, 'w92')) + '" alt="" loading="lazy">' : '<span class="wlogo" aria-hidden="true">' + esc(x.name[0]) + '</span>') +
+          '<span class="wt"><b>' + esc(x.name) + '</b><span>' + esc(x.kind) + (x.direct ? '' : ', via TMDB') + '</span></span></a>').join('') +
+        (w.more && w.link ? '<a class="way" href="' + esc(w.link) + '" target="_blank" rel="noopener"><span class="wlogo" aria-hidden="true">&pound;</span><span class="wt"><b>Rent or buy</b><span>Options on TMDB</span></span></a>' : '') + '</div>' +
+        (w.list.length ? '' : '<div class="mu" style="font-size:12px;margin-top:8px">Not listed on a UK streaming service.</div>');
+    }
     if (t && t.cast.length) {
       h += '<h2 class="dh">Cast</h2><div class="cast">' + t.cast.map((x) => {
         const ini = x.n.split(/\s+/).map((w) => w[0]).slice(0, 2).join('').toUpperCase();
@@ -605,7 +616,7 @@
       esc((x.num == null ? '' : x.num + ' ') + x.name) + (x.ep || x.st ? ' &middot; ' + esc([x.ep, x.st].filter(Boolean).join(' ')) : '') + '</span></span>' +
       (x.s <= now ? '<span class="live">On now</span>' : '') + '</a>').join('') + '</div>';
     if (side) h += '<div class="dside">' + side + '</div>';
-    h += '<div class="credit">' + (t ? 'Details and artwork come from TMDB. This app uses the TMDB API but is not endorsed or certified by TMDB.'
+    h += '<div class="credit">' + (t ? 'Details and artwork come from TMDB, and where-to-watch details from JustWatch. This app uses the TMDB API but is not endorsed or certified by TMDB.'
       : j.tmdbStatus === 'key not set' ? 'Guide details only. Add a TMDB key to the app for cast and artwork.'
       : j.tmdbStatus !== 'ok' ? 'Guide details only. TMDB: ' + esc(j.tmdbStatus) + '.' : 'Guide details only. No match was found on TMDB.') + '</div></div></div>';
     view.innerHTML = h;
