@@ -83,6 +83,9 @@
     return '<div class="chips">' + all + groups().map((g) =>
       '<button class="chip' + (S.group === g ? ' on' : '') + '" data-group="' + esc(g) + '">' + esc(g) + '</button>').join('') + '</div>';
   }
+  // The row of groups keeps its sideways place when the page is redrawn (choosing a group, Earlier
+  // and Later, the minute refresh). It goes back to the start when a button on the menu bar is pressed.
+  function putChips() { const el = view.querySelector('.chips:not(.dseasons)'); if (el && S.chipX) el.scrollLeft = S.chipX; }
   function row(c) {
     const p = c.now;
     return '<a class="row" href="#/watch/' + c.id + '"><span class="num">' + esc(c.num == null ? '' : c.num) + '</span>' +
@@ -118,6 +121,7 @@
     h += '<div class="sec"><h2>Channels</h2><span class="mu" style="font-size:13px">' + shown().length + '</span></div>' + chips();
     h += '<div class="rows">' + shown().map(row).join('') + '</div></div>';
     view.innerHTML = h;
+    putChips();
   }
 
   // ---------- search ----------
@@ -162,6 +166,7 @@
     view.innerHTML = '<div class="gpage"><div class="ghead"><div class="top"><h1>Guide</h1>' +
       '<div style="display:flex;gap:8px"><button class="chip" data-shift="-3">Earlier</button><button class="chip" data-shift="0">Now</button><button class="chip" data-shift="3">Later</button></div></div>' +
       chips() + '</div><div class="grid" id="grid"><div class="msg mu" style="margin:20px">Loading guide</div></div><div id="sheet"></div></div>';
+    putChips();
     let j;
     try { j = await api('/api/guide?start=' + G.start + '&hours=' + G.hours); } catch (e) {
       document.getElementById('grid').innerHTML = '<div class="msg" style="margin:20px">The guide could not be loaded.</div>'; return;
@@ -792,6 +797,13 @@
     else if (ev.key === 'Escape' && W.open && !inFull()) setList(false);
     else if (ev.key === 'PageUp') zap(-1);
     else if (ev.key === 'PageDown') zap(1);
+  });
+  // Remember where the row of groups has been scrolled to (scroll events do not bubble: capture).
+  view.addEventListener('scroll', (ev) => { const el = ev.target; if (el.classList && el.classList.contains('chips') && !el.classList.contains('dseasons')) S.chipX = el.scrollLeft; }, true);
+  const tabsNav = document.querySelector('nav.tabs');
+  if (tabsNav) tabsNav.addEventListener('click', (ev) => {
+    if (!ev.target.closest('a')) return;
+    S.chipX = 0; const el = view.querySelector('.chips:not(.dseasons)'); if (el) el.scrollLeft = 0;
   });
   window.addEventListener('hashchange', route);
   window.addEventListener('pagehide', () => endSession());

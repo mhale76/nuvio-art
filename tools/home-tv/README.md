@@ -170,6 +170,10 @@ Added in 0.12.2: on a touch screen, a tap on the picture toggles the player's
 controls. A second tap puts them away at once. They still go by themselves
 after four seconds. A tap on a control keeps them up. A mouse is unchanged.
 
+Fixed in 0.12.3: choosing a group on the Guide or Home no longer sends the row
+of groups back to its start. It keeps its place through redraws, and goes back
+to the start only when a button on the menu bar is pressed.
+
 Not built yet: sound track choice, subtitles, reminders.
 
 ## Files
