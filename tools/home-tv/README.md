@@ -23,8 +23,14 @@ screen, swipe up or down to change channel and swipe right to open the list. On 
 keyboard, C toggles the list and Page Up and Page Down change channel. Changing
 channel releases the old stream at once.
 
-Not built yet: programme pages with TMDB data, dropping a phone when a TV needs
-the connection.
+Added in 0.3.0: a programme details page. Open it with More details on the Guide
+sheet, or by tapping the programme title or an Up next row under the player. It
+shows the guide description, other showings across the line-up, and, when
+`TMDB_KEY` is set and the title matches exactly, artwork, certificate, cast and
+a series and episode list with expanding rows. Without a key or a match it shows
+guide details only. TMDB answers are kept in `/data/tmdb-cache.json` for a week.
+
+Not built yet: dropping a phone when a TV needs the connection, reminders.
 
 ## Files
 
@@ -42,6 +48,7 @@ the connection.
 | `REFRESH_MINUTES` | `30` |
 | `MAX_SESSIONS` | `3` (channels playing at once through this app) |
 | `WORK_DIR` | `/tmp/home-tv` (HLS segments, deleted when playback stops) |
+| `TMDB_KEY` | empty. A TMDB v3 key or v4 token, typed into the app's settings, never into code |
 
 ## Checks
 

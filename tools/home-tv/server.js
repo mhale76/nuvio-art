@@ -24,6 +24,9 @@
      MAX_SESSIONS      channels playing at once through this app, default 3
      WORK_DIR          where HLS segments are written, default <tmp>/home-tv
      FFMPEG            ffmpeg binary, default "ffmpeg"
+     TMDB_KEY          optional. A TMDB API key (v3) or read access token (v4).
+                       With it, programme pages gain cast, artwork and episodes
+     CACHE_FILE        where TMDB answers are kept, default /data/tmdb-cache.json
 
    Routes
      /health                 one JSON line: version, counts, guide horizon
@@ -34,6 +37,9 @@
      /api/stop?s=<session>&c=<client>   leave playback
      /hls/<session>/<client>/<file>     playlist and segments
      /logo/<id>              channel logo, fetched once and cached
+     /api/programme?ch=<id>&s=<start>   one programme: guide data, other showings,
+                             and TMDB details when a key is set and the title matches
+     /api/season?id=<tmdb id>&n=<season>   episode list for a series
 */
 'use strict';
 const http = require('http');
@@ -43,7 +49,7 @@ const os = require('os');
 const crypto = require('crypto');
 const { spawn } = require('child_process');
 
-const VERSION = '0.2.0';
+const VERSION = '0.3.0';
 const DISPATCHARR = (process.env.DISPATCHARR_URL || 'http://192.168.1.29:9191').replace(/\/$/, '');
 const PORT = parseInt(process.env.PORT || '8412', 10);
 const REFRESH_MS = parseInt(process.env.REFRESH_MINUTES || '30', 10) * 60000;
@@ -54,11 +60,19 @@ const PUBLIC = path.join(__dirname, 'public');
 const IDLE_MS = 25000;        // a viewer who has not asked for anything this long has gone
 const START_TIMEOUT_MS = 20000;
 const KEEP_PAST_MS = 6 * 3600000;
+const TMDB_KEY = (process.env.TMDB_KEY || '').trim();
+const TMDB = (process.env.TMDB_URL || 'https://api.themoviedb.org/3').replace(/\/$/, '');
+const TMDB_IMG = process.env.TMDB_IMG || 'https://image.tmdb.org/t/p/';
+const CACHE_FILE = process.env.CACHE_FILE || '/data/tmdb-cache.json';
+const TMDB_TTL_MS = 7 * 86400000;
 
 const state = { channels: [], byId: new Map(), guide: new Map(), programmes: 0,
   refreshedAt: null, error: null, horizon: null };
 const sessions = new Map();   // channel id -> session
 const logos = new Map();      // channel id -> {type, body}
+const titles = new Map();     // normalised title -> [{c: channel, p: programme}]
+const tmdbCache = new Map();  // lookup key -> {at, body}
+const tmdbState = { ok: null, error: TMDB_KEY ? null : 'key not set', dirty: false };
 
 function log() { console.log(new Date().toISOString(), ...arguments); }
 
@@ -159,6 +173,15 @@ async function refresh() {
     state.channels = channels;
     state.byId = new Map(channels.map((c) => [c.id, c]));
     state.guide = g.guide; state.programmes = g.count; state.horizon = g.horizon || null;
+    titles.clear();
+    for (const c of channels) {
+      for (const pr of g.guide.get(c.tvg) || []) {
+        const k = norm(pr.t);
+        if (!k) continue;
+        if (!titles.has(k)) titles.set(k, []);
+        titles.get(k).push({ c, p: pr });
+      }
+    }
     state.refreshedAt = Date.now(); state.error = null;
     log('refreshed:', channels.length, 'channels,', g.count, 'programmes');
   } catch (err) {
@@ -179,6 +202,147 @@ function nowNext(ch, now) {
 }
 
 const brief = (p) => p && { s: p.s, e: p.e, t: p.t };
+
+// ---------- programme details ----------
+
+function cleanTitle(t) {
+  return String(t || '').replace(/^(new|live|brand new)\s*[:\-]\s*/i, '')
+    .replace(/\s*\((\d{4}|new|repeat|hd)\)\s*$/i, '').replace(/\s+/g, ' ').trim();
+}
+function norm(t) {
+  return cleanTitle(t).toLowerCase().normalize('NFKD').replace(/[\u0300-\u036f]/g, '')
+    .replace(/&/g, ' and ').replace(/[^a-z0-9]+/g, ' ').trim();
+}
+function parseEp(ep) {
+  const m = /S\s*(\d+)\s*[ ,.:-]*\s*E(?:p)?\s*(\d+)/i.exec(ep || '');
+  return m ? { s: +m[1], e: +m[2] } : null;
+}
+// Film, series, or not sure. Only used to choose which TMDB search to run.
+function guessKind(p, ch) {
+  if (p.ep || p.st) return 'tv';
+  const mins = (p.e - p.s) / 60000;
+  if (/movie|film/i.test(p.c || '') || /movie|cinema|film/i.test(ch.group || '')) return mins >= 60 ? 'movie' : null;
+  if (p.y && mins >= 75) return 'movie';
+  return null;
+}
+
+async function tmdbGet(pathq) {
+  if (!TMDB_KEY) return null;
+  const bearer = TMDB_KEY.length > 40;
+  const url = TMDB + pathq + (bearer ? '' : (pathq.includes('?') ? '&' : '?') + 'api_key=' + encodeURIComponent(TMDB_KEY));
+  const headers = { Accept: 'application/json' };
+  if (bearer) headers.Authorization = 'Bearer ' + TMDB_KEY;
+  try {
+    const r = await fetch(url, { headers, signal: AbortSignal.timeout(8000) });
+    if (r.status === 401) { tmdbState.ok = false; tmdbState.error = 'key rejected'; return undefined; }
+    if (r.status === 404) return null;
+    if (!r.ok) { tmdbState.error = 'TMDB answered ' + r.status; return undefined; }
+    tmdbState.ok = true; tmdbState.error = null;
+    return await r.json();
+  } catch (e) { tmdbState.error = 'TMDB could not be reached'; return undefined; }
+}
+// Cached wrapper. A miss (null) is cached too; a failure (undefined) is not.
+async function cached(key, make) {
+  const hit = tmdbCache.get(key);
+  if (hit && Date.now() - hit.at < TMDB_TTL_MS) return hit.body;
+  const body = await make();
+  if (body === undefined) return null;
+  tmdbCache.set(key, { at: Date.now(), body }); tmdbState.dirty = true;
+  if (tmdbCache.size > 4000) tmdbCache.delete(tmdbCache.keys().next().value);
+  return body;
+}
+const yearOf = (d) => (d ? String(d).slice(0, 4) : '');
+
+function pickResult(results, title, kind, year, mins) {
+  const want = norm(title);
+  const ok = (results || []).filter((r) => {
+    const mt = r.media_type || kind;
+    if (mt !== 'movie' && mt !== 'tv') return false;
+    return [r.title, r.name, r.original_title, r.original_name].some((x) => x && norm(x) === want);
+  }).map((r) => Object.assign({ mt: r.media_type || kind }, r));
+  if (!ok.length) return null;
+  if (year) {
+    const y = ok.find((r) => r.mt === 'movie' && Math.abs(+yearOf(r.release_date) - +year) <= 1);
+    if (y) return y;
+  }
+  if (!kind) {
+    const prefer = mins >= 70 ? 'movie' : 'tv';
+    const pr = ok.find((r) => r.mt === prefer);
+    if (pr) return pr;
+  }
+  return ok[0];
+}
+
+function shapeMovie(d) {
+  const gb = ((d.release_dates || {}).results || []).find((x) => x.iso_3166_1 === 'GB');
+  const cert = gb ? (gb.release_dates.find((x) => x.certification) || {}).certification || '' : '';
+  const crew = (d.credits || {}).crew || [];
+  return { kind: 'movie', id: d.id, title: d.title, year: yearOf(d.release_date), runtime: d.runtime || 0,
+    genres: (d.genres || []).map((g) => g.name).slice(0, 3), rating: d.vote_count > 20 ? Math.round(d.vote_average * 10) / 10 : 0,
+    overview: d.overview || '', backdrop: d.backdrop_path || '', poster: d.poster_path || '', cert,
+    by: crew.filter((c) => c.job === 'Director').map((c) => c.name).slice(0, 2),
+    cast: ((d.credits || {}).cast || []).slice(0, 10).map((c) => ({ n: c.name, r: c.character || '', p: c.profile_path || '' })) };
+}
+function shapeTv(d) {
+  const gb = ((d.content_ratings || {}).results || []).find((x) => x.iso_3166_1 === 'GB');
+  const first = yearOf(d.first_air_date), last = yearOf(d.last_air_date);
+  const ended = /ended|canceled|cancelled/i.test(d.status || '');
+  return { kind: 'tv', id: d.id, title: d.name, year: first, years: first ? (ended && last && last !== first ? first + ' to ' + last : first) : '',
+    seasons: (d.seasons || []).filter((x) => x.season_number > 0).map((x) => ({ n: x.season_number, count: x.episode_count })),
+    genres: (d.genres || []).map((g) => g.name).slice(0, 3), rating: d.vote_count > 20 ? Math.round(d.vote_average * 10) / 10 : 0,
+    overview: d.overview || '', backdrop: d.backdrop_path || '', poster: d.poster_path || '', cert: gb ? gb.rating || '' : '',
+    by: (d.created_by || []).map((c) => c.name).slice(0, 2),
+    cast: ((d.aggregate_credits || {}).cast || []).slice(0, 10).map((c) => ({ n: c.name, r: ((c.roles || [])[0] || {}).character || '', p: c.profile_path || '' })) };
+}
+
+async function lookup(p, ch) {
+  if (!TMDB_KEY) return null;
+  const title = cleanTitle(p.t), kind = guessKind(p, ch), mins = (p.e - p.s) / 60000;
+  if (norm(title).length < 2) return null;
+  const key = 'find|' + (kind || 'any') + '|' + norm(title) + '|' + (kind === 'tv' ? '' : p.y || '');
+  const found = await cached(key, async () => {
+    const q = encodeURIComponent(title);
+    let res;
+    if (kind === 'movie') res = await tmdbGet('/search/movie?language=en-GB&query=' + q + (p.y ? '&year=' + p.y : ''));
+    else if (kind === 'tv') res = await tmdbGet('/search/tv?language=en-GB&query=' + q);
+    else res = await tmdbGet('/search/multi?language=en-GB&query=' + q);
+    if (res === undefined) return undefined;
+    let hit = pickResult(res && res.results, title, kind, p.y, mins);
+    if (!hit && kind === 'movie' && p.y) {      // guide year can be wrong: try without it
+      const again = await tmdbGet('/search/movie?language=en-GB&query=' + q);
+      hit = pickResult(again && again.results, title, kind, '', mins);
+    }
+    return hit ? { mt: hit.mt, id: hit.id } : null;
+  });
+  if (!found) return null;
+  return cached(found.mt + '|' + found.id, async () => {
+    const d = found.mt === 'movie'
+      ? await tmdbGet('/movie/' + found.id + '?language=en-GB&append_to_response=credits,release_dates')
+      : await tmdbGet('/tv/' + found.id + '?language=en-GB&append_to_response=aggregate_credits,content_ratings');
+    if (!d) return d;
+    return found.mt === 'movie' ? shapeMovie(d) : shapeTv(d);
+  });
+}
+function season(id, n) {
+  return cached('season|' + id + '|' + n, async () => {
+    const d = await tmdbGet('/tv/' + id + '/season/' + n + '?language=en-GB');
+    if (!d) return d;
+    return { n: d.season_number, episodes: (d.episodes || []).map((e) => ({ n: e.episode_number, name: e.name || '',
+      air: e.air_date || '', still: e.still_path || '', o: e.overview || '', rt: e.runtime || 0 })) };
+  });
+}
+
+function loadCache() {
+  try {
+    for (const [k, v] of JSON.parse(fs.readFileSync(CACHE_FILE, 'utf8'))) tmdbCache.set(k, v);
+    log('TMDB cache loaded:', tmdbCache.size);
+  } catch (e) { /* no cache yet */ }
+}
+setInterval(() => {
+  if (!tmdbState.dirty) return;
+  tmdbState.dirty = false;
+  fs.writeFile(CACHE_FILE, JSON.stringify([...tmdbCache]), (err) => { if (err) log('TMDB cache not saved:', err.code || err.message); });
+}, 120000).unref();
 
 // ---------- playback ----------
 
@@ -261,7 +425,8 @@ async function handle(req, res) {
     const ahead = state.horizon ? Math.round((state.horizon - now) / 360000) / 10 : null;
     return json(res, state.channels.length ? 200 : 503, { version: VERSION, channels: state.channels.length,
       programmes: state.programmes, guide_hours_ahead: ahead, refreshed_at: state.refreshedAt,
-      playing: sessions.size, error: state.error });
+      playing: sessions.size, error: state.error,
+      tmdb: !TMDB_KEY ? 'key not set' : tmdbState.ok ? 'connected' : tmdbState.error || 'not checked yet' });
   }
 
   if (p === '/api/channels') {
@@ -286,6 +451,28 @@ async function handle(req, res) {
     if (!c) return json(res, 404, { error: 'unknown channel' });
     const list = progsFor(c).filter((x) => x.e > now && x.s < now + 24 * 3600000);
     return json(res, 200, { now, id: c.id, num: c.num, name: c.name, group: c.group, logo: !!c.logo, progs: list });
+  }
+
+  if (p === '/api/programme') {
+    const c = state.byId.get(url.searchParams.get('ch'));
+    const start = parseInt(url.searchParams.get('s'), 10);
+    const pr = c && progsFor(c).find((x) => x.s === start);
+    if (!pr) return json(res, 404, { error: 'unknown programme' });
+    const t = await lookup(pr, c);
+    const ep = parseEp(pr.ep);
+    const shows = (titles.get(norm(pr.t)) || []).filter((x) => x.p.e > now && !(x.c === c && x.p === pr))
+      .sort((a, b) => a.p.s - b.p.s).slice(0, 40)
+      .map((x) => ({ ch: x.c.id, num: x.c.num, name: x.c.name, s: x.p.s, e: x.p.e, ep: x.p.ep || '', st: x.p.st || '' }));
+    let eps = null;
+    if (t && t.kind === 'tv') eps = await season(t.id, ep ? ep.s : (t.seasons[0] || { n: 1 }).n);
+    return json(res, 200, { now, img: TMDB_IMG, channel: { id: c.id, num: c.num, name: c.name }, prog: pr,
+      ep, tmdb: t, season: eps, showings: shows, tmdbStatus: !TMDB_KEY ? 'key not set' : tmdbState.error || 'ok' });
+  }
+
+  if (p === '/api/season') {
+    const id = parseInt(url.searchParams.get('id'), 10), n = parseInt(url.searchParams.get('n'), 10);
+    if (!id || isNaN(n)) return json(res, 404, { error: 'unknown season' });
+    return json(res, 200, { season: await season(id, n) });
   }
 
   m = /^\/api\/play\/([\w-]+)$/.exec(p);
@@ -356,6 +543,8 @@ async function handle(req, res) {
 
 fs.rmSync(WORK, { recursive: true, force: true });
 fs.mkdirSync(WORK, { recursive: true });
+loadCache();
+if (TMDB_KEY) tmdbGet('/configuration').then(() => log('TMDB:', tmdbState.ok ? 'connected' : tmdbState.error));
 refresh();
 setInterval(refresh, REFRESH_MS).unref();
 http.createServer((req, res) => {

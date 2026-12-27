@@ -135,6 +135,56 @@ input.find { width: 100%; height: 48px; padding: 0 16px; border-radius: 24px; bo
 .next .num { width: 44px; color: var(--mu); }
 .next span:nth-child(2) { flex: 1; }
 
+/* programme details */
+.detail { min-height: 100%; }
+.dhero { position: relative; width: 100%; aspect-ratio: 16 / 9; max-height: 46dvh; background: var(--card2); overflow: hidden; }
+.dhero.none { aspect-ratio: auto; height: 68px; background: none; }
+.dhero img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.dhero::after { content: ''; position: absolute; left: 0; right: 0; bottom: 0; height: 56px; background: linear-gradient(to bottom, transparent, var(--bg)); }
+.dhero.none::after { display: none; }
+.dback { position: absolute; left: 12px; top: 12px; z-index: 2; }
+.dfav { position: absolute; right: 12px; top: 12px; z-index: 2; }
+.dfav.on svg { fill: var(--acc); stroke: var(--acc); }
+.dbody { padding-top: 8px; }
+.dbody h1 { font-size: 28px; line-height: 34px; }
+.dmeta { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; margin-top: 6px; font-size: 13px; color: var(--mu); }
+.cert { padding: 0 6px; border: 1px solid var(--mu); border-radius: 5px; font-size: 12px; line-height: 18px; }
+.score { color: var(--acc-tx); font-weight: 600; }
+.dnow { margin-top: 14px; padding: 12px 14px 14px; border-radius: 16px; font-size: 13px; }
+.dwatch { width: 100%; height: 48px; border-radius: 24px; margin-top: 14px; font-size: 15px; }
+.btn svg.solid { fill: currentColor; stroke: none; width: 14px; height: 14px; }
+.dep { margin-top: 16px; font-size: 13px; font-weight: 600; }
+.dsyn { margin: 8px 0 0; font-size: 14px; line-height: 21px; }
+.dby { margin-top: 8px; font-size: 13px; }
+.dh { margin: 20px 0 10px; }
+.cast { display: flex; gap: 12px; overflow-x: auto; margin: 0 -20px; padding: 0 20px 4px; scrollbar-width: none; }
+.cast::-webkit-scrollbar { display: none; }
+.cm { flex: 0 0 76px; display: flex; flex-direction: column; gap: 4px; }
+.cm img, .cm .ini { width: 56px; height: 56px; border-radius: 28px; object-fit: cover; background: var(--card2); display: flex; align-items: center; justify-content: center; font-family: var(--head); font-weight: 500; font-size: 16px; }
+.cm b { font-size: 12px; line-height: 16px; font-weight: 500; }
+.cm span:last-child { font-size: 11px; line-height: 14px; color: var(--mu); }
+.dseasons { margin-bottom: 6px; }
+.eprow { border-radius: 14px; }
+.eprow.open { background: var(--card2); }
+.ephead { width: 100%; min-height: 50px; padding: 6px 10px; display: flex; align-items: center; gap: 10px; text-align: left; font-size: 14px; }
+.ephead .num { width: 22px; flex-shrink: 0; color: var(--mu); }
+.ephead b { flex: 1; font-weight: 500; }
+.ephead .mu, .ephead .live { font-size: 12px; white-space: nowrap; }
+.epbody { padding: 2px 10px 12px; display: flex; flex-direction: column; gap: 10px; }
+.eptop { display: flex; gap: 12px; align-items: center; }
+.eptop img { width: 128px; height: 72px; border-radius: 10px; object-fit: cover; background: var(--card); flex-shrink: 0; }
+.eptop div { display: flex; flex-direction: column; gap: 3px; font-size: 12px; }
+.eptop b { font-size: 13px; color: var(--tx); }
+.epbody p { margin: 0; font-size: 13px; line-height: 19px; }
+.shows { display: flex; flex-direction: column; gap: 8px; }
+.show { min-height: 56px; padding: 8px 14px; border-radius: 14px; background: var(--card); display: flex; align-items: center; gap: 12px; }
+.show .mid { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.show b { font-size: 14px; font-weight: 500; }
+.show .mid span { font-size: 12px; color: var(--mu); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.credit { margin-top: 18px; font-size: 11px; line-height: 16px; color: var(--mu); }
+.tlink span { color: var(--mu); font-weight: 500; }
+a.next { color: inherit; }
+
 /* settings */
 .card { padding: 16px; border-radius: 18px; background: var(--card); }
 .seg { display: flex; gap: 4px; padding: 4px; border-radius: 26px; background: var(--card2); }
@@ -155,5 +205,7 @@ input.find { width: 100%; height: 48px; padding: 0 16px; border-radius: 24px; bo
   .page { max-width: 980px; }
   .watch { display: grid; grid-template-columns: minmax(0, 1.7fr) minmax(300px, 1fr); align-items: start; }
   .watch .stage { max-height: 100dvh; }
+  .dhero { max-height: 420px; }
+  .detail .page { max-width: 760px; }
 }
 @media (prefers-reduced-motion: no-preference) { .bar > i { transition: width 0.4s; } }

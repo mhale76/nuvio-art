@@ -13,6 +13,7 @@
   const ICON = {
     back: '<svg aria-hidden="true" viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></svg>',
     star: '<svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 4l2.5 5.2 5.7.8-4.1 4 1 5.6L12 17l-5.1 2.6 1-5.6-4.1-4 5.7-.8z"/></svg>',
+    play: '<svg aria-hidden="true" viewBox="0 0 24 24" class="solid"><path d="M7 4l14 8-14 8z"/></svg>',
     list: '<svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 6h16M4 12h10M4 18h13"/></svg>',
     full: '<svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg>'
   };
@@ -171,6 +172,7 @@
       (p && (p.st || p.ep) ? '<div class="mu" style="font-size:12px">' + esc([p.ep, p.st].filter(Boolean).join(' ')) + '</div>' : '') +
       (p && p.d ? '<p>' + esc(p.d) + '</p>' : '') +
       '<div class="acts"><a class="btn" href="#/watch/' + c.id + '">' + (on ? 'Watch' : 'Go to channel') + '</a>' +
+      (p ? '<a class="btn plain" href="#/prog/' + c.id + '/' + p.s + '">More details</a>' : '') +
       '<button class="btn plain icon" data-close aria-label="Close details">&times;</button></div></div>';
   }
 
@@ -308,7 +310,8 @@
     try { j = await api('/api/channel/' + c.id); } catch (e) { /* show the channel alone */ }
     if (!document.getElementById('info')) return;
     const now = j.now, cur = j.progs.find((p) => p.s <= now && p.e > now), next = j.progs.filter((p) => p.s > now).slice(0, 4);
-    let h = '<div class="mu" style="font-size:13px">' + esc((c.num == null ? '' : c.num + ' ') + c.name) + '</div><h1>' + esc(cur ? cur.t : c.name) + '</h1>';
+    let h = '<div class="mu" style="font-size:13px">' + esc((c.num == null ? '' : c.num + ' ') + c.name) + '</div>' +
+      (cur ? '<h1><a class="tlink" href="#/prog/' + c.id + '/' + cur.s + '">' + esc(cur.t) + '<span aria-hidden="true"> &rsaquo;</span></a></h1>' : '<h1>' + esc(c.name) + '</h1>');
     if (cur) {
       if (cur.ep || cur.st) h += '<div class="mu" style="font-size:13px;margin-top:2px">' + esc([cur.ep, cur.st].filter(Boolean).join(' ')) + '</div>';
       h += '<div class="span" style="margin-top:12px"><span>' + hm(cur.s) + '</span><span class="bar"><i style="width:' + pct(cur, now).toFixed(0) + '%"></i></span><span>' + hm(cur.e) + '</span></div>';
@@ -317,8 +320,101 @@
     h += '<div class="acts"><button class="btn plain star' + (isFav(c.id) ? ' on' : '') + '" data-fav="' + c.id + '">' + ICON.star + (isFav(c.id) ? 'Favourite' : 'Add favourite') + '</button>' +
       '<button class="btn plain" data-full>' + ICON.full + 'Full screen</button></div>';
     if (next.length) h += '<div class="sec"><h2>Up next on this channel</h2></div>' + next.map((p) =>
-      '<div class="next"><span class="num">' + hm(p.s) + '</span><span>' + esc(p.t) + '</span><span class="mu" style="font-size:12px">' + Math.round((p.e - p.s) / 60000) + ' min</span></div>').join('');
+      '<a class="next" href="#/prog/' + c.id + '/' + p.s + '"><span class="num">' + hm(p.s) + '</span><span>' + esc(p.t) + '</span><span class="mu" style="font-size:12px">' + Math.round((p.e - p.s) / 60000) + ' min</span></a>').join('');
     box.innerHTML = h;
+  }
+
+  // ---------- programme details ----------
+  const D = { j: null, open: 0, season: null, key: '' };
+  const dayLabel = (t) => {
+    const d = new Date(t), n = new Date(); const day = (x) => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime();
+    const diff = Math.round((day(d) - day(n)) / 86400000);
+    return diff === 0 ? 'Today' : diff === 1 ? 'Tomorrow' : d.toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' });
+  };
+  const epCode = (e) => (e ? 'Series ' + e.s + ', episode ' + e.e : '');
+  const parseEp = (ep) => { const m = /S\s*(\d+)\s*[ ,.:-]*\s*E(?:p)?\s*(\d+)/i.exec(ep || ''); return m ? { s: +m[1], e: +m[2] } : null; };
+  async function prog(chId, start) {
+    const key = chId + '/' + start;
+    if (D.key !== key) { D.key = key; D.j = null; D.open = 0; D.season = null;
+      view.innerHTML = '<div class="page"><div class="msg mu">Loading details</div></div>'; }
+    let j;
+    try { j = await api('/api/programme?ch=' + chId + '&s=' + start); } catch (e) {
+      view.innerHTML = '<div class="page"><div class="top"><h1>Details</h1></div><div class="msg">That programme is no longer in the guide.</div><a class="btn plain" href="#/guide">Back to the guide</a></div>'; return;
+    }
+    if (D.key !== key || !location.hash.startsWith('#/prog/')) return;
+    D.j = j; D.season = j.season; D.open = j.ep ? j.ep.e : 0;
+    renderDetail();
+  }
+  function renderDetail() {
+    const j = D.j; if (!j) return;
+    const p = j.prog, t = j.tmdb, c = j.channel, now = Date.now(), on = p.s <= now && p.e > now;
+    const img = (path, size) => (path ? j.img + size + path : '');
+    const hero = t && t.backdrop ? img(t.backdrop, 'w780') : (p.i || (t && t.poster ? img(t.poster, 'w500') : ''));
+    const meta = [];
+    if (t) {
+      if (t.kind === 'tv' ? t.years : t.year) meta.push(esc(t.kind === 'tv' ? t.years : t.year));
+      if (t.cert) meta.push('<span class="cert">' + esc(t.cert) + '</span>');
+      if (t.kind === 'movie' && t.runtime) meta.push(Math.floor(t.runtime / 60) + 'h ' + (t.runtime % 60) + 'm');
+      if (t.kind === 'tv' && t.seasons.length) meta.push(t.seasons.length + ' series');
+      if (t.genres.length) meta.push(esc(t.genres.join(', ')));
+      if (t.rating) meta.push('<span class="score">&#9733; ' + t.rating + '</span>');
+    } else {
+      if (p.y) meta.push(esc(p.y));
+      if (p.c) meta.push(esc(p.c));
+      meta.push(Math.round((p.e - p.s) / 60000) + ' min');
+    }
+    let h = '<div class="detail"><div class="dhero' + (hero ? '' : ' none') + '">' + (hero ? '<img src="' + esc(hero) + '" alt="">' : '') +
+      '<button class="rb dback" data-back aria-label="Back">' + ICON.back + '</button>' +
+      '<button class="rb dfav star' + (isFav(c.id) ? ' on' : '') + '" data-dfav="' + c.id + '" aria-label="Favourite channel" aria-pressed="' + isFav(c.id) + '">' + ICON.star + '</button></div>' +
+      '<div class="page dbody"><h1>' + esc(t ? t.title : p.t) + '</h1><div class="dmeta">' + meta.map((m) => (m.startsWith('<span') ? m : '<span>' + m + '</span>')).join('') + '</div>';
+    h += '<div class="card dnow">' + (on ? '<span class="live">On now</span> <span class="mu">' + esc((c.num == null ? '' : c.num + ' ') + c.name) + ', ' + minsLeft(p, now) + ' min left</span>' +
+        '<div class="span" style="margin-top:8px"><span>' + hm(p.s) + '</span><span class="bar"><i style="width:' + pct(p, now).toFixed(0) + '%"></i></span><span>' + hm(p.e) + '</span></div>'
+      : '<b>' + dayLabel(p.s) + ', ' + hm(p.s) + ' to ' + hm(p.e) + '</b><div class="mu" style="font-size:12px;margin-top:2px">' + esc((c.num == null ? '' : c.num + ' ') + c.name) + (p.e <= now ? ', already shown' : '') + '</div>') + '</div>';
+    h += '<a class="btn dwatch" href="#/watch/' + c.id + '">' + (on ? ICON.play + 'Watch live' : 'Go to channel') + '</a>';
+    const epLine = [epCode(j.ep) || p.ep, p.st].filter(Boolean).join(': ');
+    if (epLine) h += '<div class="dep">' + esc(epLine) + '</div>';
+    if (p.d) h += '<p class="dsyn">' + esc(p.d) + '</p>';
+    if (t && t.overview && t.overview !== p.d) h += (p.d ? '<h2 class="dh">About the ' + (t.kind === 'tv' ? 'series' : 'film') + '</h2>' : '') + '<p class="dsyn' + (p.d ? ' mu' : '') + '">' + esc(t.overview) + '</p>';
+    if (t && t.by.length) h += '<div class="mu dby">' + (t.kind === 'tv' ? 'Created by ' : 'Directed by ') + esc(t.by.join(' and ')) + '</div>';
+    if (t && t.cast.length) {
+      h += '<h2 class="dh">Cast</h2><div class="cast">' + t.cast.map((x) => {
+        const ini = x.n.split(/\s+/).map((w) => w[0]).slice(0, 2).join('').toUpperCase();
+        return '<div class="cm">' + (x.p ? '<img src="' + esc(img(x.p, 'w185')) + '" alt="" loading="lazy">' : '<span class="ini" aria-hidden="true">' + esc(ini) + '</span>') +
+          '<b>' + esc(x.n) + '</b><span>' + esc(x.r) + '</span></div>';
+      }).join('') + '</div>';
+    }
+    if (t && t.kind === 'tv' && t.seasons.length) h += '<h2 class="dh">Episodes</h2><div class="chips dseasons">' + t.seasons.map((x) =>
+      '<button class="chip' + (D.season && D.season.n === x.n ? ' on' : '') + '" data-season="' + x.n + '">Series ' + x.n + '</button>').join('') + '</div><div id="eps">' + episodes() + '</div>';
+    const shows = j.showings.slice(0, 8);
+    if (shows.length) h += '<h2 class="dh">' + (t && t.kind === 'movie' ? 'Showing again' : 'Other showings') + '</h2><div class="shows">' + shows.map((x) =>
+      '<a class="show" href="#/prog/' + x.ch + '/' + x.s + '"><span class="mid"><b>' + dayLabel(x.s) + ', ' + hm(x.s) + '</b><span>' +
+      esc((x.num == null ? '' : x.num + ' ') + x.name) + (x.ep || x.st ? ' &middot; ' + esc([x.ep, x.st].filter(Boolean).join(' ')) : '') + '</span></span>' +
+      (x.s <= now ? '<span class="live">On now</span>' : '') + '</a>').join('') + '</div>';
+    h += '<div class="credit">' + (t ? 'Details and artwork come from TMDB. This app uses the TMDB API but is not endorsed or certified by TMDB.'
+      : j.tmdbStatus === 'key not set' ? 'Guide details only. Add a TMDB key to the app for cast and artwork.'
+      : j.tmdbStatus !== 'ok' ? 'Guide details only. TMDB: ' + esc(j.tmdbStatus) + '.' : 'Guide details only. No match was found on TMDB.') + '</div></div></div>';
+    view.innerHTML = h;
+  }
+  function episodes() {
+    const j = D.j, se = D.season, now = Date.now();
+    if (!se) return '<div class="msg mu">The episode list could not be loaded.</div>';
+    const cur = j.ep && j.ep.s === se.n ? j.ep.e : 0;
+    const onNow = j.prog.s <= now && j.prog.e > now;
+    const next = {};   // episode number -> next showing found in the guide
+    j.showings.forEach((x) => { const e = parseEp(x.ep); if (e && e.s === se.n && !next[e.e]) next[e.e] = x; });
+    return se.episodes.map((e) => {
+      const open = D.open === e.n, live = cur === e.n && onNow, sh = next[e.n];
+      const when = live ? '<span class="live">On now</span>' : sh ? '<span class="mu">' + dayLabel(sh.s) + ' ' + hm(sh.s) + '</span>' : cur === e.n ? '<span class="mu">This showing</span>' : '';
+      let x = '<div class="eprow' + (open ? ' open' : '') + '"><button class="ephead" data-ep="' + e.n + '" aria-expanded="' + open + '"><span class="num">' + e.n + '</span><b>' + esc(e.name || 'Episode ' + e.n) + '</b>' + when + '</button>';
+      if (open) {
+        x += '<div class="epbody"><div class="eptop">' + (e.still ? '<img src="' + esc(j.img + 'w300' + e.still) + '" alt="" loading="lazy">' : '') +
+          '<div class="mu"><b>' + epCode({ s: se.n, e: e.n }) + '</b>' + (e.air ? '<span>First shown ' + new Date(e.air).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' }) + '</span>' : '') + (e.rt ? '<span>' + e.rt + ' min</span>' : '') + '</div></div>' +
+          (e.o ? '<p>' + esc(e.o) + '</p>' : '') +
+          (live ? '<a class="btn" href="#/watch/' + j.channel.id + '">' + ICON.play + 'Watch live</a>'
+            : sh ? '<a class="btn plain" href="#/prog/' + sh.ch + '/' + sh.s + '">' + dayLabel(sh.s) + ' ' + hm(sh.s) + ' on ' + esc(sh.name) + '</a>' : '') + '</div>';
+      }
+      return x + '</div>';
+    }).join('');
   }
 
   // ---------- settings ----------
@@ -337,7 +433,7 @@
       const el = document.getElementById('about');
       if (el) el.innerHTML = [['Version', j.version], ['Channels', j.channels], ['Programmes in guide', j.programmes],
         ['Guide runs ahead', j.guide_hours_ahead == null ? 'unknown' : Math.round(j.guide_hours_ahead) + ' hours'],
-        ['Playing now through Home TV', j.playing]].map((r) => '<div class="kv"><span>' + r[0] + '</span><span class="mu">' + esc(r[1]) + '</span></div>').join('') +
+        ['Playing now through Home TV', j.playing], ['TMDB', j.tmdb || 'unknown']].map((r) => '<div class="kv"><span>' + r[0] + '</span><span class="mu">' + esc(r[1]) + '</span></div>').join('') +
         (j.error ? '<div class="kv"><span>Last refresh problem</span><span class="mu">' + esc(j.error) + '</span></div>' : '');
     } catch (e) { /* leave as is */ }
   }
@@ -348,18 +444,28 @@
     const name = parts[0] || 'home';
     if (name !== 'watch') stopPlay();
     document.querySelectorAll('.tabs a').forEach((a) => a.classList.toggle('on', a.dataset.tab === name));
+    if (name !== 'prog') D.key = '';
     if (name === 'guide') guide();
     else if (name === 'watch') { if (!document.getElementById('stage')) watchShell(); if (!S.play || S.play.id !== parts[1]) tune(parts[1]); }
+    else if (name === 'prog') prog(parts[1], parseInt(parts[2], 10));
     else if (name === 'settings') settings();
     else if (name === 'search') search();
     else home();
     if (name !== 'watch') view.scrollTop = 0;
   }
   view.addEventListener('click', (ev) => {
-    const t = ev.target.closest('[data-list],[data-listclose],[data-tune],[data-lg],[data-group],[data-shift],[data-ch],[data-close],[data-retry],[data-tap],[data-fav],[data-full],[data-th],[data-accent]');
+    const t = ev.target.closest('[data-back],[data-dfav],[data-season],[data-ep],[data-list],[data-listclose],[data-tune],[data-lg],[data-group],[data-shift],[data-ch],[data-close],[data-retry],[data-tap],[data-fav],[data-full],[data-th],[data-accent]');
     if (!t) return;
     const d = t.dataset;
-    if ('list' in d) setList(!W.open);
+    if ('back' in d) { if (history.length > 1) history.back(); else location.hash = '#/guide'; }
+    else if ('dfav' in d) { toggleFav(d.dfav); renderDetail(); }
+    else if ('season' in d) {
+      const n = +d.season, j = D.j, key = D.key;
+      api('/api/season?id=' + j.tmdb.id + '&n=' + n).then((r) => { if (D.key !== key) return; D.season = r.season; D.open = j.ep && j.ep.s === n ? j.ep.e : 0;
+        const y = view.scrollTop; renderDetail(); view.scrollTop = y; }).catch(() => {});
+    }
+    else if ('ep' in d) { D.open = D.open === +d.ep ? 0 : +d.ep; const el = document.getElementById('eps'); if (el) el.innerHTML = episodes(); }
+    else if ('list' in d) setList(!W.open);
     else if ('listclose' in d) setList(false);
     else if ('tune' in d) { setList(false); go(d.tune); }
     else if ('lg' in d) { W.group = d.lg; renderList(); }
