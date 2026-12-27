@@ -60,7 +60,7 @@ const os = require('os');
 const crypto = require('crypto');
 const { spawn } = require('child_process');
 
-const VERSION = '0.9.3';
+const VERSION = '0.9.4';
 const DISPATCHARR = (process.env.DISPATCHARR_URL || 'http://192.168.1.29:9191').replace(/\/$/, '');
 const PORT = parseInt(process.env.PORT || '8412', 10);
 const REFRESH_MS = parseInt(process.env.REFRESH_MINUTES || '30', 10) * 60000;
@@ -84,6 +84,7 @@ const CACHE_FILE = process.env.CACHE_FILE || '/data/tmdb-cache.json';
 const TMDB_TTL_MS = 7 * 86400000;
 const TRACKS_FILE = process.env.TRACKS_FILE || '/data/tracks.json';
 const WIKIDATA = process.env.WIKIDATA_URL || 'https://www.wikidata.org/wiki/Special:EntityData/';
+const BBC_PROG = process.env.BBC_PROGRAMMES_URL || 'https://www.bbc.co.uk/programmes/';
 
 const state = { channels: [], byId: new Map(), guide: new Map(), programmes: 0,
   refreshedAt: null, error: null, horizon: null };
@@ -342,17 +343,34 @@ async function providerLogos() {
 // iPlayer addresses carry the BBC's own programme id (b006t0bv for Countryfile), which cannot be
 // worked out from a title. Wikidata lists it for many programmes (property P827), and TMDB gives
 // the Wikidata id. With it, the iPlayer button opens the programme's own page with all its episodes.
-async function bbcPid(qid) {
+// Wikidata's id can be for one episode or one series, not the whole programme (for Countryfile it
+// gave an episode). So each id is checked with the BBC's own programme data and followed up to the
+// top-level programme, and it is only used when that programme's title is the one we are showing.
+// If anything is unsure the answer is "not known", and the button falls back to iPlayer's search.
+async function getJson(address) {
+  const r = await fetch(address, { headers: { Accept: 'application/json', 'User-Agent': UA + ' (home use; github.com/mhale76/nuvio-art)' }, signal: AbortSignal.timeout(6000) });
+  if (r.status === 404) return null;
+  if (!r.ok) throw new Error(String(r.status));
+  return r.json();
+}
+async function bbcPid(qid, title) {
   if (!/^Q\d+$/.test(qid || '')) return '';
-  const v = await cached('bbc|' + qid, async () => {
+  const v = await cached('bbc2|' + qid, async () => {
     try {
-      const r = await fetch(WIKIDATA + qid + '.json', { headers: { Accept: 'application/json', 'User-Agent': UA + ' (home use; github.com/mhale76/nuvio-art)' }, signal: AbortSignal.timeout(6000) });
-      if (r.status === 404) return null;
-      if (!r.ok) return undefined;
-      const e = Object.values((await r.json()).entities || {})[0] || {};
-      const c = ((e.claims || {}).P827 || [])[0];
-      const pid = c && c.mainsnak && c.mainsnak.datavalue && c.mainsnak.datavalue.value;
-      return /^[a-z0-9]{8,12}$/.test(pid || '') ? pid : null;
+      const wd = await getJson(WIKIDATA + qid + '.json');
+      if (!wd) return null;
+      const e = Object.values(wd.entities || {})[0] || {};
+      const pids = ((e.claims || {}).P827 || []).filter((c) => c.rank !== 'deprecated')
+        .sort((x, y) => (y.rank === 'preferred') - (x.rank === 'preferred'))
+        .map((c) => c.mainsnak && c.mainsnak.datavalue && c.mainsnak.datavalue.value)
+        .filter((x) => /^[a-z0-9]{8,12}$/.test(x || '')).slice(0, 3);
+      for (const pid of pids) {
+        const j = await getJson(BBC_PROG + pid + '.json');
+        let top = j && j.programme;
+        for (let i = 0; top && top.parent && top.parent.programme && i < 5; i++) top = top.parent.programme;
+        if (top && /^[a-z0-9]{8,12}$/.test(top.pid || '') && norm(top.title || '') === norm(title)) return top.pid;
+      }
+      return null;
     } catch (err) { return undefined; }
   });
   return v || '';
@@ -383,7 +401,7 @@ async function waysFor(t, title, names) {
   const all = own.concat(list);
   const bbc = all.find((x) => x.name === 'BBC iPlayer');
   if (bbc && t && t.wikidata) {
-    const pid = await bbcPid(t.wikidata);
+    const pid = await bbcPid(t.wikidata, t.title);
     if (pid) { bbc.url = 'https://www.bbc.co.uk/iplayer/episodes/' + pid + '/' + slug(t.title); bbc.note = 'all episodes'; }
   }
   const nuvio = !t ? '' : t.imdb ? 'nuvio://' + (t.kind === 'tv' ? 'series' : 'movie') + '/' + t.imdb
