@@ -182,7 +182,7 @@
   // ---------- watch ----------
   // The player page is built once and then re-tuned in place, so changing
   // channel does not drop out of full screen.
-  const W = { group: '', open: false, hide: 0, bannerT: 0, touch: null, mode: 'off', pauseT: 0, lastId: '', from: '', cur: null };
+  const W = { group: '', open: false, hide: 0, bannerT: 0, touch: null, mode: 'off', pauseT: 0, lastId: '', from: '', cur: null, byRotate: false };
   const PAUSE_LIMIT_MS = 120000;   // a paused stream still holds a connection, so let it go
   function endSession() {
     const p = S.play; S.play = null;
@@ -318,8 +318,21 @@
       else if (dx > 70 && Math.abs(dx) > 2 * Math.abs(dy)) setList(true);
     }, { passive: true });
     st.addEventListener('fullscreenchange', () => {
-      if (inFull() && screen.orientation && screen.orientation.lock) screen.orientation.lock('landscape').catch(() => {});
+      // Opened with the button: hold the screen sideways. Opened by turning the phone: leave it
+      // free, so turning the phone upright again can close full screen.
+      if (!inFull()) W.byRotate = false;
+      else if (!W.byRotate && screen.orientation && screen.orientation.lock) screen.orientation.lock('landscape').catch(() => {});
       poke();
+    });
+    // Phones only: turning the phone sideways on the player page opens the app's full screen,
+    // and turning it upright closes it again. Browsers allow full screen from a turn of the phone.
+    const so = screen.orientation;
+    if (so && so.addEventListener) so.addEventListener('change', () => {
+      const land = String(so.type).indexOf('landscape') === 0;
+      if (Math.min(screen.width, screen.height) >= 600) return;
+      if (land && W.mode === 'full' && S.play && !S.play.failed && !document.fullscreenElement && st.requestFullscreen) {
+        W.byRotate = true; st.requestFullscreen().catch(() => { W.byRotate = false; });
+      } else if (!land && inFull() && W.byRotate) document.exitFullscreen().catch(() => {});
     });
     v.addEventListener('pause', () => {
       clearTimeout(W.pauseT); W.pauseT = setTimeout(autoStop, PAUSE_LIMIT_MS);

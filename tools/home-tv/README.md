@@ -45,6 +45,9 @@ title there opens the details page. The video's own full-screen button is
 switched off, because it filled the screen with the video alone, where Back,
 Channels and the paused details cannot show; use the app's full-screen button.
 
+Added in 0.5.1: on a phone, turning it sideways on the player page opens the
+app's full screen, and turning it upright closes it again.
+
 Not built yet: dropping a phone when a TV needs the connection, reminders.
 
 ## Files
