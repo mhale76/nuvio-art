@@ -119,6 +119,24 @@ Added in 0.9.4 and 0.10.0: direct links, sourced from open data.
   gives no episode button.
 - Settings for tests only: `WIKIDATA_URL`, `WIKIDATA_API`, `BBC_PROGRAMMES_URL`.
 
+Added in 0.11.0: links into services from the Streaming Availability API
+(Movie of the Night). Off until `STREAM_KEY` is set.
+
+- One request per title, by IMDb id (or TMDB id), for the UK. The answer gives
+  each service's own address for the title, and for each episode a service has
+  now. Free and subscription options only; rent, buy and add-ons are not listed.
+- A service already on the page gets its own address ("its own page"). A service
+  only this API knows about is added. These links are used before Wikidata's.
+- "This episode": matched by episode title. By number only when the service's
+  own title is just "Episode N". Otherwise no episode button.
+- Kept for a day (episodes come and go). At most `STREAM_DAILY` requests a day,
+  90 by default; the free plan allows about 100. Two pages asking at once make
+  one request. A refused key is not asked again for an hour.
+- Only `https` addresses are accepted from the answer.
+- `/health` shows `service_links` and `service_links_today`. Settings shows the
+  same. The details page credits the API when its links are used.
+- A key from RapidAPI is recognised by its shape and sent to RapidAPI's address.
+
 Not built yet: sound track choice, subtitles, reminders.
 
 ## Files
@@ -140,6 +158,8 @@ Not built yet: sound track choice, subtitles, reminders.
 | `DISPATCHARR_USER`, `DISPATCHARR_PASS` | empty | Administrator sign-in for Dispatcharr. With both set, the TVs come first |
 | `AWAY_SECONDS` | 60 | How long a stream paused out of sight is kept |
 | `TMDB_KEY` | empty. A TMDB v3 key or v4 token, typed into the app's settings, never into code |
+| `STREAM_KEY` | empty. A Streaming Availability API key, typed into the app's settings, never into code |
+| `STREAM_DAILY` | `90` (most requests a day to that API) |
 
 ## Checks
 

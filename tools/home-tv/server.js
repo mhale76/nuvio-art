@@ -34,6 +34,9 @@
      TRACKS_FILE       where the notes on each channel's sound and subtitle tracks are
                        kept, default /data/tracks.json
      TMDB_KEY          optional. A TMDB API key (v3) or read access token (v4).
+     STREAM_KEY        optional. A key for the Streaming Availability API (Movie of the Night).
+                       Gives each service's own page for a title and for an episode. Empty: off.
+                       A key from RapidAPI is recognised by its shape and sent there instead.
                        With it, programme pages gain cast, artwork and episodes
      CACHE_FILE        where TMDB answers are kept, default /data/tmdb-cache.json
 
@@ -60,7 +63,7 @@ const os = require('os');
 const crypto = require('crypto');
 const { spawn } = require('child_process');
 
-const VERSION = '0.10.1';
+const VERSION = '0.11.0';
 const DISPATCHARR = (process.env.DISPATCHARR_URL || 'http://192.168.1.29:9191').replace(/\/$/, '');
 const PORT = parseInt(process.env.PORT || '8412', 10);
 const REFRESH_MS = parseInt(process.env.REFRESH_MINUTES || '30', 10) * 60000;
@@ -78,6 +81,11 @@ const D_PASS = process.env.DISPATCHARR_PASS || '';
 const START_TIMEOUT_MS = 20000;
 const KEEP_PAST_MS = 6 * 3600000;
 const TMDB_KEY = (process.env.TMDB_KEY || '').trim();
+const STREAM_KEY = (process.env.STREAM_KEY || '').trim();
+const STREAM_RAPID = /^[0-9a-f]{8,}msh[0-9a-f]+p\d[0-9a-f]+jsn[0-9a-f]+$/i.test(STREAM_KEY);
+const STREAM_URL = (process.env.STREAM_URL || (STREAM_RAPID ? 'https://streaming-availability.p.rapidapi.com' : 'https://api.movieofthenight.com/v4')).replace(/\/+$/, '');
+const STREAM_DAILY = Math.max(1, parseInt(process.env.STREAM_DAILY || '90', 10) || 90);   // the free plan allows about 100 a day
+const STREAM_TTL_MS = 86400000;   // catch-up episodes come and go, so a day, not a week
 const TMDB = (process.env.TMDB_URL || 'https://api.themoviedb.org/3').replace(/\/$/, '');
 const TMDB_IMG = process.env.TMDB_IMG || 'https://image.tmdb.org/t/p/';
 const CACHE_FILE = process.env.CACHE_FILE || '/data/tmdb-cache.json';
@@ -265,14 +273,20 @@ async function tmdbGet(pathq) {
   } catch (e) { tmdbState.error = 'TMDB could not be reached'; return undefined; }
 }
 // Cached wrapper. A miss (null) is cached too; a failure (undefined) is not.
-async function cached(key, make) {
+const asking = new Map();   // lookups under way, so two pages asking at once make one request
+async function cached(key, make, ttl) {
   const hit = tmdbCache.get(key);
-  if (hit && Date.now() - hit.at < TMDB_TTL_MS) return hit.body;
-  const body = await make();
-  if (body === undefined) return null;
-  tmdbCache.set(key, { at: Date.now(), body }); tmdbState.dirty = true;
-  if (tmdbCache.size > 4000) tmdbCache.delete(tmdbCache.keys().next().value);
-  return body;
+  if (hit && Date.now() - hit.at < (ttl || TMDB_TTL_MS)) return hit.body;
+  if (asking.has(key)) return asking.get(key);
+  const job = (async () => {
+    const body = await make();
+    if (body === undefined) return null;
+    tmdbCache.set(key, { at: Date.now(), body }); tmdbState.dirty = true;
+    if (tmdbCache.size > 4000) tmdbCache.delete(tmdbCache.keys().next().value);
+    return body;
+  })();
+  asking.set(key, job);
+  try { return await job; } finally { asking.delete(key); }
 }
 const yearOf = (d) => (d ? String(d).slice(0, 4) : '');
 
@@ -341,6 +355,96 @@ async function providerLogos() {
   });
   return j || {};
 }
+// ---------- service links from the Streaming Availability API ----------
+// One request per title gives every UK service's own address for the title, and for each
+// episode a service has now. Kept for a day. Off unless STREAM_KEY is set.
+const saState = { ok: null, error: STREAM_KEY ? null : 'key not set', day: '', used: 0, holdUntil: 0 };
+// One name for a service, however TMDB, the guide or this API spells it.
+function canon(name) {
+  const n = String(name || '').toLowerCase().replace(/\s+premium$/, '').trim();
+  if (/iplayer/.test(n)) return 'iplayer';
+  if (/^itv/.test(n)) return 'itvx';
+  if (/^(channel 4|all ?4)$/.test(n)) return 'all4';
+  if (/^(5|my5|channel ?5)$/.test(n)) return 'channel5';
+  if (/netflix/.test(n)) return 'netflix';
+  if (/disney/.test(n)) return 'disney';
+  if (/amazon|^prime( video)?$/.test(n)) return 'prime';
+  if (/^apple tv/.test(n)) return 'apple';
+  if (/^now( tv)?$/.test(n)) return 'now';
+  if (/discovery/.test(n)) return 'discovery';
+  if (/paramount/.test(n)) return 'paramount';
+  if (/^(hbo )?max$|^hbo max/.test(n)) return 'hbo';
+  return n.replace(/[^a-z0-9]+/g, '');
+}
+const SA_NAMES = { iplayer: 'BBC iPlayer', itvx: 'ITVX', all4: 'Channel 4', channel5: '5', netflix: 'Netflix', disney: 'Disney+',
+  prime: 'Amazon Prime Video', apple: 'Apple TV+', now: 'NOW', discovery: 'Discovery+', paramount: 'Paramount+', hbo: 'HBO Max' };
+const httpsOnly = (u) => (/^https:\/\/[^\s"'<>]+$/.test(u || '') ? u : '');
+// Free and subscription only, one per service, free first. rent/buy/add-on are counted, not listed.
+function saOptions(arr) {
+  const out = new Map(); let paid = false;
+  for (const o of Array.isArray(arr) ? arr : []) {
+    const id = canon(((o || {}).service || {}).id || ((o || {}).service || {}).name);
+    if (!id) continue;
+    if (o.type !== 'free' && o.type !== 'subscription') { if (o.type === 'rent' || o.type === 'buy') paid = true; continue; }
+    const page = httpsOnly(o.link), play = httpsOnly(o.videoLink);
+    if (!page && !play) continue;
+    const had = out.get(id);
+    if (had && !(had.type !== 'free' && o.type === 'free')) continue;
+    out.set(id, { id, name: SA_NAMES[id] || String(o.service.name || id).slice(0, 40), type: o.type, page: page || play, play: play || page });
+  }
+  return { list: [...out.values()], paid };
+}
+function shapeSa(d) {
+  const top = saOptions(((d || {}).streamingOptions || {}).gb);
+  const seasons = [];
+  for (const sn of Array.isArray((d || {}).seasons) ? d.seasons : []) {
+    const eps = [];
+    (Array.isArray(sn.episodes) ? sn.episodes : []).forEach((e, i) => {
+      const o = saOptions(((e || {}).streamingOptions || {}).gb).list;
+      if (o.length) eps.push({ i: i + 1, t: String(e.title || '').slice(0, 120), o: o.map((x) => ({ id: x.id, u: x.play })) });
+    });
+    const m = /(\d+)/.exec(String(sn.title || ''));
+    if (eps.length) seasons.push({ n: m ? +m[1] : 0, eps });
+  }
+  return { list: top.list, paid: top.paid, seasons };
+}
+async function saShow(t) {
+  if (!STREAM_KEY || !t) return null;
+  const id = t.imdb || (t.kind === 'tv' ? 'tv/' : 'movie/') + t.id;
+  return cached('sa1|' + id, async () => {
+    const day = new Date().toISOString().slice(0, 10);
+    if (saState.day !== day) { saState.day = day; saState.used = 0; if (saState.error === 'daily limit reached') saState.error = null; }
+    if (saState.used >= STREAM_DAILY) { saState.error = 'daily limit reached'; return undefined; }
+    if (Date.now() < saState.holdUntil) return undefined;   // a refused key or a fault: do not keep asking
+    saState.used++;
+    const headers = { Accept: 'application/json' };
+    if (STREAM_RAPID) { headers['X-RapidAPI-Key'] = STREAM_KEY; headers['X-RapidAPI-Host'] = new URL(STREAM_URL).host; } else headers['X-API-Key'] = STREAM_KEY;
+    try {
+      const r = await fetch(STREAM_URL + '/shows/' + id + '?country=gb&series_granularity=episode&output_language=en', { headers, signal: AbortSignal.timeout(10000) });
+      if (r.status === 401 || r.status === 403) { saState.ok = false; saState.error = 'key rejected'; saState.holdUntil = Date.now() + 3600000; return undefined; }
+      if (r.status === 404) { saState.ok = true; saState.error = null; return null; }
+      if (r.status === 429) { saState.error = 'daily limit reached'; saState.used = STREAM_DAILY; return undefined; }
+      if (!r.ok) { saState.error = 'answered ' + r.status; saState.holdUntil = Date.now() + 300000; return undefined; }
+      saState.ok = true; saState.error = null;
+      return shapeSa(await r.json());
+    } catch (e) { saState.error = 'could not be reached'; saState.holdUntil = Date.now() + 300000; return undefined; }
+  }, STREAM_TTL_MS);
+}
+// The episode in the guide, among the episodes a service has now. By title; or by number only
+// when the service's own title for it is just "Episode N", so a wrong episode is never offered.
+function saEpisode(sa, epNo, names) {
+  if (!sa || !sa.seasons.length) return null;
+  const want = (names || []).map((x) => norm(x || '')).filter(Boolean);
+  const order = sa.seasons.slice().sort((a, b) => (epNo && b.n === epNo.s ? 1 : 0) - (epNo && a.n === epNo.s ? 1 : 0));
+  for (const sn of order) for (const e of sn.eps) if (want.includes(norm(e.t)) && !/^episode \d+$/.test(norm(e.t))) return e;
+  if (epNo && epNo.s && epNo.e) {
+    const sn = sa.seasons.find((x) => x.n === epNo.s);
+    const e = sn && sn.eps.find((x) => x.i === epNo.e);
+    if (e && norm(e.t) === 'episode ' + epNo.e) return e;
+  }
+  return null;
+}
+
 // ---------- direct links into services ----------
 // A service's address for a title carries the service's own id for it, which cannot be worked out
 // from the title. Wikidata, an open database, records those ids for many titles: each kind of id
@@ -491,7 +595,7 @@ function matchEpisode(list, pr, epName) {
 }
 
 // t: the TMDB match or null. pr: the programme in the guide. names: channels it is shown on.
-async function waysFor(t, pr, names, epName, dbg) {
+async function waysFor(t, pr, names, epName, dbg, epNo) {
   const title = cleanTitle(pr.t);
   const w = (t && t.watch) || { link: '', list: [], more: false };
   // A paid tier of a service already listed ("ITVX Premium" beside "ITVX") is the same place to go.
@@ -515,23 +619,49 @@ async function waysFor(t, pr, names, epName, dbg) {
     for (const x of own) if (!x.logo) x.logo = logos[x.name.toLowerCase()] || logos[(x.name === '5' ? 'my5' : x.name).toLowerCase()] || '';
   }
   let all = own.concat(list);
+  // Each service's own page for the title, and for this episode, from the Streaming Availability API.
+  const sa = await saShow(t);
+  let credit = false, more = w.more;
+  if (sa) {
+    const logos = sa.list.length && TMDB_KEY ? await providerLogos() : {};
+    const logoFor = (id) => { for (const k of Object.keys(logos)) if (canon(k) === id && logos[k]) return logos[k]; return ''; };
+    for (const o of sa.list) {
+      const x = all.find((y) => canon(y.name) === o.id);
+      if (x) { x.url = o.page; x.direct = true; x.note = 'its own page'; x.from = 'sa'; }
+      else all.push({ name: o.name, logo: logoFor(o.id), kind: o.type === 'free' ? 'Free' : 'Subscription', url: o.page, direct: true, note: 'its own page', from: 'sa' });
+      credit = true;
+    }
+    if (sa.paid) more = true;
+    const e = saEpisode(sa, epNo, [pr.st, epName]);
+    if (e) {
+      for (const o of e.o) {
+        const i = all.findIndex((y) => canon(y.name) === o.id);
+        const x = i >= 0 ? all[i] : { name: SA_NAMES[o.id] || o.id, logo: '' };
+        all.splice(i >= 0 ? i : all.length, 0, { name: x.name, logo: x.logo, kind: 'This episode', url: o.u, direct: true, note: '', from: 'sa' });
+        credit = true;
+      }
+    }
+    if (dbg) dbg.links = { servicesWithOwnPage: sa.list.length, seasonsWithEpisodeLinks: sa.seasons.length, episodesWithLinks: sa.seasons.reduce((n, x) => n + x.eps.length, 0), thisEpisodeFound: !!e };
+  }
+  if (dbg) Object.assign(dbg, { serviceLinks: !STREAM_KEY ? 'key not set' : saState.error || (sa ? 'found' : 'title not in its list'), linkLookupsToday: saState.used });
   const ids = t && t.wikidata ? await wdIds(t.wikidata) : null;
   if (dbg) Object.assign(dbg, { tmdbMatch: !!t, wikidataEntry: !!(t && t.wikidata), idsOnEntry: ids ? Object.keys(ids).length : 0, services: {}, bbc: null });
   if (ids) {
-    // the title's own page on each service, where its id is recorded
-    await Promise.all(all.map(async (x) => {
+    // the title's own page on each service, where its id is recorded and nothing better is known
+    await Promise.all(all.filter((x) => x.from !== 'sa').map(async (x) => {
       const u = await directLink(x.name, t, ids, dbg);
       if (u) { x.url = u; x.direct = true; x.note = 'its own page'; }
     }));
-    const bbc = all.find((x) => x.name === 'BBC iPlayer');
+    const bbc = all.find((x) => x.name === 'BBC iPlayer' && x.kind !== 'This episode');
     const pid = bbc ? await bbcPid(ids, t.title) : '';
     if (dbg && bbc) dbg.bbc = { idsFromWikidata: (ids.P827 || []).length, programmeFound: !!pid };
     if (pid) {
-      bbc.url = 'https://www.bbc.co.uk/iplayer/episodes/' + pid + '/' + slug(t.title); bbc.note = 'all episodes';
+      if (bbc.from !== 'sa') bbc.url = 'https://www.bbc.co.uk/iplayer/episodes/' + pid + '/' + slug(t.title);
+      bbc.note = 'all episodes';
       const epList = await bbcEpisodes(pid);
       const ep = matchEpisode(epList, pr, epName);
       if (dbg) Object.assign(dbg.bbc, { episodesOnIplayer: epList.length, withSummary: epList.filter((x) => x.syn).length, guideHasEpisodeTitle: !!(pr.st || epName), guideDescriptionWords: words(pr.d).length, matched: !!ep });
-      if (ep) {
+      if (ep && !all.some((x) => x.name === 'BBC iPlayer' && x.kind === 'This episode')) {
         all = all.slice();
         all.splice(all.indexOf(bbc), 0, { name: 'BBC iPlayer', logo: bbc.logo, kind: 'This episode', direct: true, note: '',
           url: 'https://www.bbc.co.uk/iplayer/episode/' + ep.pid + '/' + slug(t.title + ' ' + ep.title) });
@@ -541,7 +671,7 @@ async function waysFor(t, pr, names, epName, dbg) {
   const nuvio = !t ? '' : t.imdb ? 'nuvio://' + (t.kind === 'tv' ? 'series' : 'movie') + '/' + t.imdb
     : 'nuvio://tmdb/' + (t.kind === 'tv' ? 'tv' : 'movie') + '/' + t.id;
   if (!nuvio && !all.length) return null;
-  return { nuvio, link: w.link, more: w.more, list: all };
+  return { nuvio, link: w.link, more: more && !!w.link, credit, list: all.map(({ from, ...x }) => x) };
 }
 function shapeMovie(d) {
   const gb = ((d.release_dates || {}).results || []).find((x) => x.iso_3166_1 === 'GB');
@@ -914,6 +1044,7 @@ async function handle(req, res) {
       programmes: state.programmes, guide_hours_ahead: ahead, refreshed_at: state.refreshedAt,
       playing: sessions.size, error: state.error,
       tmdb: !TMDB_KEY ? 'key not set' : tmdbState.ok ? 'connected' : tmdbState.error || 'not checked yet',
+      service_links: !STREAM_KEY ? 'key not set' : saState.error || (saState.ok ? 'connected' : 'not used yet'), service_links_today: saState.used,
       tv_priority: !tv.on ? 'off: ' + tv.error : tv.error ? 'error: ' + tv.error : tv.cursor ? 'on' : 'starting',
       tv_given: tv.yields, tv_last: tv.last,
       channels_noted: tracks.size, with_subtitles: [...tracks.values()].filter((t) => t.subs.length).length,
@@ -958,7 +1089,7 @@ async function handle(req, res) {
     let eps = null;
     if (t && t.kind === 'tv') eps = await season(t.id, ep ? ep.s : (t.seasons[0] || { n: 1 }).n);
     return json(res, 200, { now, img: TMDB_IMG, channel: { id: c.id, num: c.num, name: c.name }, prog: pr,
-      ep, tmdb: t, ways: await waysFor(t, pr, [c.name].concat(shows.map((x) => x.name)), eps && ep ? ((eps.episodes || []).find((x) => x.n === ep.e) || {}).name : '', dbg), waysDebug: dbg || undefined, season: eps, showings: shows, tmdbStatus: !TMDB_KEY ? 'key not set' : tmdbState.error || 'ok' });
+      ep, tmdb: t, ways: await waysFor(t, pr, [c.name].concat(shows.map((x) => x.name)), eps && ep ? ((eps.episodes || []).find((x) => x.n === ep.e) || {}).name : '', dbg, ep), waysDebug: dbg || undefined, season: eps, showings: shows, tmdbStatus: !TMDB_KEY ? 'key not set' : tmdbState.error || 'ok' });
   }
 
   // Programmes anywhere in the guide whose title contains the words asked for. One row per

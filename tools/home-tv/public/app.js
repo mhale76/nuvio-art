@@ -616,7 +616,8 @@
       esc((x.num == null ? '' : x.num + ' ') + x.name) + (x.ep || x.st ? ' &middot; ' + esc([x.ep, x.st].filter(Boolean).join(' ')) : '') + '</span></span>' +
       (x.s <= now ? '<span class="live">On now</span>' : '') + '</a>').join('') + '</div>';
     if (side) h += '<div class="dside">' + side + '</div>';
-    h += '<div class="credit">' + (t ? 'Details and artwork come from TMDB, and where-to-watch details from JustWatch. This app uses the TMDB API but is not endorsed or certified by TMDB.'
+    h += '<div class="credit">' + (t ? 'Details and artwork come from TMDB, and where-to-watch details from JustWatch. This app uses the TMDB API but is not endorsed or certified by TMDB.' +
+        (w && w.credit ? ' Links into each service come from the Streaming Availability API by Movie of the Night.' : '')
       : j.tmdbStatus === 'key not set' ? 'Guide details only. Add a TMDB key to the app for cast and artwork.'
       : j.tmdbStatus !== 'ok' ? 'Guide details only. TMDB: ' + esc(j.tmdbStatus) + '.' : 'Guide details only. No match was found on TMDB.') + '</div></div></div>';
     view.innerHTML = h;
@@ -661,6 +662,7 @@
       if (el) el.innerHTML = [['Version', j.version], ['Channels', j.channels], ['Programmes in guide', j.programmes],
         ['Guide runs ahead', j.guide_hours_ahead == null ? 'unknown' : Math.round(j.guide_hours_ahead) + ' hours'],
         ['Playing now through Home TV', j.playing], ['TMDB', j.tmdb || 'unknown'],
+        ['Links into services', j.service_links === 'key not set' ? 'Off. Needs a key in the app settings on the NAS' : j.service_links === 'connected' ? 'On. ' + (j.service_links_today || 0) + ' looked up today' : j.service_links === 'not used yet' ? 'On. Not used yet' : j.service_links || 'unknown'],
         ['TVs come first', j.tv_priority === 'on' ? 'On' : /^off/.test(j.tv_priority || '') ? 'Off. Needs the Dispatcharr sign-in in the app settings on the NAS' : j.tv_priority || 'unknown'],
         ['Connections given to a TV', j.tv_given == null ? 'unknown' : j.tv_given]].map((r) => '<div class="kv"><span>' + r[0] + '</span><span class="mu">' + esc(r[1]) + '</span></div>').join('') +
         (j.error ? '<div class="kv"><span>Last refresh problem</span><span class="mu">' + esc(j.error) + '</span></div>' : '');
