@@ -50,7 +50,7 @@
   async function api(path) {
     const r = await fetch(path);
     const j = await r.json().catch(() => ({}));
-    if (!r.ok) throw Object.assign(new Error(j.error || 'failed'), { detail: j.detail || '' });
+    if (!r.ok) throw Object.assign(new Error(j.error || 'failed'), { detail: j.detail || '', why: j.why || '', retry: j.retry || 0 });
     return j;
   }
   async function loadChannels() {
@@ -188,7 +188,7 @@
     const p = S.play; S.play = null;
     clearTimeout(W.pauseT);
     if (!p) return;
-    clearInterval(p.timer);
+    clearInterval(p.timer); clearTimeout(p.retryT);
     if (p.hls) { try { p.hls.destroy(); } catch (e) { /* gone */ } }
     if (p.session) navigator.sendBeacon('/api/stop?s=' + p.session + '&c=' + cid);
   }
@@ -216,6 +216,17 @@
     over.hidden = false;
     pauseInfo(false);
     over.innerHTML = '<b>Stopped after a long pause</b><span style="font-size:13px">This frees the connection for the TVs.</span><button class="btn" data-retry>Carry on watching</button>';
+  }
+  // The server decides when a paused or out-of-sight stream is let go, because a locked phone
+  // cannot be trusted to keep time. This tells it which state we are in.
+  function report() {
+    const p = S.play, v = document.getElementById('v');
+    if (!p || !p.session || !v) return;
+    const unseen = document.hidden && !document.pictureInPictureElement;
+    const st = v.paused ? (unseen ? 'away' : 'paused') : 'ok';
+    if (st === p.st) return;
+    p.st = st;
+    navigator.sendBeacon('/api/state?s=' + p.session + '&c=' + cid + '&st=' + st);
   }
   const curId = () => { const m = /^#\/watch\/([\w-]+)/.exec(location.hash); return m ? m[1] : (S.play ? S.play.id : ''); };
   const inFull = () => !!document.fullscreenElement && document.fullscreenElement.id === 'stage';
@@ -336,13 +347,13 @@
     });
     v.addEventListener('pause', () => {
       clearTimeout(W.pauseT); W.pauseT = setTimeout(autoStop, PAUSE_LIMIT_MS);
-      pauseInfo();
+      pauseInfo(); report();
       const c = S.play && byId(S.play.id); if (c && !document.getElementById('pinfo').hidden) info(c);   // bring the details up to date
     });
-    ['play', 'playing'].forEach((t) => v.addEventListener(t, () => { if (t === 'playing') clearTimeout(W.pauseT); pauseInfo(); }));
+    ['play', 'playing'].forEach((t) => v.addEventListener(t, () => { if (t === 'playing') clearTimeout(W.pauseT); pauseInfo(); report(); }));
     poke();
   }
-  async function tune(id) {
+  async function tune(id, again) {
     endSession();
     const over = document.getElementById('over'), v = document.getElementById('v');
     const c = byId(id);
@@ -351,30 +362,61 @@
     S.last = id; store.set('last', id); W.lastId = id;
     if (!W.group) W.group = c.group;
     document.getElementById('minilabel').textContent = (c.num == null ? '' : c.num + ' ') + c.name;
-    const play = S.play = { id, session: '', hls: null, timer: 0 };
-    over.textContent = 'Starting ' + c.name; pauseInfo(false);
+    const play = S.play = { id, session: '', hls: null, timer: 0, retryT: 0, waiting: !!again, st: '', stopped: null };
+    if (!again) over.textContent = 'Starting ' + c.name;   // while waiting, the waiting message stays up between tries
+    pauseInfo(false);
     try { v.pause(); v.removeAttribute('src'); v.load(); } catch (e) { /* nothing loaded */ }
-    const fail = (title, detail) => { if (S.play === play) { play.failed = true; if (W.mode === 'mini') return stopPlay(); over.hidden = false; over.innerHTML = '<b>' + esc(title) + '</b><span style="font-size:13px">' + esc(detail) + '</span><button class="btn" data-retry>Try again</button>'; } };
+    const fail = (title, detail, button) => { if (S.play === play) { play.failed = true; if (W.mode === 'mini') return stopPlay(); over.hidden = false; over.innerHTML = '<b>' + esc(title) + '</b><span style="font-size:13px">' + esc(detail) + '</span><button class="btn" data-retry>' + (button || 'Try again') + '</button>'; } };
+    // No free connection: wait, and try again by itself. The TVs come first.
+    const wait = (title, detail, secs) => {
+      if (S.play !== play) return;
+      play.waiting = true;
+      over.hidden = false;
+      over.innerHTML = '<b>' + esc(title) + '</b><span style="font-size:13px">' + esc(detail) + '</span><button class="btn plain" data-stopwait>Stop waiting</button>';
+      const next = () => {
+        if (S.play !== play) return;
+        if (document.hidden) { play.retryT = setTimeout(next, 5000); return; }   // nobody is looking: do not take a connection
+        tune(id, true);
+      };
+      play.retryT = setTimeout(next, Math.max(5, secs || 10) * 1000);
+    };
+    // The stream stopped under us: ask the server why, and say so.
+    const stopped = play.stopped = async () => {
+      if (S.play !== play || play.failed || play.waiting) return;
+      let y = {};
+      try { y = await api('/api/why?c=' + cid + '&s=' + play.session); } catch (e) { /* say the plain thing */ }
+      if (S.play !== play || play.failed || play.waiting) return;
+      const free = 'This frees the connection for the TVs.';
+      if (!y.alive && y.why === 'tv') {
+        if (play.hls) { try { play.hls.destroy(); } catch (e) { /* gone */ } play.hls = null; }
+        play.session = '';
+        return wait('A TV needed the connection', 'The TVs come first. This starts again by itself when a connection is free.', 25);
+      }
+      if (!y.alive && (y.why === 'away' || y.why === 'gone')) return fail('Stopped while you were away', free, 'Carry on watching');
+      if (!y.alive && y.why === 'paused') return fail('Stopped after a long pause', free, 'Carry on watching');
+      fail('Playback stopped', 'The stream ended.');
+    };
     info(c); if (W.open) renderList();
     play.timer = setInterval(() => { if (S.play === play) info(c); }, 60000);
     let j;
     try { j = await api('/api/play/' + id + '?c=' + cid); } catch (e) {
-      return fail(e.message === 'busy' ? 'All connections are busy' : 'This channel did not start',
-        e.message === 'busy' ? 'The TVs come first. Try again when one is free.' : 'The connections may be in use by the TVs, or the stream is down. ' + (e.detail || ''));
+      if (e.message === 'busy') return wait(e.why === 'tv' ? 'A TV has just taken the connection' : 'Waiting for a free connection',
+        e.why === 'app' ? 'Too many channels are playing through Home TV. This starts by itself when one stops.' : 'The TVs come first. This starts by itself when a connection is free.', e.retry);
+      return fail('This channel did not start', 'The stream may be down. ' + (e.detail || ''));
     }
     if (S.play !== play) { navigator.sendBeacon('/api/stop?s=' + j.session + '&c=' + cid); return; }
-    play.session = j.session;
+    play.session = j.session; play.waiting = false;
     const start = () => { if (S.play !== play) return; v.play().then(() => { over.hidden = true; banner(c); }).catch(() => {
-      over.hidden = false; over.innerHTML = '<button class="btn" data-tap>Tap to play</button>';
+      over.hidden = false; over.innerHTML = '<button class="btn" data-tap>Tap to play</button>'; report();
     }); };
     if (window.Hls && window.Hls.isSupported()) {
       play.hls = new window.Hls({ liveSyncDurationCount: 3, lowLatencyMode: false });
-      play.hls.on(window.Hls.Events.ERROR, (ev, d) => { if (d.fatal) fail('Playback stopped', 'The stream ended. A TV may have needed the connection.'); });
+      play.hls.on(window.Hls.Events.ERROR, (ev, d) => { if (d.fatal) stopped(); });
       play.hls.loadSource(j.url); play.hls.attachMedia(v);
       play.hls.on(window.Hls.Events.MANIFEST_PARSED, start);
     } else if (v.canPlayType('application/vnd.apple.mpegurl')) {
       v.src = j.url; v.addEventListener('loadedmetadata', start, { once: true });
-      v.addEventListener('error', () => fail('Playback stopped', 'The stream ended. A TV may have needed the connection.'), { once: true });
+      v.addEventListener('error', () => stopped(), { once: true });
     } else fail('This browser cannot play the stream', 'Try Chrome, Edge or Safari.');
   }
   async function info(c) {
@@ -509,7 +551,9 @@
       const el = document.getElementById('about');
       if (el) el.innerHTML = [['Version', j.version], ['Channels', j.channels], ['Programmes in guide', j.programmes],
         ['Guide runs ahead', j.guide_hours_ahead == null ? 'unknown' : Math.round(j.guide_hours_ahead) + ' hours'],
-        ['Playing now through Home TV', j.playing], ['TMDB', j.tmdb || 'unknown']].map((r) => '<div class="kv"><span>' + r[0] + '</span><span class="mu">' + esc(r[1]) + '</span></div>').join('') +
+        ['Playing now through Home TV', j.playing], ['TMDB', j.tmdb || 'unknown'],
+        ['TVs come first', j.tv_priority === 'on' ? 'On' : /^off/.test(j.tv_priority || '') ? 'Off. Needs the Dispatcharr sign-in in the app settings on the NAS' : j.tv_priority || 'unknown'],
+        ['Connections given to a TV', j.tv_given == null ? 'unknown' : j.tv_given]].map((r) => '<div class="kv"><span>' + r[0] + '</span><span class="mu">' + esc(r[1]) + '</span></div>').join('') +
         (j.error ? '<div class="kv"><span>Last refresh problem</span><span class="mu">' + esc(j.error) + '</span></div>' : '');
     } catch (e) { /* leave as is */ }
   }
@@ -540,7 +584,7 @@
       else if (S.play) location.hash = '#/watch/' + S.play.id;
       ev.preventDefault(); return;
     }
-    const t = ev.target.closest('[data-back],[data-leave],[data-dfav],[data-season],[data-ep],[data-list],[data-listclose],[data-tune],[data-lg],[data-group],[data-shift],[data-ch],[data-close],[data-retry],[data-tap],[data-fav],[data-full],[data-th],[data-accent]');
+    const t = ev.target.closest('[data-back],[data-leave],[data-dfav],[data-season],[data-ep],[data-list],[data-listclose],[data-tune],[data-lg],[data-group],[data-shift],[data-ch],[data-close],[data-retry],[data-stopwait],[data-tap],[data-fav],[data-full],[data-th],[data-accent]');
     if (!t) return;
     const d = t.dataset;
     if ('back' in d) { if (history.length > 1) history.back(); else location.hash = '#/guide'; }
@@ -560,6 +604,7 @@
     else if ('shift' in d) { G.start = +d.shift ? G.start + d.shift * 3600000 : 0; guide(); }
     else if ('ch' in d) pick(d.ch, +d.s);
     else if ('close' in d) { document.getElementById('sheet').innerHTML = ''; lift(0); }
+    else if ('stopwait' in d) { stopPlay(); if (/^#\/watch\//.test(location.hash)) location.hash = W.from || '#/home'; }
     else if ('retry' in d) { const id = (S.play && S.play.id) || W.lastId; if (id) tune(id); }
     else if ('tap' in d) { const v = document.getElementById('v'); v.play().then(() => { document.getElementById('over').hidden = true; }).catch(() => {}); }
     else if ('fav' in d) { toggleFav(d.fav); const c = byId(d.fav); if (c) info(c); }
@@ -576,6 +621,13 @@
   });
   window.addEventListener('hashchange', route);
   window.addEventListener('pagehide', () => endSession());
+  // Phone locked or another app in front: tell the server. Back again: check the stream is still ours.
+  document.addEventListener('visibilitychange', () => {
+    report();
+    const p = S.play;
+    if (document.hidden || !p || !p.session || !p.stopped) return;
+    api('/api/why?c=' + cid + '&s=' + p.session).then((y) => { if (!y.alive && S.play === p) p.stopped(); }).catch(() => {});
+  });
   setInterval(async () => {
     await loadChannels();
     const name = location.hash.replace(/^#\/?/, '').split('/')[0] || 'home';

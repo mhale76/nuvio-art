@@ -24,6 +24,13 @@
      MAX_SESSIONS      channels playing at once through this app, default 3
      WORK_DIR          where HLS segments are written, default <tmp>/home-tv
      FFMPEG            ffmpeg binary, default "ffmpeg"
+     DISPATCHARR_USER  optional, with DISPATCHARR_PASS. An administrator sign-in for
+     DISPATCHARR_PASS  Dispatcharr. With both set, the TVs come first: when a TV is
+                       refused a connection that a phone is holding, the phone's
+                       stream is stopped so the TV gets it. Used only to read
+                       Dispatcharr's log and status and to stop this app's own stream
+     AWAY_SECONDS      a stream paused with the page out of sight (phone locked, or
+                       another app in front) is stopped after this long, default 60
      TMDB_KEY          optional. A TMDB API key (v3) or read access token (v4).
                        With it, programme pages gain cast, artwork and episodes
      CACHE_FILE        where TMDB answers are kept, default /data/tmdb-cache.json
@@ -43,13 +50,14 @@
 */
 'use strict';
 const http = require('http');
+const https = require('https');
 const fs = require('fs');
 const path = require('path');
 const os = require('os');
 const crypto = require('crypto');
 const { spawn } = require('child_process');
 
-const VERSION = '0.5.1';
+const VERSION = '0.6.0';
 const DISPATCHARR = (process.env.DISPATCHARR_URL || 'http://192.168.1.29:9191').replace(/\/$/, '');
 const PORT = parseInt(process.env.PORT || '8412', 10);
 const REFRESH_MS = parseInt(process.env.REFRESH_MINUTES || '30', 10) * 60000;
@@ -58,6 +66,12 @@ const WORK = process.env.WORK_DIR || path.join(os.tmpdir(), 'home-tv');
 const FFMPEG = process.env.FFMPEG || 'ffmpeg';
 const PUBLIC = path.join(__dirname, 'public');
 const IDLE_MS = 25000;        // a viewer who has not asked for anything this long has gone
+const PAUSE_MS = parseInt(process.env.PAUSE_SECONDS || '135', 10) * 1000;   // paused this long: let the connection go (the page does it at two minutes; this is the backstop)
+const AWAY_MS = parseInt(process.env.AWAY_SECONDS || '60', 10) * 1000;      // paused with the page out of sight: phone locked, or another app in front
+const COOL_MS = parseInt(process.env.COOL_SECONDS || '20', 10) * 1000;      // after a TV is given a connection, phones leave those connections alone this long
+const UA = 'HomeTV/' + VERSION;   // how Dispatcharr sees this app, so its own streams can be told from the TVs'
+const D_USER = (process.env.DISPATCHARR_USER || '').trim();
+const D_PASS = process.env.DISPATCHARR_PASS || '';
 const START_TIMEOUT_MS = 20000;
 const KEEP_PAST_MS = 6 * 3600000;
 const TMDB_KEY = (process.env.TMDB_KEY || '').trim();
@@ -345,32 +359,97 @@ setInterval(() => {
 }, 120000).unref();
 
 // ---------- playback ----------
+// A session is one channel pulled from Dispatcharr and repackaged for browsers. The app
+// makes the request to Dispatcharr itself and feeds ffmpeg, so it can tell a refusal
+// ("all connections in use") from a stream that is down.
+
+const ended = new Map();        // client -> {why, at, ch}: lets the page say why its stream stopped
+const ownTries = [];            // stream requests this app made itself: [{uuid, at}]
+const chanProfile = new Map();  // channel id -> the Dispatcharr connection profile it last played on
+const cool = { until: 0, profiles: new Set() };
+const chUuid = (ch) => (/\/stream\/([0-9a-f-]{36})/i.exec(ch.url) || [])[1] || '';
 
 function endSession(sess, why) {
   if (sessions.get(sess.ch) === sess) sessions.delete(sess.ch);
-  try { sess.proc.kill('SIGKILL'); } catch (e) { /* already gone */ }
+  for (const c of sess.viewers.keys()) ended.set(c, { why, at: Date.now(), ch: sess.ch });
+  sess.viewers.clear();
+  try { if (sess.rq) sess.rq.destroy(); } catch (e) { /* already gone */ }
+  try { if (sess.proc) sess.proc.kill('SIGKILL'); } catch (e) { /* already gone */ }
   fs.rm(sess.dir, { recursive: true, force: true }, () => {});
   log('stopped', sess.ch, why);
+}
+
+function dropViewer(sess, client, why) {
+  if (!sess.viewers.delete(client)) return;
+  ended.set(client, { why, at: Date.now(), ch: sess.ch });
+  if (!sess.viewers.size) endSession(sess, why);
+}
+
+// Ask Dispatcharr for the stream. Resolves {up} with the open response, or {error, detail}.
+function openUpstream(address, sess, hops) {
+  return new Promise((resolve) => {
+    let u;
+    try { u = new URL(address); } catch (e) { return resolve({ error: 'unavailable', detail: 'bad stream address' }); }
+    const rq = (u.protocol === 'https:' ? https : http).get(u, { headers: { 'User-Agent': UA } }, (up) => {
+      rq.setTimeout(0);
+      if (up.statusCode >= 300 && up.statusCode < 400 && up.headers.location && (hops || 0) < 3) {
+        up.resume();
+        return resolve(openUpstream(new URL(up.headers.location, u).href, sess, (hops || 0) + 1));
+      }
+      if (up.statusCode !== 200) {
+        let body = '';
+        up.on('data', (d) => { if (body.length < 2000) body += d; });
+        up.on('end', () => {
+          let msg = '';
+          try { msg = String(JSON.parse(body).error || ''); } catch (e) { msg = body.slice(0, 120); }
+          const full = up.statusCode === 429 || /maximum connection limits|limit exceeded/i.test(msg);
+          resolve({ error: full ? 'busy' : 'unavailable', why: 'limit', detail: 'Dispatcharr answered ' + up.statusCode + (msg ? ': ' + msg : '') });
+        });
+        return;
+      }
+      resolve({ up });
+    });
+    sess.rq = rq;
+    rq.setTimeout(15000, () => rq.destroy(new Error('no answer from Dispatcharr')));
+    rq.on('error', (e) => resolve({ error: 'unavailable', detail: e.message }));
+  });
 }
 
 function startSession(ch) {
   const sid = crypto.randomBytes(8).toString('hex');
   const dir = path.join(WORK, sid);
   fs.mkdirSync(dir, { recursive: true });
-  const args = ['-hide_banner', '-loglevel', 'warning', '-fflags', '+genpts+discardcorrupt',
-    '-i', ch.url, '-map', '0:v:0', '-map', '0:a:0?', '-c:v', 'copy',
-    '-c:a', 'aac', '-ac', '2', '-b:a', '160k',
-    '-f', 'hls', '-hls_time', '2', '-hls_list_size', '8',
-    '-hls_flags', 'delete_segments+independent_segments+omit_endlist',
-    '-hls_segment_type', 'fmp4', '-hls_fmp4_init_filename', 'init.mp4',
-    '-hls_segment_filename', path.join(dir, 's%05d.m4s'), path.join(dir, 'index.m3u8')];
-  const proc = spawn(FFMPEG, args, { stdio: ['ignore', 'ignore', 'pipe'] });
-  const sess = { sid, ch: ch.id, dir, proc, viewers: new Map(), startedAt: Date.now(), exited: false, lastErr: '' };
-  proc.stderr.on('data', (b) => { sess.lastErr = (sess.lastErr + b).slice(-400); });
-  proc.on('error', (e) => { sess.exited = true; sess.lastErr = String(e.message); });
-  proc.on('exit', () => { sess.exited = true; if (sessions.get(ch.id) === sess) endSession(sess, 'source ended'); });
+  const sess = { sid, ch: ch.id, uuid: chUuid(ch), dir, proc: null, rq: null, viewers: new Map(),
+    startedAt: Date.now(), exited: false, lastErr: '', ready: null, profile: null };
   sessions.set(ch.id, sess);
-  log('started', ch.id, sid);
+  tv.resync = true;
+  ownTries.push({ uuid: sess.uuid, at: Date.now() });
+  while (ownTries.length > 50) ownTries.shift();
+  log('starting', ch.id, sid);
+  sess.ready = (async () => {
+    const r = await openUpstream(ch.url, sess);
+    if (sessions.get(ch.id) !== sess) { if (r.up) r.up.destroy(); return { error: 'unavailable', detail: 'stopped before it started' }; }
+    if (r.error) return r;
+    const args = ['-hide_banner', '-loglevel', 'warning', '-fflags', '+genpts+discardcorrupt',
+      '-i', 'pipe:0', '-map', '0:v:0', '-map', '0:a:0?', '-c:v', 'copy',
+      '-c:a', 'aac', '-ac', '2', '-b:a', '160k',
+      '-f', 'hls', '-hls_time', '2', '-hls_list_size', '8',
+      '-hls_flags', 'delete_segments+independent_segments+omit_endlist',
+      '-hls_segment_type', 'fmp4', '-hls_fmp4_init_filename', 'init.mp4',
+      '-hls_segment_filename', path.join(dir, 's%05d.m4s'), path.join(dir, 'index.m3u8')];
+    const proc = sess.proc = spawn(FFMPEG, args, { stdio: ['pipe', 'ignore', 'pipe'] });
+    proc.stderr.on('data', (b) => { sess.lastErr = (sess.lastErr + b).slice(-400); });
+    proc.stdin.on('error', () => {});   // ffmpeg has gone; the exit handler deals with it
+    proc.on('error', (e) => { sess.exited = true; sess.lastErr = String(e.message); });
+    proc.on('exit', () => { sess.exited = true; if (sessions.get(ch.id) === sess) endSession(sess, 'source ended'); });
+    r.up.on('error', () => {});
+    r.up.pipe(proc.stdin);
+    const ok = await waitReady(sess);
+    if (!ok) return { error: 'unavailable', detail: sess.lastErr.split('\n').filter(Boolean).pop() || 'no picture arrived' };
+    log('started', ch.id, sid);
+    learnProfile(sess);
+    return { ok: true };
+  })();
   return sess;
 }
 
@@ -379,20 +458,126 @@ function waitReady(sess) {
   return new Promise((resolve) => {
     const tick = () => {
       if (fs.existsSync(playlist)) return resolve(true);
-      if (sess.exited || Date.now() - sess.startedAt > START_TIMEOUT_MS) return resolve(false);
+      if (sess.exited || sessions.get(sess.ch) !== sess || Date.now() - sess.startedAt > START_TIMEOUT_MS) return resolve(false);
       setTimeout(tick, 250);
     };
     tick();
   });
 }
 
+// A viewer holds a session by asking for the playlist and segments. One who pauses, or whose
+// phone is locked or showing another app, tells us; the stream is then let go after a while,
+// decided here, because a page that is out of sight cannot be trusted to keep time.
 setInterval(() => {
   const now = Date.now();
   for (const sess of [...sessions.values()]) {
-    for (const [c, seen] of sess.viewers) if (now - seen > IDLE_MS) sess.viewers.delete(c);
-    if (!sess.viewers.size && now - sess.startedAt > IDLE_MS) endSession(sess, 'nobody watching');
+    for (const [c, v] of [...sess.viewers]) {
+      if (v.state === 'ok') { if (now - v.seen > IDLE_MS) dropViewer(sess, c, 'gone'); }
+      else if (now - v.since > (v.state === 'away' ? AWAY_MS : PAUSE_MS)) dropViewer(sess, c, v.state);
+    }
+    if (sessions.get(sess.ch) === sess && !sess.viewers.size && now - sess.startedAt > IDLE_MS) endSession(sess, 'nobody watching');
   }
+  for (const [c, e] of ended) if (now - e.at > 600000) ended.delete(c);
 }, 5000).unref();
+
+// ---------- TVs come first ----------
+// Dispatcharr has no priority setting: when every connection is in use it refuses the next
+// request, whoever asks. This watches Dispatcharr's log for a refusal that is not this app's
+// own, and lets go of a phone's stream so the TV gets the connection. The TV players ask
+// again by themselves about once a second, so they normally start a few seconds later.
+// Needs an administrator sign-in for Dispatcharr (DISPATCHARR_USER / DISPATCHARR_PASS),
+// used only to read its log and status, and to stop this app's own stream there.
+
+const tv = { on: !!(D_USER && D_PASS), token: '', error: D_USER && D_PASS ? null : 'sign-in details not set',
+  cursor: '', polling: false, lastPoll: 0, resync: false, backoff: 0, full: [], yielding: false, lastYield: 0, yields: 0, last: null };
+
+async function dLogin() {
+  const r = await fetch(DISPATCHARR + '/api/accounts/token/', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ username: D_USER, password: D_PASS }) });
+  if (!r.ok) throw new Error(r.status === 401 || r.status === 400 ? 'Dispatcharr did not accept the sign-in details' : 'Dispatcharr sign-in answered ' + r.status);
+  tv.token = (await r.json()).access || '';
+  if (!tv.token) throw new Error('Dispatcharr sign-in gave no token');
+}
+async function dFetch(pathq, opt) {
+  if (!tv.token) await dLogin();
+  const go = () => fetch(DISPATCHARR + pathq, Object.assign({}, opt, { headers: { Authorization: 'Bearer ' + tv.token } }));
+  let r = await go();
+  if (r.status === 401) { await dLogin(); r = await go(); }
+  return r;
+}
+async function dStatus() {
+  const r = await dFetch('/proxy/ts/status');
+  if (!r.ok) throw new Error('Dispatcharr status answered ' + r.status);
+  return new Map(((await r.json()).channels || []).map((c) => [String(c.channel_id), c]));
+}
+const onlyOurs = (d) => (d.clients || []).length > 0 && d.clients.every((c) => String(c.user_agent || '').indexOf('HomeTV') === 0);
+
+function learnProfile(sess) {
+  if (!tv.on) return;
+  setTimeout(async () => {
+    try {
+      const d = (await dStatus()).get(sess.uuid);
+      if (d && d.m3u_profile_id != null) { sess.profile = Number(d.m3u_profile_id); chanProfile.set(sess.ch, sess.profile); }
+    } catch (e) { /* learned next time */ }
+  }, 1500);
+}
+
+async function yieldToTv(uuid) {
+  const now = Date.now();
+  if (tv.yielding || now - tv.lastYield < 2500 || !sessions.size) return;
+  tv.yielding = true;
+  try {
+    const full = new Set(tv.full.filter((x) => now - x.at < 5000).map((x) => x.p));
+    const status = await dStatus();
+    const mine = [...sessions.values()].filter((s) => s.uuid && s.uuid !== uuid)
+      .map((s) => ({ s, d: status.get(s.uuid) }))
+      .filter((x) => x.d && onlyOurs(x.d) && (!full.size || full.has(Number(x.d.m3u_profile_id))))
+      .sort((a, b) => b.s.startedAt - a.s.startedAt);
+    if (!mine.length) { log('a TV was refused a connection, but no phone stream is holding one it could use'); return; }
+    const v = mine[0];
+    cool.until = Date.now() + COOL_MS;
+    cool.profiles = full.size ? full : new Set([Number(v.d.m3u_profile_id)]);
+    const wanted = state.channels.find((c) => chUuid(c) === uuid);
+    tv.yields++; tv.last = { at: Date.now(), gave: v.s.ch, to: wanted ? wanted.name : 'a channel' };
+    log('TV needs a connection for', wanted ? wanted.name : uuid, '- letting go of', v.s.ch);
+    const gone = v.s.uuid;
+    endSession(v.s, 'tv');
+    // Tell Dispatcharr to let go now, not when it notices the phone has left.
+    dFetch('/proxy/ts/stop/' + gone, { method: 'POST' }).catch(() => {});
+  } catch (e) { tv.error = e.message; log('TV priority:', e.message); }
+  finally { tv.yielding = false; tv.lastYield = Date.now(); }
+}
+
+async function watchLog() {
+  if (!tv.on || tv.polling) return;
+  const now = Date.now();
+  // Once a second while a phone is watching; otherwise just often enough to keep our place in the log.
+  if (now < tv.backoff || now - tv.lastPoll < (sessions.size && !tv.resync ? 900 : tv.resync ? 0 : 20000)) return;
+  tv.polling = true; tv.lastPoll = now;
+  // A stream has just started: skip what the log said before it did, so an old refusal is not acted on.
+  const resync = tv.resync; tv.resync = false;
+  try {
+    const r = await dFetch('/api/core/logs/dispatcharr.log/' + (tv.cursor ? '?cursor=' + encodeURIComponent(tv.cursor) : ''));
+    if (!r.ok) throw new Error('Dispatcharr log answered ' + r.status);
+    const j = await r.json();
+    const first = !tv.cursor;
+    tv.cursor = j.cursor || '';
+    tv.error = null;
+    if (first || j.reset || resync || !sessions.size) return;   // old news, or nothing of ours to give up
+    for (const line of String(j.content || '').split('\n')) {
+      if (/Requested stream for channel/.test(line)) { tv.full.length = 0; continue; }   // a new request: its full connections follow
+      let m = /Profile (\d+) at max connections/.exec(line);
+      if (m) { tv.full.push({ p: Number(m[1]), at: now }); if (tv.full.length > 40) tv.full.shift(); continue; }
+      m = /No stream available for channel ([0-9a-f-]{36}): .*maximum connection limits/i.exec(line);
+      if (!m) continue;
+      const uuid = m[1];
+      if (ownTries.some((t) => t.uuid === uuid && now - t.at < 8000)) continue;   // that was a phone asking
+      yieldToTv(uuid);
+    }
+  } catch (e) { tv.error = e.message; tv.token = ''; tv.backoff = Date.now() + 30000; }   // wrong details or Dispatcharr down: do not hammer it
+  finally { tv.polling = false; }
+}
+if (tv.on) setInterval(watchLog, 500).unref();
 
 // ---------- http ----------
 
@@ -426,7 +611,9 @@ async function handle(req, res) {
     return json(res, state.channels.length ? 200 : 503, { version: VERSION, channels: state.channels.length,
       programmes: state.programmes, guide_hours_ahead: ahead, refreshed_at: state.refreshedAt,
       playing: sessions.size, error: state.error,
-      tmdb: !TMDB_KEY ? 'key not set' : tmdbState.ok ? 'connected' : tmdbState.error || 'not checked yet' });
+      tmdb: !TMDB_KEY ? 'key not set' : tmdbState.ok ? 'connected' : tmdbState.error || 'not checked yet',
+      tv_priority: !tv.on ? 'off: ' + tv.error : tv.error ? 'error: ' + tv.error : tv.cursor ? 'on' : 'starting',
+      tv_given: tv.yields, tv_last: tv.last });
   }
 
   if (p === '/api/channels') {
@@ -480,6 +667,7 @@ async function handle(req, res) {
     const c = state.byId.get(m[1]);
     const client = (url.searchParams.get('c') || '').replace(/[^\w-]/g, '').slice(0, 40);
     if (!c || !client) return json(res, 404, { error: 'unknown channel' });
+    ended.delete(client);
     // One client watches one channel: joining a new one leaves the old one
     // straight away, so a quick channel change never holds two connections.
     for (const other of [...sessions.values()]) {
@@ -487,16 +675,24 @@ async function handle(req, res) {
     }
     let sess = sessions.get(c.id);
     if (!sess) {
-      if (sessions.size >= MAX_SESSIONS) return json(res, 503, { error: 'busy', detail: 'too many channels playing through Home TV' });
+      // A TV has just been given a connection: do not take it straight back.
+      const prof = chanProfile.get(c.id);
+      if (now < cool.until && (prof === undefined || cool.profiles.has(prof))) {
+        return json(res, 503, { error: 'busy', why: 'tv', retry: Math.ceil((cool.until - now) / 1000) + 5 });
+      }
+      if (sessions.size >= MAX_SESSIONS) return json(res, 503, { error: 'busy', why: 'app', retry: 15, detail: 'too many channels playing through Home TV' });
       sess = startSession(c);
     }
-    sess.viewers.set(client, Date.now());
-    const ok = await waitReady(sess);
-    if (!ok) {
-      const detail = sess.lastErr.split('\n').filter(Boolean).pop() || 'no picture arrived';
-      if (sessions.get(c.id) === sess) endSession(sess, 'did not start');
-      return json(res, 503, { error: 'unavailable', detail });
+    sess.viewers.set(client, { seen: now, state: 'ok', since: now });
+    const r = await sess.ready;
+    if (r.error) {
+      if (sessions.get(c.id) === sess) endSession(sess, r.error === 'busy' ? 'no free connection' : 'did not start');
+      ended.delete(client);
+      return json(res, 503, { error: r.error, why: r.why || '', retry: 10, detail: r.detail || '' });
     }
+    const v = sess.viewers.get(client);
+    if (!v) return json(res, 503, { error: 'unavailable', detail: 'stopped before it started' });
+    v.seen = Date.now();
     return json(res, 200, { session: sess.sid, url: '/hls/' + sess.sid + '/' + client + '/index.m3u8' });
   }
 
@@ -507,14 +703,37 @@ async function handle(req, res) {
       sess.viewers.delete(client);
       if (!sess.viewers.size) endSession(sess, 'viewer left');
     }
+    ended.delete(client);
     return json(res, 200, { ok: true });
+  }
+
+  // The page reports playing, paused, or away (paused and out of sight).
+  if (p === '/api/state') {
+    const sid = url.searchParams.get('s'), client = url.searchParams.get('c'), st = url.searchParams.get('st');
+    const sess = [...sessions.values()].find((s) => s.sid === sid);
+    const v = sess && sess.viewers.get(client);
+    if (v && (st === 'ok' || st === 'paused' || st === 'away')) {
+      // Going out of sight while already paused never buys more time than the pause had left.
+      if (v.state !== st) { v.since = st === 'away' && v.state === 'paused' ? Math.min(now, v.since + (PAUSE_MS - AWAY_MS)) : now; v.state = st; }
+      v.seen = now;
+    }
+    return json(res, 200, { ok: !!v });
+  }
+
+  // Why did my stream stop? Also: is it still there?
+  if (p === '/api/why') {
+    const sid = url.searchParams.get('s'), client = url.searchParams.get('c');
+    const sess = [...sessions.values()].find((s) => s.sid === sid);
+    const e = ended.get(client);
+    return json(res, 200, { alive: !!(sess && sess.viewers.has(client)), why: e ? e.why : null, ago: e ? Math.round((now - e.at) / 1000) : null });
   }
 
   m = /^\/hls\/([0-9a-f]{16})\/([\w-]{1,40})\/([\w.]+)$/.exec(p);
   if (m) {
     const sess = [...sessions.values()].find((s) => s.sid === m[1]);
-    if (!sess) return send(res, 404, 'session ended', 'text/plain');
-    sess.viewers.set(m[2], Date.now());
+    const v = sess && sess.viewers.get(m[2]);
+    if (!v) return send(res, 404, 'session ended', 'text/plain');
+    v.seen = now;
     return sendFile(res, path.join(sess.dir, path.basename(m[3])));
   }
 

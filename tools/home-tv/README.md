@@ -48,7 +48,23 @@ Channels and the paused details cannot show; use the app's full-screen button.
 Added in 0.5.1: on a phone, turning it sideways on the player page opens the
 app's full screen, and turning it upright closes it again.
 
-Not built yet: dropping a phone when a TV needs the connection, reminders.
+Added in 0.6.0: the TVs come first.
+
+- The app now asks Dispatcharr for the stream itself and feeds ffmpeg, so it can
+  tell "all connections in use" from "stream down". When there is no free
+  connection the phone waits and starts by itself when one is free.
+- With `DISPATCHARR_USER` and `DISPATCHARR_PASS` set (an administrator sign-in),
+  the app reads Dispatcharr's log once a second while a phone is watching. When a
+  TV is refused a connection that a phone is holding on its own, the phone's
+  stream is stopped and the TV gets the connection. A phone sharing a TV's
+  channel, or on a channel that uses other connections, is left alone. Without
+  the sign-in this part is off; `/health` and the Settings page say which.
+- A stream paused with the page out of sight (phone locked, another app in
+  front) is stopped after `AWAY_SECONDS` (60). The two-minute pause rule is now
+  also kept by the server, because a locked phone cannot be trusted to keep time.
+  The page says why a stream stopped.
+
+Not built yet: reminders.
 
 ## Files
 
@@ -66,6 +82,8 @@ Not built yet: dropping a phone when a TV needs the connection, reminders.
 | `REFRESH_MINUTES` | `30` |
 | `MAX_SESSIONS` | `3` (channels playing at once through this app) |
 | `WORK_DIR` | `/tmp/home-tv` (HLS segments, deleted when playback stops) |
+| `DISPATCHARR_USER`, `DISPATCHARR_PASS` | empty | Administrator sign-in for Dispatcharr. With both set, the TVs come first |
+| `AWAY_SECONDS` | 60 | How long a stream paused out of sight is kept |
 | `TMDB_KEY` | empty. A TMDB v3 key or v4 token, typed into the app's settings, never into code |
 
 ## Checks
