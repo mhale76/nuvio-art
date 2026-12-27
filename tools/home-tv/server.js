@@ -64,7 +64,7 @@ const os = require('os');
 const crypto = require('crypto');
 const { spawn } = require('child_process');
 
-const VERSION = '0.12.3';
+const VERSION = '0.13.0';
 const DISPATCHARR = (process.env.DISPATCHARR_URL || 'http://192.168.1.29:9191').replace(/\/$/, '');
 const PORT = parseInt(process.env.PORT || '8412', 10);
 const REFRESH_MS = parseInt(process.env.REFRESH_MINUTES || '30', 10) * 60000;
@@ -651,7 +651,11 @@ function readLink(text) {
   return { url: u.href, name: hit ? hit[1] : host };
 }
 // A guessed address is opened once, in the background, and kept only if the page is about the title.
-const GUESS = { channel5: (t) => 'https://www.channel5.com/show/' + slug(t) };   // used only after its page has matched
+// 5's programme pages are channel5.com/show/<title>, confirmed by a link pasted from the 5 app
+// (27 Dec 2026). Its pages do not carry the programme's title where a check can read it, so the
+// guess is offered unchecked, marked as a best guess, and "Wrong" removes it.
+const GUESS = { channel5: (t) => 'https://www.channel5.com/show/' + slug(t) };
+const NO_CHECK = /^https:\/\/www\.channel5\.com\//;
 const guessing = new Set(), guessTried = new Map();
 const unent = (x) => String(x).replace(/&amp;/g, '&').replace(/&#0?39;|&apos;|&#x27;/gi, "'").replace(/&quot;/g, '"').replace(/&[a-z0-9#]+;/gi, ' ');
 async function checkGuess(key, title, url) {
@@ -761,14 +765,15 @@ async function waysFor(t, pr, names, epName, dbg, epNo) {
   for (const x of all) {
     const sid = canon(x.name);
     let cands = x.cands.slice();
-    if (!cands.some((c) => c.src !== 'title') && GUESS[sid]) cands.push({ url: GUESS[sid](title), src: 'title', note: '', only: 'checked' });
+    if (!cands.some((c) => c.src !== 'title') && GUESS[sid]) cands.push({ url: GUESS[sid](title), src: 'title', note: '' });
     cands = cands.map((c) => {
       if (c.src !== 'title') return c;
+      if (NO_CHECK.test(c.url)) return { url: c.url, src: 'title', note: 'best guess' };
       const v = rec && rec.chk[c.url];
       if (v === 'ok') return { url: c.url, src: 'checked', note: 'its own page' };
       if (v === 'fail') return null;
       checkGuess(key, title, c.url);            // in the background; the answer is used next time
-      return c.only ? null : { url: c.url, src: 'title', note: 'best guess' };
+      return { url: c.url, src: 'title', note: 'best guess' };
     }).filter((c) => c && !isBad(c.url));
     let st = rec && rec.s[sid];
     // the service answered and no longer lists this: its old link goes
@@ -819,6 +824,57 @@ async function waysFor(t, pr, names, epName, dbg, epNo) {
     list: out.map((x) => ({ name: x.name, logo: x.logo, kind: x.kind, url: x.url, direct: x.direct, note: x.note, ep: !!x.ep,
       mark: x.src === 'you' ? 'you' : x.src === 'title' ? 'guess' : '', ask: x.src === 'you' ? 'remove' : x.src ? 'verify' : '' })) };
 }
+// ---------- the big-screen home page (/tv) ----------
+// One request gives the page its rows: a spotlight, what is on now, films on TV in the next
+// day or so, and catch-up links from our own store. Worked out at most once a minute.
+const isFilm = (p, c) => p.e - p.s >= 70 * 60000 && (/film|movie/i.test(p.c || '') || /movie|cinema|film/i.test(c.group || '') || /film|cinema|movies/i.test(c.name));
+const tvCache = { at: 0, body: null };
+async function tvHome(now) {
+  if (tvCache.body && now - tvCache.at < 60000) return tvCache.body;
+  const onNow = [], cand = [], imgBy = new Map(), horizon = now + 30 * 3600000;
+  for (const c of state.channels) {
+    const cur = nowNext(c, now).cur;
+    if (cur && onNow.length < 30) onNow.push({ id: c.id, num: c.num, name: c.name, t: cleanTitle(cur.t), s: cur.s, e: cur.e, img: cur.i || '' });
+    for (const p of progsFor(c)) {
+      if (p.e <= now || p.s > horizon) continue;
+      if (p.i) { const k = norm(cleanTitle(p.t)); if (!imgBy.has(k)) imgBy.set(k, p.i); }
+      if (p.e - now >= 20 * 60000 && isFilm(p, c)) cand.push({ c, p });
+    }
+  }
+  const num = (c) => (typeof c.num === 'number' ? c.num : 1e9);
+  cand.sort((a, b) => (a.p.s <= now ? 0 : a.p.s) - (b.p.s <= now ? 0 : b.p.s) || num(a.c) - num(b.c));
+  const seen = new Set(), per = new Map(), films = [];
+  let live = 0;
+  for (const x of cand) {
+    const k = norm(cleanTitle(x.p.t)), on = x.p.s <= now, n = per.get(x.c.id) || 0;
+    if (seen.has(k) || n >= 2 || (on && live >= 10)) continue;
+    seen.add(k); per.set(x.c.id, n + 1); if (on) live++;
+    films.push({ ch: x.c.id, num: x.c.num, name: x.c.name, s: x.p.s, e: x.p.e, t: cleanTitle(x.p.t), img: x.p.i || '', on });
+    if (films.length >= 24) break;
+  }
+  // the spotlight: a film that is on now with a good while left, a different one every ten minutes
+  const spots = cand.filter((x) => x.p.s <= now && x.p.e - now >= 25 * 60000).slice(0, 5);
+  let spot = null;
+  const pickd = spots.length ? spots[Math.floor(now / 600000) % spots.length] : null;
+  const first = pickd || (() => { for (const c of state.channels) { const cur = nowNext(c, now).cur; if (cur && cur.e - now >= 15 * 60000) return { c, p: cur }; } return null; })();
+  if (first) {
+    let t = null;
+    try { t = await lookup(first.p, first.c); } catch (e) { /* guide details only */ }
+    spot = { ch: first.c.id, num: first.c.num, name: first.c.name, s: first.p.s, e: first.p.e, t: cleanTitle(first.p.t),
+      d: (t && t.overview) || first.p.d || '', img: first.p.i || '', backdrop: (t && t.backdrop) || '',
+      meta: t ? [t.year, t.cert, (t.genres || [])[0]].filter(Boolean) : [] };
+  }
+  const catchup = [];
+  for (const r of Object.values(links.titles)) for (const sid of ['iplayer', 'itvx', 'all4', 'channel5']) {
+    const x = r.s[sid];
+    if (x && !r.bad[x.url]) catchup.push({ t: r.title, name: x.name, url: x.url, at: x.at, img: imgBy.get(norm(r.title)) || '' });
+  }
+  catchup.sort((a, b) => b.at - a.at);
+  tvCache.at = now;
+  tvCache.body = { now, img: TMDB_IMG, spot, onNow, films, catchup: catchup.slice(0, 20) };
+  return tvCache.body;
+}
+
 // A link you give, or your verdict on one that was offered.
 function saveVerdict(t, pr, epNo, body) {
   const title = cleanTitle(pr.t), key = linkKey(t, title), now = Date.now();
@@ -1221,6 +1277,8 @@ async function handle(req, res) {
       with_two_sound_tracks: [...tracks.values()].filter((t) => t.audio.length > 1).length });
   }
 
+  if (p === '/api/tv/home') return json(res, 200, await tvHome(now));
+
   if (p === '/api/channels') {
     return json(res, 200, { now, channels: state.channels.map((c) => {
       const nn = nowNext(c, now);
@@ -1395,8 +1453,8 @@ async function handle(req, res) {
     return send(res, 200, l.body, l.type, { 'Cache-Control': 'public, max-age=86400' });
   }
 
-  // pages
-  const rel = p === '/' ? 'index.html' : p.replace(/^\/+/, '');
+  // pages. /tv is the big-screen version: the same files, drawn for a television and a remote.
+  const rel = p === '/' || p === '/tv' ? 'index.html' : p.replace(/^\/+/, '');
   const file = path.join(PUBLIC, rel);
   if (!file.startsWith(PUBLIC + path.sep)) return send(res, 403, 'no', 'text/plain');
   sendFile(res, file);

@@ -1,6 +1,7 @@
 /* Home TV, stage 1 front end. No build step: plain JavaScript, one file. */
 (function () {
   'use strict';
+  if (location.pathname === '/tv') return;   // the big-screen version, at the end of this file, takes over
   const view = document.getElementById('view');
   const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const store = {
@@ -824,4 +825,307 @@
   applyLook();
   route();
   loadChannels().then(() => { if (!S.play) route(); });
+})();
+
+/* ---------- Home TV on the big screen (/tv) ----------
+   Drawn on a 1920 by 1080 stage and scaled to fit the screen. Driven by a remote: the arrows
+   move the focus, OK chooses, Back goes back. A mouse or a finger works too. */
+(function () {
+  'use strict';
+  if (location.pathname !== '/tv') return;
+  document.documentElement.classList.add('tv');
+  const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const hm = (t) => new Date(t).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
+  const ls = {
+    get(k, d) { try { const v = localStorage.getItem('hometv.' + k); return v === null ? d : JSON.parse(v); } catch (e) { return d; } },
+    set(k, v) { try { localStorage.setItem('hometv.' + k, JSON.stringify(v)); } catch (e) { /* private mode */ } }
+  };
+  let cid = ls.get('cid', '');
+  if (!cid) { cid = Math.random().toString(36).slice(2, 12); ls.set('cid', cid); }
+  async function api(path) {
+    const r = await fetch(path);
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) throw Object.assign(new Error(j.error || 'failed'), { why: j.why || '', retry: j.retry || 0 });
+    return j;
+  }
+  const TINTS = ['#2B3A67', '#3A2B5E', '#1F4A45', '#5A2E2E', '#4A3F1F', '#233B5C', '#3B2447', '#24384F'];
+  const MENU = [{ id: 'home', label: 'Home' }, { id: 'live', label: 'Live TV' }];
+  const PLAY = '<svg aria-hidden="true" viewBox="0 0 24 24" fill="currentColor"><path d="M7 4l13 8-13 8z"/></svg>';
+  const T = { page: 'home', home: null, chans: [], byId: new Map(), off: 0, group: null, y: 0, play: null, backEl: null, zap: [], stripT: 0, depth: 0 };
+
+  const root = document.createElement('div');
+  root.id = 'tv';
+  root.innerHTML = '<div class="tvstage" id="tvstage"><header class="tvmenu" id="tvmenu"></header><div class="tvbody"><div class="tvscroll" id="tvscroll"></div></div>' +
+    '<div class="tvpanel" id="tvpanel" hidden></div>' +
+    '<div class="tvplayer" id="tvplayer" hidden><video id="tvv" playsinline></video><div class="tvstrip" id="tvstrip"></div><div class="tvmsg" id="tvmsg" hidden></div></div></div>';
+  document.body.appendChild(root);
+  const stage = document.getElementById('tvstage'), menu = document.getElementById('tvmenu'), scroll = document.getElementById('tvscroll'),
+    panel = document.getElementById('tvpanel'), player = document.getElementById('tvplayer'), video = document.getElementById('tvv');
+  function fit() { stage.style.transform = 'translate(-50%, -50%) scale(' + Math.min(window.innerWidth / 1920, window.innerHeight / 1080) + ')'; }
+  window.addEventListener('resize', fit); fit();
+
+  // ----- pieces
+  const now = () => Date.now() + T.off;
+  const pct = (p) => Math.max(0, Math.min(100, ((now() - p.s) / (p.e - p.s)) * 100)).toFixed(0);
+  const chName = (c) => (c.num == null ? '' : c.num + ' ') + c.name;
+  const pic = (u) => (/^https?:\/\//.test(u || '') ? '<img src="' + esc(u) + '" alt="" loading="lazy">' : '');
+  function when(s) {
+    const d = new Date(s), t = new Date(now()), day = (x) => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime();
+    const n = Math.round((day(d) - day(t)) / 86400000);
+    return (n === 0 ? 'Today' : n === 1 ? 'Tomorrow' : d.toLocaleDateString('en-GB', { weekday: 'long' })) + ' ' + hm(s);
+  }
+  // One card. o: key, data (attributes), img, tint, tag, label, bar (per cent), title, sub.
+  const card = (o, i) => '<button class="f tvcard" data-k="' + esc(o.key) + '" ' + o.data + '><span class="tvart" style="background:' + TINTS[i % TINTS.length] + '">' + pic(o.img) +
+    (o.tag ? '<span class="tvtag">' + esc(o.tag) + '</span>' : '') + (o.label ? '<span class="tvlab">' + esc(o.label) + '</span>' : '') +
+    (o.bar != null ? '<i style="width:' + o.bar + '%"></i>' : '') + '</span><b>' + esc(o.title) + '</b><span class="tvsub">' + esc(o.sub) + '</span></button>';
+  const row = (id, title, cards) => (cards.length ? '<section class="tvrow" data-row="' + id + '"><h2>' + esc(title) + '</h2><div class="tvview"><div class="tvtrack">' + cards.join('') + '</div></div></section>' : '');
+  const chCard = (c, i, key) => card({ key: key + ':' + c.id, data: 'data-play="' + esc(c.id) + '"', img: c.img || '', label: chName(c),
+    bar: c.now ? pct(c.now) : null, title: c.now ? c.now.t : 'No information', sub: c.now ? 'Until ' + hm(c.now.e) : '' }, i);
+
+  function drawMenu() {
+    menu.className = 'tvmenu' + (T.page === 'home' && T.y === 0 ? ' seethru' : '');
+    menu.innerHTML = '<span class="tvlogo">Home TV</span>' + MENU.map((m) =>
+      '<button class="f tvmi' + (T.page === m.id ? ' on' : '') + '" data-k="menu:' + m.id + '" data-page="' + m.id + '"' + (T.page === m.id ? ' aria-current="page"' : '') + '>' + m.label + '</button>').join('') +
+      '<span class="tvright"><span class="tvclock" id="tvclock">' + hm(now()) + '</span></span>';
+  }
+  function home() {
+    const h = T.home;
+    if (!h) { scroll.innerHTML = '<div class="tvpage"><p class="tvmu">' + (T.error ? 'The channel list could not be loaded. It will be tried again.' : 'Loading') + '</p></div>'; return; }
+    let s = '';
+    const sp = h.spot;
+    if (sp) {
+      const bg = sp.backdrop ? h.img + 'w1280' + sp.backdrop : sp.img;
+      s += '<section class="tvspot">' + (/^https?:\/\//.test(bg || '') ? '<img class="tvspotart" src="' + esc(bg) + '" alt="">' : '<div class="tvspotart plain"></div>') +
+        '<div class="tvspotshade"></div><div class="tvspottext"><div class="tvchips"><span class="tvlive"><i></i>On now</span><span>' + esc(chName(sp)) + '</span></div>' +
+        '<h1' + (sp.t.length > 20 ? ' class="long"' : '') + '>' + esc(sp.t) + '</h1>' +
+        '<div class="tvmeta">' + esc(sp.meta.concat(hm(sp.s) + ' to ' + hm(sp.e)).join(' \u00b7 ')) + '</div>' +
+        '<div class="tvprog"><span class="tvbar"><i style="width:' + pct(sp) + '%"></i></span><span>' + Math.max(1, Math.round((sp.e - now()) / 60000)) + ' min left</span></div>' +
+        (sp.d ? '<p>' + esc(sp.d) + '</p>' : '') +
+        '<div class="tvbtns"><button class="f tvbtn main" data-k="spot:play" data-play="' + esc(sp.ch) + '">' + PLAY + 'Watch live</button>' +
+        '<button class="f tvbtn" data-k="spot:more" data-more="' + esc(sp.ch) + '" data-s="' + sp.s + '">More ways to watch</button></div></div></section>';
+    }
+    s += row('now', 'On now', h.onNow.map((c, i) => card({ key: 'now:' + c.id, data: 'data-play="' + esc(c.id) + '"', img: c.img, label: chName(c), bar: pct(c), title: c.t, sub: 'Until ' + hm(c.e) }, i)));
+    const recent = ls.get('tvrecent', []).map((id) => T.byId.get(id)).filter(Boolean).slice(0, 12);
+    s += row('recent', 'Carry on watching', recent.map((c, i) => chCard(c, i + 3, 'recent')));
+    s += row('films', 'Films on TV, today and tomorrow', h.films.map((f, i) => card({ key: 'film:' + f.ch + ':' + f.s, data: 'data-more="' + esc(f.ch) + '" data-s="' + f.s + '"', img: f.img,
+      tag: f.on ? 'On now' : '', title: f.t, sub: (f.on ? 'Until ' + hm(f.e) : when(f.s)) + ' \u00b7 ' + chName(f) }, i + 5)));
+    s += row('catch', 'Catch up', h.catchup.map((x, i) => card({ key: 'catch:' + x.url, data: 'data-open="' + esc(x.url) + '"', img: x.img, tag: x.name, title: x.t, sub: 'Opens ' + x.name }, i + 2)));
+    scroll.innerHTML = s;
+  }
+  function live() {
+    const groups = [...new Set(T.chans.map((c) => c.group).filter(Boolean))];
+    if (T.group === null) T.group = groups[0] || '';
+    const list = T.group ? T.chans.filter((c) => c.group === T.group) : T.chans;
+    T.liveList = list.map((c) => c.id);
+    scroll.innerHTML = '<div class="tvpage"><h1>Live TV</h1><div class="tvchiprow">' +
+      groups.map((g) => '<button class="f tvchip' + (T.group === g ? ' on' : '') + '" data-k="group:' + esc(g) + '" data-group="' + esc(g) + '">' + esc(g) + '</button>').join('') +
+      '<button class="f tvchip' + (T.group ? '' : ' on') + '" data-k="group:" data-group="">All channels</button></div>' +
+      '<div class="tvgrid">' + list.map((c, i) => chCard(c, i, 'live')).join('') + '</div></div>';
+  }
+  function draw(keep) {
+    const k = keep && document.activeElement && document.activeElement.dataset ? document.activeElement.dataset.k : '';
+    if (!keep) T.y = 0;
+    (T.page === 'live' ? live : home)();
+    drawMenu();
+    scroll.style.transform = 'translateY(' + -T.y + 'px)';
+    stage.querySelectorAll('img').forEach((im) => im.addEventListener('error', () => im.remove(), { once: true }));   // a picture that will not load leaves the plain card
+    if (!panel.hidden || T.play) return;
+    const el = (k && [...stage.querySelectorAll('.f')].find((e) => e.dataset.k === k)) || scroll.querySelector('.f') || menu.querySelector('.f');
+    if (el) focus(el);
+  }
+
+  // ----- focus: the arrows move to the nearest thing in that direction
+  function reveal(el) {
+    const track = el.closest('.tvtrack');
+    if (track) {
+      const w = track.parentNode.clientWidth - 12, l = el.offsetLeft, r = l + el.offsetWidth;
+      let x = +track.dataset.x || 0;
+      if (r > x + w - 60) x = r - w + 60;
+      if (l < x) x = l;
+      x = Math.max(0, x); track.dataset.x = x; track.style.transform = 'translateX(' + -x + 'px)';
+    }
+    if (el.closest('.tvmenu') || !scroll.contains(el)) return;
+    const block = el.closest('.tvrow,.tvspot,.tvchiprow') || el;
+    let top = 0;
+    for (let n = block; n && n !== scroll; n = n.offsetParent) top += n.offsetTop;
+    const bottom = top + block.offsetHeight;
+    let y = T.y;
+    if (bottom > y + 1050) y = bottom - 1050;
+    if (top < y + 110) y = Math.max(0, top - 110);
+    if (top < 200) y = 0;
+    T.y = y; scroll.style.transform = 'translateY(' + -y + 'px)';
+    menu.classList.toggle('seethru', T.page === 'home' && y === 0);
+  }
+  function focus(el) { el.focus({ preventScroll: true }); reveal(el); }
+  function move(dir) {
+    const scope = panel.hidden ? stage : panel;
+    const all = [...scope.querySelectorAll('.f')].filter((e) => !e.closest('[hidden]') && e.offsetWidth > 0);
+    const cur = document.activeElement;
+    if (!all.includes(cur)) { const e = all.find((x) => !x.closest('.tvmenu')) || all[0]; if (e) focus(e); return; }
+    const a = cur.getBoundingClientRect(), ax = a.left + a.width / 2, ay = a.top + a.height / 2;
+    let best = null, score = Infinity;
+    if (dir === 'left' || dir === 'right') {
+      for (const e of all) {
+        if (e === cur) continue;
+        const b = e.getBoundingClientRect(), over = Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top);
+        if (over < Math.min(a.height, b.height) * 0.5) continue;             // not on this line
+        const d = dir === 'right' ? b.left + b.width / 2 - ax : ax - (b.left + b.width / 2);
+        if (d > 2 && d < score) { score = d; best = e; }
+      }
+    } else {
+      const c = [];
+      for (const e of all) {
+        if (e === cur) continue;
+        const b = e.getBoundingClientRect(), by = b.top + b.height / 2, d = dir === 'down' ? by - ay : ay - by;
+        if (d <= Math.min(a.height, b.height) * 0.5) continue;               // not above or below
+        c.push({ e, d, dx: ax < b.left ? b.left - ax : ax > b.right ? ax - b.right : 0 });
+      }
+      const near = Math.min(...c.map((x) => x.d));
+      for (const x of c) if (x.d <= near + 40 * (a.height / Math.max(1, cur.offsetHeight)) && x.dx < score) { score = x.dx; best = x.e; }
+    }
+    if (best) focus(best);
+  }
+  // Each layer (details, a channel playing, the Live TV page) is a step in the browser's history,
+  // so a remote's Back button works even where the browser takes that key for itself.
+  function push() { T.depth++; try { history.pushState({ tv: T.depth }, ''); } catch (e) { /* not allowed here: the keys still work */ } }
+  function stepBack() {
+    if (T.play) { leave(); return; }
+    if (!panel.hidden) { panel.hidden = true; panel.innerHTML = ''; refocus(); return; }
+    if (T.page !== 'home') { T.page = 'home'; draw(false); const m = menu.querySelector('.tvmi.on'); if (m) focus(m); }
+  }
+  function back() { if (T.depth > 0) history.back(); else stepBack(); }
+  window.addEventListener('popstate', () => { T.depth = Math.max(0, T.depth - 1); stepBack(); });
+  function refocus() {
+    const el = T.backEl && document.contains(T.backEl) ? T.backEl : (T.backKey && [...stage.querySelectorAll('.f')].find((e) => e.dataset.k === T.backKey)) || scroll.querySelector('.f');
+    if (el) focus(el);
+  }
+
+  // ----- details: every way to watch one programme
+  async function more(ch, s, from) {
+    T.backEl = from; T.backKey = from && from.dataset.k;
+    push();
+    panel.hidden = false;
+    panel.innerHTML = '<div class="tvpbox"><div class="tvpmain"><p class="tvmu">Loading</p><div class="tvbtns"><button class="f tvbtn" data-close>Back</button></div></div></div>';
+    focus(panel.querySelector('.f'));
+    let j;
+    try { j = await api('/api/programme?ch=' + encodeURIComponent(ch) + '&s=' + s); } catch (e) {
+      if (panel.hidden) return;
+      panel.querySelector('.tvmu').textContent = 'That programme is no longer in the guide.'; return;
+    }
+    if (panel.hidden) return;
+    const p = j.prog, t = j.tmdb, w = j.ways || { list: [] }, on = p.s <= j.now && p.e > j.now;
+    const art = t && (t.poster || t.backdrop) ? j.img + 'w780' + (t.poster || t.backdrop) : p.i || '';
+    const meta = t ? [t.year, t.cert, (t.genres || []).slice(0, 2).join(', '), t.runtime ? Math.floor(t.runtime / 60) + ' h ' + (t.runtime % 60) + ' min' : ''].filter(Boolean) : [];
+    const link = (x) => '<a class="f tvbtn" href="' + esc(x.url) + '" target="_blank" rel="noopener"><span>' + esc(x.name) + '<small>' + esc(x.ep ? 'This episode' : x.mark === 'guess' ? 'Best guess' : x.mark === 'you' ? 'Checked by you' : x.kind) + '</small></span></a>';
+    panel.innerHTML = '<div class="tvpbox"><div class="tvpart">' + pic(art) + '</div><div class="tvpmain">' +
+      '<h2>' + esc((t && t.title) || p.t) + '</h2>' + (meta.length ? '<div class="tvmeta">' + esc(meta.join(' \u00b7 ')) + '</div>' : '') +
+      '<div class="tvpwhen">' + esc((on ? 'On now until ' + hm(p.e) : when(p.s)) + ' on ' + chName(j.channel)) + '</div>' +
+      '<p>' + esc((t && t.overview) || p.d || 'No description in the guide.') + '</p>' +
+      '<div class="tvbtns">' + (on ? '<button class="f tvbtn main" data-play="' + esc(j.channel.id) + '">' + PLAY + 'Watch live</button>' : '') +
+      (w.nuvio ? '<a class="f tvbtn' + (on ? '' : ' main') + '" href="' + esc(w.nuvio) + '"><span>Nuvio<small>Opens it in the app</small></span></a>' : '') +
+      w.list.slice(0, 4).map(link).join('') + '<button class="f tvbtn" data-close>Back</button></div></div></div>';
+    panel.querySelectorAll('img').forEach((im) => im.addEventListener('error', () => im.remove(), { once: true }));
+    focus(panel.querySelector('.f'));
+  }
+
+  // ----- playing a channel, full screen
+  const msg = (text) => { const m = document.getElementById('tvmsg'); m.hidden = !text; m.textContent = text || ''; };
+  function strip(c) {
+    const el = document.getElementById('tvstrip'), p = c.now;
+    el.innerHTML = '<b>' + esc(chName(c)) + '</b><span>' + esc(p ? p.t + ' \u00b7 until ' + hm(p.e) : '') + '</span><span class="tvhint">Up and Down change channel \u00b7 Back to leave</span>';
+    el.classList.add('show'); clearTimeout(T.stripT); T.stripT = setTimeout(() => el.classList.remove('show'), 6000);
+  }
+  function stopPlay() {
+    const p = T.play; if (!p) return;
+    T.play = null; clearTimeout(p.timer);
+    if (p.hls) { try { p.hls.destroy(); } catch (e) { /* gone */ } }
+    video.removeAttribute('src'); video.load();
+    if (p.session) navigator.sendBeacon('/api/stop?s=' + p.session + '&c=' + cid);
+  }
+  async function play(id, from, again) {
+    const c = T.byId.get(id); if (!c) return;
+    if (!again && !T.play) { if (panel.hidden) push(); T.backEl = from; T.backKey = from && from.dataset.k; T.zap = from && from.closest('.tvgrid') ? T.liveList : T.chans.map((x) => x.id); }
+    stopPlay();
+    const me = T.play = { id, session: '', hls: null, timer: 0 };
+    panel.hidden = true; panel.innerHTML = ''; player.hidden = false;
+    if (document.activeElement && document.activeElement.blur) document.activeElement.blur();
+    strip(c); msg('Starting ' + c.name);
+    ls.set('tvrecent', [id].concat(ls.get('tvrecent', []).filter((x) => x !== id)).slice(0, 12));
+    let j;
+    try { j = await api('/api/play/' + encodeURIComponent(id) + '?c=' + cid); } catch (e) {
+      if (T.play !== me) return;
+      if (e.message === 'busy') {
+        msg(e.why === 'app' ? 'Too many channels are playing through Home TV. This starts by itself when one stops.' : 'No free connection. The TVs come first. This starts by itself when one is free.');
+        me.timer = setTimeout(() => { if (T.play === me) play(id, null, true); }, Math.max(5, e.retry || 10) * 1000);
+      } else msg('This channel did not start. The stream may be down. Press Back.');
+      return;
+    }
+    if (T.play !== me) { navigator.sendBeacon('/api/stop?s=' + j.session + '&c=' + cid); return; }
+    me.session = j.session;
+    const start = () => { if (T.play === me) video.play().then(() => msg('')).catch(() => msg('Press OK to play')); };
+    if (window.Hls && window.Hls.isSupported()) {
+      me.hls = new window.Hls({ liveSyncDurationCount: 3, lowLatencyMode: false });
+      me.hls.on(window.Hls.Events.ERROR, (ev, d) => { if (d.fatal && T.play === me) msg('Playback stopped. Press OK to try again, or Back.'); });
+      me.hls.loadSource(j.url); me.hls.attachMedia(video);
+      me.hls.on(window.Hls.Events.MANIFEST_PARSED, start);
+    } else if (video.canPlayType('application/vnd.apple.mpegurl')) {
+      video.src = j.url; video.addEventListener('loadedmetadata', start, { once: true });
+    } else msg('This browser cannot play the stream.');
+  }
+  function leave() { stopPlay(); player.hidden = true; msg(''); draw(true); refocus(); }
+  function zap(step) {
+    const p = T.play; if (!p || !T.zap.length) return;
+    const i = T.zap.indexOf(p.id), id = T.zap[(i + step + T.zap.length) % T.zap.length];
+    play(id, null, true);
+  }
+
+  // ----- keys, taps and clicks
+  const BACK = ['Escape', 'Backspace', 'GoBack', 'BrowserBack'];
+  window.addEventListener('keydown', (ev) => {
+    const k = ev.key;
+    if (T.play) {
+      if (BACK.includes(k)) { ev.preventDefault(); back(); }
+      else if (k === 'ArrowUp' || k === 'ChannelUp' || k === 'PageUp') { ev.preventDefault(); zap(1); }
+      else if (k === 'ArrowDown' || k === 'ChannelDown' || k === 'PageDown') { ev.preventDefault(); zap(-1); }
+      else if (k === 'Enter' || k === ' ') { ev.preventDefault(); if (video.paused || !document.getElementById('tvmsg').hidden) play(T.play.id, null, true); else { const c = T.byId.get(T.play.id); if (c) strip(c); } }
+      else if (k === 'ArrowLeft' || k === 'ArrowRight') { const c = T.byId.get(T.play.id); if (c) strip(c); }
+      return;
+    }
+    const dir = { ArrowLeft: 'left', ArrowRight: 'right', ArrowUp: 'up', ArrowDown: 'down' }[k];
+    if (dir) { ev.preventDefault(); move(dir); }
+    else if (BACK.includes(k)) { ev.preventDefault(); back(); }
+  });
+  stage.addEventListener('click', (ev) => {
+    if (T.play && !ev.target.closest('[data-play]')) { const c = T.byId.get(T.play.id); if (c) strip(c); return; }
+    const t = ev.target.closest('[data-page],[data-play],[data-more],[data-open],[data-group],[data-close]');
+    if (!t) return;
+    const d = t.dataset;
+    if ('page' in d) {
+      if (d.page === T.page) return;
+      if (d.page === 'home') { back(); return; }
+      push(); T.page = d.page; draw(false); const m = menu.querySelector('.tvmi.on'); if (m) focus(m);
+    }
+    else if ('play' in d) play(d.play, panel.hidden ? t : T.backEl);
+    else if ('more' in d) more(d.more, +d.s, t);
+    else if ('open' in d) window.open(d.open, '_blank', 'noopener');
+    else if ('group' in d) { T.group = d.group; draw(false); const g = [...scroll.querySelectorAll('.tvchip')].find((e) => e.dataset.group === T.group); if (g) focus(g); }
+    else if ('close' in d) back();
+  });
+  window.addEventListener('pagehide', stopPlay);
+
+  // ----- data
+  async function load(first) {
+    try {
+      const [h, c] = await Promise.all([api('/api/tv/home'), api('/api/channels')]);
+      T.off = h.now - Date.now(); T.home = h; T.error = false;
+      const img = new Map(h.onNow.map((x) => [x.id, x.img]));
+      T.chans = c.channels.map((x) => Object.assign({ img: img.get(x.id) || '' }, x));
+      T.byId = new Map(T.chans.map((x) => [x.id, x]));
+    } catch (e) { T.error = true; }
+    if (first || (panel.hidden && !T.play)) draw(!first);
+  }
+  setInterval(() => { const el = document.getElementById('tvclock'); if (el) el.textContent = hm(now()); }, 20000);
+  setInterval(() => load(false), 180000);
+  draw(false);
+  load(true);
 })();

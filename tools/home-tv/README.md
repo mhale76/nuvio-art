@@ -174,6 +174,29 @@ Fixed in 0.12.3: choosing a group on the Guide or Home no longer sends the row
 of groups back to its start. It keeps its place through redraws, and goes back
 to the start only when a button on the menu bar is pressed.
 
+Added in 0.13.0: a big screen page at `/tv`, driven by a remote's arrows, OK
+and Back.
+
+- Menu across the top in words: Home and Live TV. Guide, Search, Apps and
+  Settings are in the mockup and not built.
+- Home: a spotlight on what is on now (a film first), then rows: On now, Carry
+  on watching (channels played on this screen), Films on TV today and tomorrow,
+  Catch up (programmes with a link kept for iPlayer, ITVX, Channel 4 or 5).
+- Live TV: groups and a grid of channels. OK plays. Up and Down change channel
+  while playing. Back stops and returns to where you were.
+- OK on a film or on "More ways to watch" opens details with Watch live, Nuvio
+  and the service links.
+- The page is drawn at 1920 by 1080 and scaled to fit the screen.
+- Each layer is a step in the browser's history, so a remote's Back button
+  works where the browser keeps that key to itself.
+- `GET /api/tv/home` builds the page's data, kept for a minute.
+- The phone and laptop pages do not load on `/tv`, and the TV page does not
+  load anywhere else.
+
+Changed in 0.13.0: 5's programme page (`channel5.com/show/<name>`) is offered
+at once as a best guess and is never fetched to check, because the check gave
+wrong answers on 5's pages. Wrong still removes it.
+
 Not built yet: sound track choice, subtitles, reminders.
 
 ## Files
