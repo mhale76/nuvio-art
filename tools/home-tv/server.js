@@ -60,7 +60,7 @@ const os = require('os');
 const crypto = require('crypto');
 const { spawn } = require('child_process');
 
-const VERSION = '0.9.1';
+const VERSION = '0.9.2';
 const DISPATCHARR = (process.env.DISPATCHARR_URL || 'http://192.168.1.29:9191').replace(/\/$/, '');
 const PORT = parseInt(process.env.PORT || '8412', 10);
 const REFRESH_MS = parseInt(process.env.REFRESH_MINUTES || '30', 10) * 60000;
@@ -320,19 +320,51 @@ const DIRECT = [
   [/^netflix$/i, (t) => 'https://www.netflix.com/search?q=' + encodeURIComponent(t)],
   [/^channel 4$/i, (t) => 'https://www.channel4.com/programmes/' + slug(t)]
 ];
-function waysFor(t) {
-  if (!t) return null;
-  const nuvio = t.imdb ? 'nuvio://' + (t.kind === 'tv' ? 'series' : 'movie') + '/' + t.imdb
-    : 'nuvio://tmdb/' + (t.kind === 'tv' ? 'tv' : 'movie') + '/' + t.id;
-  const w = t.watch || { link: '', list: [], more: false };
+// A programme shown on a UK broadcaster's channel is almost always in that broadcaster's own
+// app, and TMDB's list often misses those. So the channel it is on decides this, not TMDB.
+const BROADCASTERS = [
+  [/^(BBC\b|CBBC|CBeebies)/i, 'BBC iPlayer', (t) => 'https://www.bbc.co.uk/iplayer/search?q=' + encodeURIComponent(t), true],
+  [/^(ITV|CITV)/i, 'ITVX', () => 'https://www.itv.com/', false],
+  [/^(Channel 4|E4|More4|Film4|4seven)/i, 'Channel 4', (t) => 'https://www.channel4.com/programmes/' + slug(t), true],
+  [/^(Channel 5|5 ?(USA|STAR|Action|Select))/i, '5', () => 'https://www.channel5.com/', false]
+];
+async function providerLogos() {
+  const j = await cached('providers|GB', async () => {
+    const r = await tmdbGet('/watch/providers/tv?language=en-GB&watch_region=GB');
+    if (!r) return r;
+    const m = {};
+    for (const x of r.results || []) m[String(x.provider_name || '').toLowerCase()] = x.logo_path || '';
+    return m;
+  });
+  return j || {};
+}
+// t: the TMDB match or null. title: the programme's title. names: channels it is shown on.
+async function waysFor(t, title, names) {
+  const w = (t && t.watch) || { link: '', list: [], more: false };
   // A paid tier of a service already listed ("ITVX Premium" beside "ITVX") is the same place to go.
   const base = (n) => n.replace(/\s+premium$/i, '');
   const have = new Set(w.list.map((x) => x.name.toLowerCase()));
-  const list = w.list.filter((x) => base(x.name) === x.name || !have.has(base(x.name).toLowerCase()));
-  return { nuvio, link: w.link, more: w.more, list: list.map((x) => {
+  const list = w.list.filter((x) => base(x.name) === x.name || !have.has(base(x.name).toLowerCase())).map((x) => {
     const d = DIRECT.find((r) => r[0].test(x.name));
-    return { name: x.name, logo: x.logo, kind: x.kind, url: d ? d[1](t.title) : w.link, direct: !!d };
-  }).filter((x) => x.url) };
+    return { name: x.name, logo: x.logo, kind: x.kind, url: d ? d[1](t.title) : w.link, direct: !!d, note: d ? '' : 'via TMDB' };
+  }).filter((x) => x.url);
+  const own = [];
+  for (const [re, name, url, exact] of BROADCASTERS) {
+    const on = (names || []).find((n) => re.test(n));
+    if (!on) continue;
+    const i = list.findIndex((x) => base(x.name).toLowerCase() === name.toLowerCase());
+    const logo = i >= 0 ? list[i].logo : '';
+    if (i >= 0) list.splice(i, 1);
+    own.push({ name, logo, kind: 'Shown on ' + on, url: url(title), direct: true, note: exact ? '' : 'open and search' });
+  }
+  if (own.some((x) => !x.logo) && TMDB_KEY) {
+    const logos = await providerLogos();
+    for (const x of own) if (!x.logo) x.logo = logos[x.name.toLowerCase()] || logos[(x.name === '5' ? 'my5' : x.name).toLowerCase()] || '';
+  }
+  const nuvio = !t ? '' : t.imdb ? 'nuvio://' + (t.kind === 'tv' ? 'series' : 'movie') + '/' + t.imdb
+    : 'nuvio://tmdb/' + (t.kind === 'tv' ? 'tv' : 'movie') + '/' + t.id;
+  if (!nuvio && !own.length && !list.length) return null;
+  return { nuvio, link: w.link, more: w.more, list: own.concat(list) };
 }
 function shapeMovie(d) {
   const gb = ((d.release_dates || {}).results || []).find((x) => x.iso_3166_1 === 'GB');
@@ -746,7 +778,7 @@ async function handle(req, res) {
     let eps = null;
     if (t && t.kind === 'tv') eps = await season(t.id, ep ? ep.s : (t.seasons[0] || { n: 1 }).n);
     return json(res, 200, { now, img: TMDB_IMG, channel: { id: c.id, num: c.num, name: c.name }, prog: pr,
-      ep, tmdb: t, ways: waysFor(t), season: eps, showings: shows, tmdbStatus: !TMDB_KEY ? 'key not set' : tmdbState.error || 'ok' });
+      ep, tmdb: t, ways: await waysFor(t, cleanTitle(pr.t), [c.name].concat(shows.map((x) => x.name))), season: eps, showings: shows, tmdbStatus: !TMDB_KEY ? 'key not set' : tmdbState.error || 'ok' });
   }
 
   // Programmes anywhere in the guide whose title contains the words asked for. One row per

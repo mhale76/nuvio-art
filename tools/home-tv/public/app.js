@@ -588,16 +588,16 @@
     if (p.d) h += '<p class="dsyn">' + esc(p.d) + '</p>';
     if (t && t.overview && t.overview !== p.d) h += (p.d ? '<h2 class="dh">About the ' + (t.kind === 'tv' ? 'series' : 'film') + '</h2>' : '') + '<p class="dsyn' + (p.d ? ' mu' : '') + '">' + esc(t.overview) + '</p>';
     if (t && t.by.length) h += '<div class="mu dby">' + (t.kind === 'tv' ? 'Created by ' : 'Directed by ') + esc(t.by.join(' and ')) + '</div>';
-    // Other ways to watch: hand over to Nuvio, or to a streaming service that has the title in the UK.
+    // Other ways to watch: hand over to Nuvio, to the broadcaster's own app, or to a streaming service.
     const w = j.ways;
     if (w) {
-      h += '<h2 class="dh">' + (t.kind === 'tv' ? 'Watch other episodes' : 'Watch any time') + '</h2><div class="ways">' +
-        '<a class="way" href="' + esc(w.nuvio) + '"><span class="wlogo nv" aria-hidden="true">N</span><span class="wt"><b>Nuvio</b><span>Opens it in the app</span></span></a>' +
+      h += '<h2 class="dh">' + (t && t.kind === 'movie' ? 'Watch any time' : 'Watch other episodes') + '</h2><div class="ways">' +
+        (w.nuvio ? '<a class="way" href="' + esc(w.nuvio) + '"><span class="wlogo nv" aria-hidden="true">N</span><span class="wt"><b>Nuvio</b><span>Opens it in the app</span></span></a>' : '') +
         w.list.map((x) => '<a class="way" href="' + esc(x.url) + '" target="_blank" rel="noopener">' +
           (x.logo ? '<img class="wlogo" src="' + esc(img(x.logo, 'w92')) + '" alt="" loading="lazy">' : '<span class="wlogo" aria-hidden="true">' + esc(x.name[0]) + '</span>') +
-          '<span class="wt"><b>' + esc(x.name) + '</b><span>' + esc(x.kind) + (x.direct ? '' : ', via TMDB') + '</span></span></a>').join('') +
+          '<span class="wt"><b>' + esc(x.name) + '</b><span>' + esc(x.kind) + (x.note ? ', ' + esc(x.note) : '') + '</span></span></a>').join('') +
         (w.more && w.link ? '<a class="way" href="' + esc(w.link) + '" target="_blank" rel="noopener"><span class="wlogo" aria-hidden="true">&pound;</span><span class="wt"><b>Rent or buy</b><span>Options on TMDB</span></span></a>' : '') + '</div>' +
-        (w.list.length ? '' : '<div class="mu" style="font-size:12px;margin-top:8px">Not listed on a UK streaming service.</div>');
+        (w.list.length ? '' : '<div class="mu" style="font-size:12px;margin-top:8px">TMDB lists no UK streaming service for this.</div>');
     }
     if (t && t.cast.length) {
       h += '<h2 class="dh">Cast</h2><div class="cast">' + t.cast.map((x) => {

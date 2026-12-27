@@ -97,6 +97,11 @@ Added in 0.9.0: other ways to watch, on the details page (needs a TMDB match).
   opens its programme page, and the others open TMDB's where-to-watch page for
   the title. Nothing is played by this app.
 
+Changed in 0.9.2: the broadcaster's own app is offered from the channel a
+programme is shown on (BBC channels: iPlayer; ITV: ITVX; Channel 4, E4, More4,
+Film4: Channel 4; Channel 5 channels: 5), because TMDB's UK list often misses
+those. It shows even when the title has no TMDB match.
+
 Not built yet: sound track choice, subtitles, reminders.
 
 ## Files
