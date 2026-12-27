@@ -56,6 +56,12 @@
     if (!r.ok) throw Object.assign(new Error(j.error || 'failed'), { detail: j.detail || '', why: j.why || '', retry: j.retry || 0 });
     return j;
   }
+  async function post(path, body) {
+    const r = await fetch(path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(j.error || 'failed');
+    return j;
+  }
   async function loadChannels() {
     try {
       const j = await api('/api/channels');
@@ -537,7 +543,7 @@
   }
 
   // ---------- programme details ----------
-  const D = { j: null, open: 0, season: null, key: '' };
+  const D = { j: null, open: 0, season: null, key: '', ask: null, paste: false, said: '' };
   const dayLabel = (t) => {
     const d = new Date(t), n = new Date(); const day = (x) => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime();
     const diff = Math.round((day(d) - day(n)) / 86400000);
@@ -547,7 +553,7 @@
   const parseEp = (ep) => { const m = /S\s*(\d+)\s*[ ,.:-]*\s*E(?:p)?\s*(\d+)/i.exec(ep || ''); return m ? { s: +m[1], e: +m[2] } : null; };
   async function prog(chId, start) {
     const key = chId + '/' + start;
-    if (D.key !== key) { D.key = key; D.j = null; D.open = 0; D.season = null;
+    if (D.key !== key) { D.key = key; D.j = null; D.open = 0; D.season = null; D.ask = null; D.paste = false; D.said = '';
       view.innerHTML = '<div class="page"><div class="msg mu">Loading details</div></div>'; }
     let j;
     try { j = await api('/api/programme?ch=' + chId + '&s=' + start); } catch (e) {
@@ -556,6 +562,39 @@
     if (D.key !== key || !location.hash.startsWith('#/prog/')) return;
     D.j = j; D.season = j.season; D.open = j.ep ? j.ep.e : 0;
     renderDetail();
+  }
+  // Under the buttons: a question after a tap ("was that the right place?"), and a box to paste a link into.
+  function askBar() {
+    const w = D.j && D.j.ways; if (!w) return '';
+    let h = '';
+    if (D.ask) {
+      const a = D.ask;
+      h += '<div class="wbar" role="group" aria-label="About the link you opened">' + (a.ask === 'remove'
+        ? '<span>' + esc(a.name) + ': a link you added.</span><span class="wbtns"><button class="btn plain" data-verdict="0">Remove it</button><button class="btn plain" data-askclose>Keep it</button></span>'
+        : '<span>Did ' + esc(a.name) + ' open the right ' + (a.ep ? 'episode' : 'programme') + '?</span><span class="wbtns"><button class="btn" data-verdict="1">Right place</button><button class="btn plain" data-verdict="0">Wrong</button><button class="btn plain" data-askclose aria-label="Not now">Not now</button></span>') + '</div>';
+    }
+    if (D.said) h += '<div class="wsaid" role="status">' + esc(D.said) + '</div>';
+    h += D.paste
+      ? '<div class="wpaste"><label for="wlink">Paste a link from iPlayer, ITVX or another app</label><input id="wlink" class="find" type="url" inputmode="url" autocomplete="off" placeholder="https://">' +
+        '<span class="wbtns"><button class="btn" data-savelink="programme">Save for the programme</button>' + (w.episodic ? '<button class="btn plain" data-savelink="episode">Save for this episode only</button>' : '') + '<button class="btn plain" data-paste>Cancel</button></span></div>'
+      : '<button class="wadd" data-paste>Paste a link</button>';
+    return h;
+  }
+  function drawAsk() { const el = document.getElementById('wask'); if (el) el.innerHTML = askBar(); }
+  async function sendLink(body, done) {
+    const key = D.key, parts = key.split('/');
+    try {
+      const r = await post('/api/link', Object.assign({ ch: parts[0], s: +parts[1] }, body));
+      if (D.key !== key) return;
+      D.said = done(r); D.ask = null; D.paste = false;
+      D.j = await api('/api/programme?ch=' + parts[0] + '&s=' + parts[1]);
+      if (D.key !== key) return;
+      const y = view.scrollTop; renderDetail(); view.scrollTop = y;
+    } catch (e) {
+      if (D.key !== key) return;
+      D.said = e.message === 'no link' ? 'That does not look like a link. It needs to start with https.' : 'That could not be saved. Try again.';
+      drawAsk();
+    }
   }
   function renderDetail() {
     const j = D.j; if (!j) return;
@@ -589,15 +628,18 @@
     if (t && t.overview && t.overview !== p.d) h += (p.d ? '<h2 class="dh">About the ' + (t.kind === 'tv' ? 'series' : 'film') + '</h2>' : '') + '<p class="dsyn' + (p.d ? ' mu' : '') + '">' + esc(t.overview) + '</p>';
     if (t && t.by.length) h += '<div class="mu dby">' + (t.kind === 'tv' ? 'Created by ' : 'Directed by ') + esc(t.by.join(' and ')) + '</div>';
     // Other ways to watch: hand over to Nuvio, to the broadcaster's own app, or to a streaming service.
+    // A direct link carries what it is, so a tap can be followed by "was that the right place?".
     const w = j.ways;
     if (w) {
       h += '<h2 class="dh">' + (t && t.kind === 'movie' ? 'Watch any time' : 'Watch other episodes') + '</h2><div class="ways">' +
         (w.nuvio ? '<a class="way" href="' + esc(w.nuvio) + '"><span class="wlogo nv" aria-hidden="true">N</span><span class="wt"><b>Nuvio</b><span>Opens it in the app</span></span></a>' : '') +
-        w.list.map((x) => '<a class="way" href="' + esc(x.url) + '" target="_blank" rel="noopener">' +
+        w.list.map((x) => '<a class="way' + (x.mark ? ' ' + x.mark : '') + '" href="' + esc(x.url) + '" target="_blank" rel="noopener"' +
+          (x.ask ? ' data-ask="' + x.ask + '" data-wname="' + esc(x.name) + '" data-wurl="' + esc(x.url) + '" data-wep="' + (x.ep ? 1 : 0) + '"' : '') + '>' +
           (x.logo ? '<img class="wlogo" src="' + esc(img(x.logo, 'w92')) + '" alt="" loading="lazy">' : '<span class="wlogo" aria-hidden="true">' + esc(x.name[0]) + '</span>') +
-          '<span class="wt"><b>' + esc(x.name) + '</b><span>' + esc(x.kind) + (x.note ? ', ' + esc(x.note) : '') + '</span></span></a>').join('') +
+          '<span class="wt"><b>' + esc(x.name) + '</b><span>' + (x.mark === 'you' ? (x.ep ? 'This episode, checked by you' : 'Checked by you') : x.mark === 'guess' ? 'Best guess' : esc(x.kind) + (x.note ? ', ' + esc(x.note) : '')) + '</span></span></a>').join('') +
         (w.more && w.link ? '<a class="way" href="' + esc(w.link) + '" target="_blank" rel="noopener"><span class="wlogo" aria-hidden="true">&pound;</span><span class="wt"><b>Rent or buy</b><span>Options on TMDB</span></span></a>' : '') + '</div>' +
-        (w.list.length ? '' : '<div class="mu" style="font-size:12px;margin-top:8px">TMDB lists no UK streaming service for this.</div>');
+        (w.list.length || w.nuvio ? '' : '<div class="mu" style="font-size:12px;margin-top:8px">No links for this yet.</div>') +
+        '<div id="wask">' + askBar() + '</div>';
     }
     if (t && t.cast.length) {
       h += '<h2 class="dh">Cast</h2><div class="cast">' + t.cast.map((x) => {
@@ -662,6 +704,7 @@
       if (el) el.innerHTML = [['Version', j.version], ['Channels', j.channels], ['Programmes in guide', j.programmes],
         ['Guide runs ahead', j.guide_hours_ahead == null ? 'unknown' : Math.round(j.guide_hours_ahead) + ' hours'],
         ['Playing now through Home TV', j.playing], ['TMDB', j.tmdb || 'unknown'],
+        ['Links kept', (j.links_kept || 0) + ' programmes. ' + (j.links_checked_by_you || 0) + ' checked by you, ' + (j.links_marked_wrong || 0) + ' marked wrong'],
         ['Links into services', j.service_links === 'key not set' ? 'Off. Needs a key in the app settings on the NAS' : j.service_links === 'connected' ? 'On. ' + (j.service_links_today || 0) + ' looked up today' : j.service_links === 'not used yet' ? 'On. Not used yet' : j.service_links || 'unknown'],
         ['TVs come first', j.tv_priority === 'on' ? 'On' : /^off/.test(j.tv_priority || '') ? 'Off. Needs the Dispatcharr sign-in in the app settings on the NAS' : j.tv_priority || 'unknown'],
         ['Connections given to a TV', j.tv_given == null ? 'unknown' : j.tv_given]].map((r) => '<div class="kv"><span>' + r[0] + '</span><span class="mu">' + esc(r[1]) + '</span></div>').join('') +
@@ -696,7 +739,7 @@
       ev.preventDefault(); return;
     }
     if (W.opts && !ev.target.closest('#opts,[data-more]')) setOpts(false);   // a tap anywhere else closes the options
-    const t = ev.target.closest('[data-back],[data-leave],[data-prev],[data-more],[data-fit],[data-sleep],[data-lock],[data-dfav],[data-season],[data-ep],[data-list],[data-listclose],[data-tune],[data-lg],[data-group],[data-shift],[data-ch],[data-close],[data-retry],[data-stopwait],[data-tap],[data-fav],[data-full],[data-th],[data-accent]');
+    const t = ev.target.closest('[data-back],[data-leave],[data-prev],[data-more],[data-fit],[data-sleep],[data-lock],[data-dfav],[data-season],[data-ep],[data-list],[data-listclose],[data-tune],[data-lg],[data-group],[data-shift],[data-ch],[data-close],[data-retry],[data-stopwait],[data-tap],[data-fav],[data-full],[data-th],[data-accent],[data-ask],[data-verdict],[data-askclose],[data-paste],[data-savelink]');
     if (!t) return;
     const d = t.dataset;
     if ('back' in d) { if (history.length > 1) history.back(); else location.hash = '#/guide'; }
@@ -726,6 +769,13 @@
     else if ('tap' in d) { const v = document.getElementById('v'); v.play().then(() => { document.getElementById('over').hidden = true; }).catch(() => {}); }
     else if ('fav' in d) { toggleFav(d.fav); const c = byId(d.fav); if (c) info(c); }
     else if ('full' in d) { const st = document.getElementById('stage'); const v = document.getElementById('v'); if (inFull()) document.exitFullscreen(); else if (st.requestFullscreen) st.requestFullscreen().catch(() => {}); else if (v.webkitEnterFullscreen) v.webkitEnterFullscreen(); }
+    else if ('ask' in d) { D.ask = { ask: d.ask, name: d.wname, url: d.wurl, ep: d.wep === '1' }; D.said = ''; drawAsk(); }   // the link itself still opens
+    else if ('verdict' in d) { const a = D.ask; if (a) sendLink({ url: a.url, name: a.name, scope: a.ep ? 'episode' : 'programme', ok: d.verdict === '1' },
+      () => d.verdict === '1' ? a.name + ': kept as checked by you.' : a.ask === 'remove' ? a.name + ': your link was removed.' : a.name + ': that link will not be offered again.'); }
+    else if ('askclose' in d) { D.ask = null; drawAsk(); }
+    else if ('paste' in d) { D.paste = !D.paste; D.said = ''; drawAsk(); const el = document.getElementById('wlink'); if (el) el.focus(); }
+    else if ('savelink' in d) { const el = document.getElementById('wlink'); sendLink({ text: el ? el.value : '', scope: d.savelink },
+      (r) => 'Saved: ' + r.name + (r.scope === 'episode' ? ', for this episode.' : ', for the programme.')); }
     else if ('th' in d) { store.set('theme', d.th); applyLook(); settings(); }
     else if ('accent' in d) { store.set('accent', d.accent); applyLook(); settings(); }
   });

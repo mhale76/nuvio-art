@@ -137,6 +137,32 @@ Added in 0.11.0: links into services from the Streaming Availability API
   same. The details page credits the API when its links are used.
 - A key from RapidAPI is recognised by its shape and sent to RapidAPI's address.
 
+Added in 0.12.0: our own store of links (`/data/links.json`).
+
+- Every link found or given is kept per title and per service, with its source.
+  The best wins: checked by you (5), the service's own data (4), Wikidata or a
+  guess whose page matched (3), an unchecked guess (2). Search pages, front
+  pages and TMDB's page are fallbacks and are not kept.
+- A title is keyed by IMDb id, else TMDB id, else its guide title.
+- **Guesses.** An address built from the title (Channel 4, and 5's
+  `channel5.com/show/<title>`) is opened once in the background. If the page's
+  title contains the programme's title it is kept as "its own page"; if the page
+  is about something else or missing, the guess is dropped. Until checked,
+  Channel 4's shows as "Best guess" and 5's is not shown at all.
+- **After a tap** on a direct link the page asks "Did it open the right
+  place?". Right place keeps it as checked by you. Wrong means it is never
+  offered again for that title, and the next best link takes its place.
+- **Paste a link** under the buttons takes text with an `https` address in it
+  (a share from an app), for the programme or for this one episode. The
+  service is read from the address. `utm_` tracking is removed.
+- Programme links are kept for good. Episode links are kept 30 days. An
+  episode is identified by its number, else its episode title, else the day.
+- A link from the links service is dropped when that service answers and no
+  longer lists it. When the service cannot be asked, kept links are still offered.
+- `POST /api/link` with `{ch, s, text|url, name, scope, ok}`. `/health` shows
+  `links_kept`, `links_checked_by_you`, `links_marked_wrong`.
+- Tests only: `CHECK_VIA`.
+
 Not built yet: sound track choice, subtitles, reminders.
 
 ## Files
@@ -160,6 +186,7 @@ Not built yet: sound track choice, subtitles, reminders.
 | `TMDB_KEY` | empty. A TMDB v3 key or v4 token, typed into the app's settings, never into code |
 | `STREAM_KEY` | empty. A Streaming Availability API key, typed into the app's settings, never into code |
 | `STREAM_DAILY` | `90` (most requests a day to that API) |
+| `LINKS_FILE` | `/data/links.json` (our own store of links) |
 
 ## Checks
 

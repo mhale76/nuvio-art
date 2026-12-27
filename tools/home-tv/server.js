@@ -39,6 +39,7 @@
                        A key from RapidAPI is recognised by its shape and sent there instead.
                        With it, programme pages gain cast, artwork and episodes
      CACHE_FILE        where TMDB answers are kept, default /data/tmdb-cache.json
+     LINKS_FILE        our own store of links into services, default /data/links.json
 
    Routes
      /health                 one JSON line: version, counts, guide horizon
@@ -63,7 +64,7 @@ const os = require('os');
 const crypto = require('crypto');
 const { spawn } = require('child_process');
 
-const VERSION = '0.11.0';
+const VERSION = '0.12.0';
 const DISPATCHARR = (process.env.DISPATCHARR_URL || 'http://192.168.1.29:9191').replace(/\/$/, '');
 const PORT = parseInt(process.env.PORT || '8412', 10);
 const REFRESH_MS = parseInt(process.env.REFRESH_MINUTES || '30', 10) * 60000;
@@ -89,6 +90,8 @@ const STREAM_TTL_MS = 86400000;   // catch-up episodes come and go, so a day, no
 const TMDB = (process.env.TMDB_URL || 'https://api.themoviedb.org/3').replace(/\/$/, '');
 const TMDB_IMG = process.env.TMDB_IMG || 'https://image.tmdb.org/t/p/';
 const CACHE_FILE = process.env.CACHE_FILE || '/data/tmdb-cache.json';
+const LINKS_FILE = process.env.LINKS_FILE || '/data/links.json';   // our own store of links, kept for good
+const CHECK_VIA = process.env.CHECK_VIA || '';   // tests only: fetch guessed pages through this address
 const TMDB_TTL_MS = 7 * 86400000;
 const TRACKS_FILE = process.env.TRACKS_FILE || '/data/tracks.json';
 const WIKIDATA = process.env.WIKIDATA_URL || 'https://www.wikidata.org/wiki/Special:EntityData/';
@@ -374,6 +377,7 @@ function canon(name) {
   if (/discovery/.test(n)) return 'discovery';
   if (/paramount/.test(n)) return 'paramount';
   if (/^(hbo )?max$|^hbo max/.test(n)) return 'hbo';
+  if (/^(u|uktv play)$/.test(n)) return 'u';
   return n.replace(/[^a-z0-9]+/g, '');
 }
 const SA_NAMES = { iplayer: 'BBC iPlayer', itvx: 'ITVX', all4: 'Channel 4', channel5: '5', netflix: 'Netflix', disney: 'Disney+',
@@ -594,17 +598,99 @@ function matchEpisode(list, pr, epName) {
   return score >= 0.7 && score - second >= 0.15 ? top : null;
 }
 
+// ---------- our own store of links ----------
+// Every link the app finds or is given is kept here, per title and per service, with where it
+// came from. The best one wins: checked by you, then the service's own data, then Wikidata or a
+// guess whose page was opened and matched, then an unchecked guess. A link marked wrong is never
+// offered again. Programme links are kept for good; episode links for 30 days.
+const RANK = { you: 5, service: 4, wikidata: 3, checked: 3, title: 2 };
+const EP_KEEP_MS = 30 * 86400000;
+const links = { titles: {}, dirty: false };
+try {
+  const j = JSON.parse(fs.readFileSync(LINKS_FILE, 'utf8'));
+  if (j && j.titles && typeof j.titles === 'object') links.titles = j.titles;
+  log('links store loaded:', Object.keys(links.titles).length, 'titles');
+} catch (e) { if (e.code !== 'ENOENT') log('links store not read:', e.code || e.message); }
+setInterval(() => {
+  if (!links.dirty) return;
+  links.dirty = false;
+  const tmp = LINKS_FILE + '.tmp';
+  fs.writeFile(tmp, JSON.stringify({ v: 1, titles: links.titles }), (err) => {
+    if (err) return log('links store not saved:', err.code || err.message);
+    fs.rename(tmp, LINKS_FILE, (e2) => { if (e2) log('links store not saved:', e2.code || e2.message); });
+  });
+}, 10000).unref();
+const linkKey = (t, title) => (t ? (t.imdb || (t.kind === 'tv' ? 'tv/' : 'movie/') + t.id) : 't:' + norm(title));
+function linkRec(key, title, make) {
+  let r = links.titles[key];
+  if (!r && make) r = links.titles[key] = { title: String(title || '').slice(0, 120), s: {}, e: {}, bad: {}, chk: {} };
+  return r || null;
+}
+// Which episode a showing is: its number, else its episode title, else the day it is shown.
+function epKeyOf(pr, epNo) {
+  if (epNo && epNo.s && epNo.e) return epNo.s + 'x' + epNo.e;
+  if (pr.st && norm(pr.st)) return 't:' + norm(pr.st);
+  return 'd:' + new Date(pr.s).toISOString().slice(0, 10);
+}
+const HOSTS = [[/(^|\.)bbc\.co\.uk$/, 'BBC iPlayer'], [/(^|\.)itv\.com$/, 'ITVX'], [/(^|\.)channel4\.com$/, 'Channel 4'],
+  [/(^|\.)(channel5\.com|my5\.tv)$/, '5'], [/(^|\.)netflix\.com$/, 'Netflix'], [/(^|\.)disneyplus\.com$/, 'Disney+'],
+  [/(^|\.)sky\.com$/, 'Sky Go'], [/(^|\.)nowtv\.com$/, 'NOW'], [/(^|\.)(primevideo\.com|amazon\.co\.uk|amazon\.com)$/, 'Amazon Prime Video'],
+  [/(^|\.)apple\.com$/, 'Apple TV+'], [/(^|\.)discoveryplus\.com$/, 'Discovery+'], [/(^|\.)paramountplus\.com$/, 'Paramount+'],
+  [/(^|\.)(hbomax\.com|max\.com)$/, 'HBO Max'], [/(^|\.)u\.co\.uk$/, 'U'], [/(^|\.)stv\.tv$/, 'STV Player'],
+  [/(^|\.)(youtube\.com|youtu\.be)$/, 'YouTube'], [/(^|\.)pluto\.tv$/, 'Pluto TV']];
+// The first https address in a pasted piece of text (a share from an app is often a title, then the address).
+function readLink(text) {
+  const m = /https:\/\/[^\s"'<>]+/.exec(String(text || '').slice(0, 2000));
+  if (!m) return null;
+  let u;
+  try { u = new URL(m[0].replace(/[).,;]+$/, '')); } catch (e) { return null; }
+  if (u.protocol !== 'https:' || u.username || u.password || !/\./.test(u.hostname) || /^[\d.]+$/.test(u.hostname) || u.href.length > 600) return null;
+  for (const k of [...u.searchParams.keys()]) if (/^utm_/i.test(k)) u.searchParams.delete(k);
+  const host = u.hostname.replace(/^www\./, '');
+  const hit = HOSTS.find((r) => r[0].test(host));
+  return { url: u.href, name: hit ? hit[1] : host };
+}
+// A guessed address is opened once, in the background, and kept only if the page is about the title.
+const GUESS = { channel5: (t) => 'https://www.channel5.com/show/' + slug(t) };   // used only after its page has matched
+const guessing = new Set(), guessTried = new Map();
+const unent = (x) => String(x).replace(/&amp;/g, '&').replace(/&#0?39;|&apos;|&#x27;/gi, "'").replace(/&quot;/g, '"').replace(/&[a-z0-9#]+;/gi, ' ');
+async function checkGuess(key, title, url) {
+  if (guessing.has(url) || Date.now() - (guessTried.get(url) || 0) < 6 * 3600000) return;
+  guessing.add(url); guessTried.set(url, Date.now());
+  let verdict = '';
+  try {
+    const r = await fetch(CHECK_VIA ? CHECK_VIA + encodeURIComponent(url) : url, { headers: { 'User-Agent': UA + ' (home use; github.com/mhale76/nuvio-art)', Accept: 'text/html' }, redirect: 'follow', signal: AbortSignal.timeout(8000) });
+    if (r.status === 404 || r.status === 410) verdict = 'fail';
+    else if (r.ok) {
+      const html = (await r.text()).slice(0, 300000);
+      const a = /<title[^>]*>([^<]*)<\/title>/i.exec(html);
+      const b = /property=["']og:title["'][^>]*content=["']([^"']*)["']/i.exec(html) || /content=["']([^"']*)["'][^>]*property=["']og:title["']/i.exec(html);
+      const seen = [a && a[1], b && b[1]].filter(Boolean).map((x) => ' ' + norm(unent(x)) + ' ');
+      const want = ' ' + norm(title) + ' ';
+      if (seen.some((x) => x.includes(want))) verdict = 'ok';
+      else if (seen.length) verdict = 'fail';   // a page came back, and it is about something else
+    }
+  } catch (e) { /* not reachable: leave it unchecked and try again later */ }
+  guessing.delete(url);
+  if (verdict) { linkRec(key, title, true).chk[url] = verdict; links.dirty = true; }
+  log('guess', verdict || 'not checked', new URL(url).hostname, norm(title));
+}
+
 // t: the TMDB match or null. pr: the programme in the guide. names: channels it is shown on.
 async function waysFor(t, pr, names, epName, dbg, epNo) {
   const title = cleanTitle(pr.t);
   const w = (t && t.watch) || { link: '', list: [], more: false };
+  const mk = (o) => Object.assign({ cands: [], base: null, ep: false }, o);
+  const offer = (x, url, src, note) => { if (url) x.cands.push({ url, src, note }); };
   // A paid tier of a service already listed ("ITVX Premium" beside "ITVX") is the same place to go.
   const base = (n) => n.replace(/\s+premium$/i, '');
   const have = new Set(w.list.map((x) => x.name.toLowerCase()));
   const list = w.list.filter((x) => base(x.name) === x.name || !have.has(base(x.name).toLowerCase())).map((x) => {
     const d = DIRECT.find((r) => r[0].test(x.name));
-    return { name: x.name, logo: x.logo, kind: x.kind, url: d ? d[1](t.title) : w.link, direct: !!d, note: d ? d[2] : 'via TMDB' };
-  }).filter((x) => x.url);
+    const viaTmdb = w.link ? { url: w.link, direct: false, note: 'via TMDB' } : null;
+    if (d && d[2] !== 'search') { const y = mk({ name: x.name, logo: x.logo, kind: x.kind, base: viaTmdb }); offer(y, d[1](t.title), 'title', ''); return y; }
+    return mk({ name: x.name, logo: x.logo, kind: x.kind, base: d ? { url: d[1](t.title), direct: true, note: d[2] } : viaTmdb });
+  }).filter((x) => x.base || x.cands.length);
   const own = [];
   for (const [re, name, url, exact] of BROADCASTERS) {
     const on = (names || []).find((n) => re.test(n));
@@ -612,66 +698,150 @@ async function waysFor(t, pr, names, epName, dbg, epNo) {
     const i = list.findIndex((x) => base(x.name).toLowerCase() === name.toLowerCase());
     const logo = i >= 0 ? list[i].logo : '';
     if (i >= 0) list.splice(i, 1);
-    own.push({ name, logo, kind: 'Shown on ' + on, url: url(title), direct: true, note: exact ? (name === 'BBC iPlayer' ? 'search' : '') : 'open and search' });
+    if (exact && name !== 'BBC iPlayer') {   // an address built from the title: a guess, with the front page behind it
+      const y = mk({ name, logo, kind: 'Shown on ' + on, base: { url: new URL(url(title)).origin + '/', direct: true, note: 'open and search' } });
+      offer(y, url(title), 'title', ''); own.push(y);
+    } else own.push(mk({ name, logo, kind: 'Shown on ' + on, base: { url: url(title), direct: true, note: exact ? 'search' : 'open and search' } }));
   }
-  if (own.some((x) => !x.logo) && TMDB_KEY) {
-    const logos = await providerLogos();
-    for (const x of own) if (!x.logo) x.logo = logos[x.name.toLowerCase()] || logos[(x.name === '5' ? 'my5' : x.name).toLowerCase()] || '';
-  }
+  let plogos = null;
+  const logoFor = async (name) => {
+    if (!TMDB_KEY) return '';
+    plogos = plogos || await providerLogos();
+    const id = canon(name);
+    for (const k of Object.keys(plogos)) if (canon(k) === id && plogos[k]) return plogos[k];
+    return '';
+  };
+  for (const x of own) if (!x.logo) x.logo = await logoFor(x.name);
   let all = own.concat(list);
+  const eps = [];   // links to this one episode, found now
   // Each service's own page for the title, and for this episode, from the Streaming Availability API.
   const sa = await saShow(t);
   let credit = false, more = w.more;
   if (sa) {
-    const logos = sa.list.length && TMDB_KEY ? await providerLogos() : {};
-    const logoFor = (id) => { for (const k of Object.keys(logos)) if (canon(k) === id && logos[k]) return logos[k]; return ''; };
     for (const o of sa.list) {
-      const x = all.find((y) => canon(y.name) === o.id);
-      if (x) { x.url = o.page; x.direct = true; x.note = 'its own page'; x.from = 'sa'; }
-      else all.push({ name: o.name, logo: logoFor(o.id), kind: o.type === 'free' ? 'Free' : 'Subscription', url: o.page, direct: true, note: 'its own page', from: 'sa' });
-      credit = true;
+      let x = all.find((y) => canon(y.name) === o.id);
+      if (!x) { x = mk({ name: o.name, logo: await logoFor(o.name), kind: o.type === 'free' ? 'Free' : 'Subscription' }); all.push(x); }
+      offer(x, o.page, 'service', o.id === 'iplayer' && /\/iplayer\/episodes\//.test(o.page) ? 'all episodes' : 'its own page');
+      x.sa = true; credit = true;
     }
     if (sa.paid) more = true;
     const e = saEpisode(sa, epNo, [pr.st, epName]);
-    if (e) {
-      for (const o of e.o) {
-        const i = all.findIndex((y) => canon(y.name) === o.id);
-        const x = i >= 0 ? all[i] : { name: SA_NAMES[o.id] || o.id, logo: '' };
-        all.splice(i >= 0 ? i : all.length, 0, { name: x.name, logo: x.logo, kind: 'This episode', url: o.u, direct: true, note: '', from: 'sa' });
-        credit = true;
-      }
-    }
+    if (e) for (const o of e.o) { eps.push({ id: o.id, name: SA_NAMES[o.id] || o.id, url: o.u }); credit = true; }
     if (dbg) dbg.links = { servicesWithOwnPage: sa.list.length, seasonsWithEpisodeLinks: sa.seasons.length, episodesWithLinks: sa.seasons.reduce((n, x) => n + x.eps.length, 0), thisEpisodeFound: !!e };
   }
   if (dbg) Object.assign(dbg, { serviceLinks: !STREAM_KEY ? 'key not set' : saState.error || (sa ? 'found' : 'title not in its list'), linkLookupsToday: saState.used });
   const ids = t && t.wikidata ? await wdIds(t.wikidata) : null;
   if (dbg) Object.assign(dbg, { tmdbMatch: !!t, wikidataEntry: !!(t && t.wikidata), idsOnEntry: ids ? Object.keys(ids).length : 0, services: {}, bbc: null });
   if (ids) {
-    // the title's own page on each service, where its id is recorded and nothing better is known
-    await Promise.all(all.filter((x) => x.from !== 'sa').map(async (x) => {
-      const u = await directLink(x.name, t, ids, dbg);
-      if (u) { x.url = u; x.direct = true; x.note = 'its own page'; }
-    }));
-    const bbc = all.find((x) => x.name === 'BBC iPlayer' && x.kind !== 'This episode');
+    // the title's own page on each service, where its id is recorded
+    await Promise.all(all.map(async (x) => offer(x, await directLink(x.name, t, ids, dbg), 'wikidata', 'its own page')));
+    const bbc = all.find((x) => x.name === 'BBC iPlayer');
     const pid = bbc ? await bbcPid(ids, t.title) : '';
     if (dbg && bbc) dbg.bbc = { idsFromWikidata: (ids.P827 || []).length, programmeFound: !!pid };
     if (pid) {
-      if (bbc.from !== 'sa') bbc.url = 'https://www.bbc.co.uk/iplayer/episodes/' + pid + '/' + slug(t.title);
-      bbc.note = 'all episodes';
+      offer(bbc, 'https://www.bbc.co.uk/iplayer/episodes/' + pid + '/' + slug(t.title), 'service', 'all episodes');
       const epList = await bbcEpisodes(pid);
       const ep = matchEpisode(epList, pr, epName);
       if (dbg) Object.assign(dbg.bbc, { episodesOnIplayer: epList.length, withSummary: epList.filter((x) => x.syn).length, guideHasEpisodeTitle: !!(pr.st || epName), guideDescriptionWords: words(pr.d).length, matched: !!ep });
-      if (ep && !all.some((x) => x.name === 'BBC iPlayer' && x.kind === 'This episode')) {
-        all = all.slice();
-        all.splice(all.indexOf(bbc), 0, { name: 'BBC iPlayer', logo: bbc.logo, kind: 'This episode', direct: true, note: '',
-          url: 'https://www.bbc.co.uk/iplayer/episode/' + ep.pid + '/' + slug(t.title + ' ' + ep.title) });
-      }
+      if (ep && !eps.some((x) => x.id === 'iplayer')) eps.push({ id: 'iplayer', name: 'BBC iPlayer', url: 'https://www.bbc.co.uk/iplayer/episode/' + ep.pid + '/' + slug(t.title + ' ' + ep.title) });
     }
   }
+
+  // ---- our own store: what is kept wins by rank, what is found now is kept for next time
+  const key = linkKey(t, title), now = Date.now();
+  let rec = linkRec(key, title, false);
+  const isBad = (u) => !!(rec && rec.bad[u]);
+  const keep = (sid, name, c, by) => {
+    rec = linkRec(key, title, true);
+    const had = rec.s[sid];
+    if (had && had.url === c.url && had.src === c.src) return;
+    rec.s[sid] = { url: c.url, src: c.src, note: c.note || '', name, by: by || '', at: now }; links.dirty = true;
+  };
+  const out = [];
+  for (const x of all) {
+    const sid = canon(x.name);
+    let cands = x.cands.slice();
+    if (!cands.some((c) => c.src !== 'title') && GUESS[sid]) cands.push({ url: GUESS[sid](title), src: 'title', note: '', only: 'checked' });
+    cands = cands.map((c) => {
+      if (c.src !== 'title') return c;
+      const v = rec && rec.chk[c.url];
+      if (v === 'ok') return { url: c.url, src: 'checked', note: 'its own page' };
+      if (v === 'fail') return null;
+      checkGuess(key, title, c.url);            // in the background; the answer is used next time
+      return c.only ? null : { url: c.url, src: 'title', note: 'best guess' };
+    }).filter((c) => c && !isBad(c.url));
+    let st = rec && rec.s[sid];
+    // the service answered and no longer lists this: its old link goes
+    if (st && st.by === 'sa' && sa && !x.sa) { delete rec.s[sid]; links.dirty = true; st = null; }
+    if (st && isBad(st.url)) st = null;
+    let pick = null;
+    for (const c of cands) if (!pick || RANK[c.src] > RANK[pick.src]) pick = c;
+    if (pick && RANK[pick.src] >= 3 && !(st && RANK[st.src] > RANK[pick.src])) keep(sid, x.name, pick, x.sa && pick.src === 'service' ? 'sa' : '');
+    if (st && (!pick || RANK[st.src] > RANK[pick.src])) pick = { url: st.url, src: st.src, note: st.src === 'you' ? 'checked by you' : st.note || 'its own page' };
+    if (pick) out.push({ name: x.name, logo: x.logo, kind: x.kind, url: pick.url, direct: true, note: pick.note, src: pick.src, sid });
+    else if (x.base) out.push({ name: x.name, logo: x.logo, kind: x.kind, url: x.base.url, direct: x.base.direct, note: x.base.note, src: '', sid });
+  }
+  // links you gave for a service that is not otherwise listed, and kept ones when the service could not be asked
+  if (rec) for (const sid of Object.keys(rec.s)) {
+    const st = rec.s[sid];
+    if (out.some((x) => x.sid === sid) || isBad(st.url)) continue;
+    if (st.src === 'you' || (st.by === 'sa' && !sa)) out.push({ name: st.name, logo: await logoFor(st.name), kind: st.src === 'you' ? 'Added by you' : 'Saved',
+      url: st.url, direct: true, note: st.src === 'you' ? 'checked by you' : st.note || 'its own page', src: st.src, sid });
+  }
+  // this one episode
+  if (!t || t.kind === 'tv') {
+    const ek = epKeyOf(pr, epNo);
+    for (const e of eps) {
+      if (isBad(e.url)) continue;
+      rec = linkRec(key, title, true);
+      const slot = rec.e[ek] = rec.e[ek] || {};
+      if (!slot[e.id] || slot[e.id].src !== 'you') { if (!slot[e.id] || slot[e.id].url !== e.url) links.dirty = true; slot[e.id] = { url: e.url, src: 'service', name: e.name, at: slot[e.id] && slot[e.id].url === e.url ? slot[e.id].at : now }; }
+    }
+    if (rec) for (const k of Object.keys(rec.e)) {   // old episode links go
+      for (const sid of Object.keys(rec.e[k])) if (now - rec.e[k][sid].at > EP_KEEP_MS) { delete rec.e[k][sid]; links.dirty = true; }
+      if (!Object.keys(rec.e[k]).length) delete rec.e[k];
+    }
+    const slot = (rec && rec.e[ek]) || {};
+    for (const sid of Object.keys(slot)) {
+      const st = slot[sid];
+      if (isBad(st.url)) continue;
+      if (st.src !== 'you' && sa && !eps.some((e) => e.id === sid && e.url === st.url)) continue;   // found earlier, not offered today
+      const i = out.findIndex((x) => x.sid === sid && !x.ep);
+      const at = i >= 0 ? out[i] : null;
+      out.splice(i >= 0 ? i : out.length, 0, { name: at ? at.name : st.name, logo: at ? at.logo : await logoFor(st.name), kind: 'This episode', url: st.url, direct: true,
+        note: st.src === 'you' ? 'checked by you' : '', src: st.src, sid, ep: true });
+    }
+  }
+  if (dbg) dbg.store = { kept: rec ? Object.keys(rec.s).length : 0, checkedByYou: rec ? Object.values(rec.s).filter((x) => x.src === 'you').length : 0,
+    markedWrong: rec ? Object.keys(rec.bad).length : 0, guesses: rec ? Object.values(rec.chk) : [] };
   const nuvio = !t ? '' : t.imdb ? 'nuvio://' + (t.kind === 'tv' ? 'series' : 'movie') + '/' + t.imdb
     : 'nuvio://tmdb/' + (t.kind === 'tv' ? 'tv' : 'movie') + '/' + t.id;
-  if (!nuvio && !all.length) return null;
-  return { nuvio, link: w.link, more: more && !!w.link, credit, list: all.map(({ from, ...x }) => x) };
+  return { nuvio, link: w.link, more: more && !!w.link, credit, episodic: !t || t.kind === 'tv',
+    // ask: what the page may ask after a tap. verify: was it the right place. remove: take a link you gave away again.
+    list: out.map((x) => ({ name: x.name, logo: x.logo, kind: x.kind, url: x.url, direct: x.direct, note: x.note, ep: !!x.ep,
+      mark: x.src === 'you' ? 'you' : x.src === 'title' ? 'guess' : '', ask: x.src === 'you' ? 'remove' : x.src ? 'verify' : '' })) };
+}
+// A link you give, or your verdict on one that was offered.
+function saveVerdict(t, pr, epNo, body) {
+  const title = cleanTitle(pr.t), key = linkKey(t, title), now = Date.now();
+  const got = readLink(body.text || body.url);
+  if (!got) return { error: 'no link' };
+  const name = body.name && canon(body.name) ? String(body.name).slice(0, 40) : got.name;
+  const sid = canon(name);
+  const rec = linkRec(key, title, true);
+  const ek = epKeyOf(pr, epNo);
+  links.dirty = true;
+  if (body.ok === false) {   // wrong: never offer it again, and forget it wherever it is kept
+    rec.bad[got.url] = now;
+    for (const k of Object.keys(rec.s)) if (rec.s[k].url === got.url) delete rec.s[k];
+    for (const k of Object.keys(rec.e)) for (const k2 of Object.keys(rec.e[k])) if (rec.e[k][k2].url === got.url) delete rec.e[k][k2];
+    return { ok: true, name, removed: true };
+  }
+  delete rec.bad[got.url];
+  const episode = body.scope === 'episode' && (!t || t.kind === 'tv');
+  if (episode) { rec.e[ek] = rec.e[ek] || {}; rec.e[ek][sid] = { url: got.url, src: 'you', name, at: now }; }
+  else rec.s[sid] = { url: got.url, src: 'you', note: '', name, by: '', at: now };
+  return { ok: true, name, scope: episode ? 'episode' : 'programme' };
 }
 function shapeMovie(d) {
   const gb = ((d.release_dates || {}).results || []).find((x) => x.iso_3166_1 === 'GB');
@@ -1044,6 +1214,8 @@ async function handle(req, res) {
       programmes: state.programmes, guide_hours_ahead: ahead, refreshed_at: state.refreshedAt,
       playing: sessions.size, error: state.error,
       tmdb: !TMDB_KEY ? 'key not set' : tmdbState.ok ? 'connected' : tmdbState.error || 'not checked yet',
+      links_kept: Object.keys(links.titles).length, links_checked_by_you: Object.values(links.titles).reduce((n, r) => n + Object.values(r.s).filter((x) => x.src === 'you').length + Object.values(r.e).reduce((m, e) => m + Object.values(e).filter((x) => x.src === 'you').length, 0), 0),
+      links_marked_wrong: Object.values(links.titles).reduce((n, r) => n + Object.keys(r.bad).length, 0),
       service_links: !STREAM_KEY ? 'key not set' : saState.error || (saState.ok ? 'connected' : 'not used yet'), service_links_today: saState.used,
       tv_priority: !tv.on ? 'off: ' + tv.error : tv.error ? 'error: ' + tv.error : tv.cursor ? 'on' : 'starting',
       tv_given: tv.yields, tv_last: tv.last,
@@ -1073,6 +1245,18 @@ async function handle(req, res) {
     if (!c) return json(res, 404, { error: 'unknown channel' });
     const list = progsFor(c).filter((x) => x.e > now && x.s < now + 24 * 3600000);
     return json(res, 200, { now, id: c.id, num: c.num, name: c.name, group: c.group, logo: !!c.logo, progs: list });
+  }
+
+  if (p === '/api/link' && req.method === 'POST') {
+    let raw = '';
+    for await (const chunk of req) { raw += chunk; if (raw.length > 4000) return json(res, 413, { error: 'too long' }); }
+    let body = {};
+    try { body = JSON.parse(raw); } catch (e) { return json(res, 400, { error: 'bad request' }); }
+    const c = state.byId.get(String(body.ch));
+    const pr = c && progsFor(c).find((x) => x.s === +body.s);
+    if (!pr) return json(res, 404, { error: 'unknown programme' });
+    const r = saveVerdict(await lookup(pr, c), pr, parseEp(pr.ep), body || {});
+    return json(res, r.error ? 400 : 200, r);
   }
 
   if (p === '/api/programme') {
@@ -1230,4 +1414,8 @@ setInterval(refresh, REFRESH_MS).unref();
 http.createServer((req, res) => {
   handle(req, res).catch((err) => { log('error', req.url, err); if (!res.headersSent) json(res, 500, { error: 'server error' }); });
 }).listen(PORT, () => log('Home TV', VERSION, 'on port', PORT, 'reading', DISPATCHARR));
-for (const sig of ['SIGTERM', 'SIGINT']) process.on(sig, () => { for (const s of [...sessions.values()]) endSession(s, 'shutdown'); process.exit(0); });
+for (const sig of ['SIGTERM', 'SIGINT']) process.on(sig, () => {
+  for (const s of [...sessions.values()]) endSession(s, 'shutdown');
+  if (links.dirty) try { fs.writeFileSync(LINKS_FILE, JSON.stringify({ v: 1, titles: links.titles })); } catch (e) { /* best effort */ }
+  process.exit(0);
+});
