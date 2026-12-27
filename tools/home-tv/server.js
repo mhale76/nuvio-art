@@ -60,7 +60,7 @@ const os = require('os');
 const crypto = require('crypto');
 const { spawn } = require('child_process');
 
-const VERSION = '0.10.0';
+const VERSION = '0.10.1';
 const DISPATCHARR = (process.env.DISPATCHARR_URL || 'http://192.168.1.29:9191').replace(/\/$/, '');
 const PORT = parseInt(process.env.PORT || '8412', 10);
 const REFRESH_MS = parseInt(process.env.REFRESH_MINUTES || '30', 10) * 60000;
@@ -404,10 +404,12 @@ function serviceKey(name) {
   if (n.indexOf('apple tv') === 0) return 'apple tv';
   return n;
 }
-async function directLink(name, t, ids) {
+async function directLink(name, t, ids, dbg) {
   const key = serviceKey(name);
   if (!key || !ids) return '';
-  const props = (await serviceProps(key) || []).filter((x) => ids[x.id]);
+  const known = await serviceProps(key) || [];
+  const props = known.filter((x) => ids[x.id]);
+  if (dbg) dbg.services[name] = { lookedUpAs: key, idKindsWikidataHas: known.map((x) => x.label), thisTitleHasOne: props.length > 0 };
   if (!props.length) return '';
   const want = t.kind === 'tv' ? /series|show|programme|tv/i : /movie|film/i;
   const pick = props.find((x) => want.test(x.label)) || props[0];
@@ -489,7 +491,7 @@ function matchEpisode(list, pr, epName) {
 }
 
 // t: the TMDB match or null. pr: the programme in the guide. names: channels it is shown on.
-async function waysFor(t, pr, names, epName) {
+async function waysFor(t, pr, names, epName, dbg) {
   const title = cleanTitle(pr.t);
   const w = (t && t.watch) || { link: '', list: [], more: false };
   // A paid tier of a service already listed ("ITVX Premium" beside "ITVX") is the same place to go.
@@ -514,17 +516,21 @@ async function waysFor(t, pr, names, epName) {
   }
   let all = own.concat(list);
   const ids = t && t.wikidata ? await wdIds(t.wikidata) : null;
+  if (dbg) Object.assign(dbg, { tmdbMatch: !!t, wikidataEntry: !!(t && t.wikidata), idsOnEntry: ids ? Object.keys(ids).length : 0, services: {}, bbc: null });
   if (ids) {
     // the title's own page on each service, where its id is recorded
     await Promise.all(all.map(async (x) => {
-      const u = await directLink(x.name, t, ids);
+      const u = await directLink(x.name, t, ids, dbg);
       if (u) { x.url = u; x.direct = true; x.note = 'its own page'; }
     }));
     const bbc = all.find((x) => x.name === 'BBC iPlayer');
     const pid = bbc ? await bbcPid(ids, t.title) : '';
+    if (dbg && bbc) dbg.bbc = { idsFromWikidata: (ids.P827 || []).length, programmeFound: !!pid };
     if (pid) {
       bbc.url = 'https://www.bbc.co.uk/iplayer/episodes/' + pid + '/' + slug(t.title); bbc.note = 'all episodes';
-      const ep = matchEpisode(await bbcEpisodes(pid), pr, epName);
+      const epList = await bbcEpisodes(pid);
+      const ep = matchEpisode(epList, pr, epName);
+      if (dbg) Object.assign(dbg.bbc, { episodesOnIplayer: epList.length, withSummary: epList.filter((x) => x.syn).length, guideHasEpisodeTitle: !!(pr.st || epName), guideDescriptionWords: words(pr.d).length, matched: !!ep });
       if (ep) {
         all = all.slice();
         all.splice(all.indexOf(bbc), 0, { name: 'BBC iPlayer', logo: bbc.logo, kind: 'This episode', direct: true, note: '',
@@ -944,6 +950,7 @@ async function handle(req, res) {
     const pr = c && progsFor(c).find((x) => x.s === start);
     if (!pr) return json(res, 404, { error: 'unknown programme' });
     const t = await lookup(pr, c);
+    const dbg = url.searchParams.get('debug') ? {} : null;   // how the links were found: counts and names only
     const ep = parseEp(pr.ep);
     const shows = (titles.get(norm(pr.t)) || []).filter((x) => x.p.e > now && !(x.c === c && x.p === pr))
       .sort((a, b) => a.p.s - b.p.s).slice(0, 40)
@@ -951,7 +958,7 @@ async function handle(req, res) {
     let eps = null;
     if (t && t.kind === 'tv') eps = await season(t.id, ep ? ep.s : (t.seasons[0] || { n: 1 }).n);
     return json(res, 200, { now, img: TMDB_IMG, channel: { id: c.id, num: c.num, name: c.name }, prog: pr,
-      ep, tmdb: t, ways: await waysFor(t, pr, [c.name].concat(shows.map((x) => x.name)), eps && ep ? ((eps.episodes || []).find((x) => x.n === ep.e) || {}).name : ''), season: eps, showings: shows, tmdbStatus: !TMDB_KEY ? 'key not set' : tmdbState.error || 'ok' });
+      ep, tmdb: t, ways: await waysFor(t, pr, [c.name].concat(shows.map((x) => x.name)), eps && ep ? ((eps.episodes || []).find((x) => x.n === ep.e) || {}).name : '', dbg), waysDebug: dbg || undefined, season: eps, showings: shows, tmdbStatus: !TMDB_KEY ? 'key not set' : tmdbState.error || 'ok' });
   }
 
   // Programmes anywhere in the guide whose title contains the words asked for. One row per
