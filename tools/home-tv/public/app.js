@@ -312,7 +312,7 @@
     over.textContent = 'Starting ' + c.name;
     try { v.pause(); v.removeAttribute('src'); v.load(); } catch (e) { /* nothing loaded */ }
     const fail = (title, detail) => { if (S.play === play) { play.failed = true; if (W.mode === 'mini') return stopPlay(); over.hidden = false; over.innerHTML = '<b>' + esc(title) + '</b><span style="font-size:13px">' + esc(detail) + '</span><button class="btn" data-retry>Try again</button>'; } };
-    banner(c); info(c); if (W.open) renderList();
+    info(c); if (W.open) renderList();
     play.timer = setInterval(() => { if (S.play === play) info(c); }, 60000);
     let j;
     try { j = await api('/api/play/' + id + '?c=' + cid); } catch (e) {
@@ -321,7 +321,7 @@
     }
     if (S.play !== play) { navigator.sendBeacon('/api/stop?s=' + j.session + '&c=' + cid); return; }
     play.session = j.session;
-    const start = () => { if (S.play !== play) return; v.play().then(() => { over.hidden = true; }).catch(() => {
+    const start = () => { if (S.play !== play) return; v.play().then(() => { over.hidden = true; banner(c); }).catch(() => {
       over.hidden = false; over.innerHTML = '<button class="btn" data-tap>Tap to play</button>';
     }); };
     if (window.Hls && window.Hls.isSupported()) {
