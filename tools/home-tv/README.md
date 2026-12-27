@@ -238,6 +238,14 @@ Added in 0.15.0:
 - TV page: Down from the menu lands on the group in use. Back from any page
   other than Home is one press.
 
+Changed in 0.15.1: a film whose guide title is not quite TMDB's is now matched
+("Star Wars: Attack of the Clones" in the guide is "Star Wars: Episode II -
+Attack of the Clones" on TMDB). Films only, only when the guide gives a year
+and TMDB's is within one of it, and only when every word of one title is in the
+other, with two or more words that carry meaning. Misses kept under the old
+rule are asked again. A film with no match now says "Watch any time", not
+"Watch other episodes".
+
 Not built yet: sound track choice, subtitles, reminders.
 
 ## Files

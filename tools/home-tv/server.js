@@ -64,7 +64,7 @@ const os = require('os');
 const crypto = require('crypto');
 const { spawn } = require('child_process');
 
-const VERSION = '0.15.0';
+const VERSION = '0.15.1';
 const DISPATCHARR = (process.env.DISPATCHARR_URL || 'http://192.168.1.29:9191').replace(/\/$/, '');
 const PORT = parseInt(process.env.PORT || '8412', 10);
 const REFRESH_MS = parseInt(process.env.REFRESH_MINUTES || '30', 10) * 60000;
@@ -300,7 +300,7 @@ function pickResult(results, title, kind, year, mins) {
     if (mt !== 'movie' && mt !== 'tv') return false;
     return [r.title, r.name, r.original_title, r.original_name].some((x) => x && norm(x) === want);
   }).map((r) => Object.assign({ mt: r.media_type || kind }, r));
-  if (!ok.length) return null;
+  if (!ok.length) return nearFilm(results, title, kind, year);
   if (year) {
     const y = ok.find((r) => r.mt === 'movie' && Math.abs(+yearOf(r.release_date) - +year) <= 1);
     if (y) return y;
@@ -311,6 +311,31 @@ function pickResult(results, title, kind, year, mins) {
     if (pr) return pr;
   }
   return ok[0];
+}
+
+// A film whose guide title is not quite TMDB's: "Star Wars: Attack of the Clones" in the guide is
+// "Star Wars: Episode II - Attack of the Clones" there, and "Star Wars: Episode IV -- A New Hope" is "Star Wars".
+// Taken only for films, only when the guide gives a year and TMDB's is within one of it, and only when every
+// word of one title is in the other, with two or more words that carry meaning. The closest wins.
+const SMALL = new Set(['the', 'a', 'an', 'of', 'and', 'in', 'on', 'to', 'at', 'for']);
+function nearFilm(results, title, kind, year) {
+  if (!year || (kind && kind !== 'movie')) return null;
+  const words = (x) => new Set(norm(x).split(' ').filter(Boolean));
+  const want = words(title);
+  let best = null;
+  for (const r of results || []) {
+    if ((r.media_type || kind) !== 'movie') continue;
+    if (Math.abs(+yearOf(r.release_date) - +year) > 1) continue;
+    for (const x of [r.title, r.original_title]) {
+      if (!x) continue;
+      const got = words(x), small = got.size <= want.size ? got : want, big = small === got ? want : got;
+      if ([...small].filter((w) => !SMALL.has(w)).length < 2) continue;
+      if (![...small].every((w) => big.has(w))) continue;
+      const score = small.size / big.size;
+      if (!best || score > best.score) best = { score, r };
+    }
+  }
+  return best ? Object.assign({ mt: 'movie' }, best.r) : null;
 }
 
 // Which UK services have a title, from TMDB (the data is JustWatch's). Subscription, free and
@@ -947,7 +972,7 @@ async function lookup(p, ch) {
   if (!TMDB_KEY) return null;
   const title = cleanTitle(p.t), kind = guessKind(p, ch), mins = (p.e - p.s) / 60000;
   if (norm(title).length < 2) return null;
-  const key = 'find|' + (kind || 'any') + '|' + norm(title) + '|' + (kind === 'tv' ? '' : p.y || '');
+  const key = 'find2|' + (kind || 'any') + '|' + norm(title) + '|' + (kind === 'tv' ? '' : p.y || '');   // "find2": misses kept before the near-title rule are asked again
   const found = await cached(key, async () => {
     const q = encodeURIComponent(title);
     let res;

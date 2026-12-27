@@ -733,7 +733,7 @@ window.htvPic = function (u, logoId, esc) {
     // A direct link carries what it is, so a tap can be followed by "was that the right place?".
     const w = j.ways;
     if (w) {
-      h += '<h2 class="dh">' + (t && t.kind === 'movie' ? 'Watch any time' : 'Watch other episodes') + '</h2><div class="ways">' +
+      h += '<h2 class="dh">' + ((t ? t.kind === 'movie' : /movie|film/i.test(p.c || '')) ? 'Watch any time' : 'Watch other episodes') + '</h2><div class="ways">' +
         (w.nuvio ? '<a class="way" href="' + esc(w.nuvio) + '"><span class="wlogo nv" aria-hidden="true">N</span><span class="wt"><b>Nuvio</b><span>Opens it in the app</span></span></a>' : '') +
         w.list.map((x) => '<a class="way' + (x.mark ? ' ' + x.mark : '') + '" href="' + esc(x.url) + '" target="_blank" rel="noopener"' +
           (x.ask ? ' data-ask="' + x.ask + '" data-wname="' + esc(x.name) + '" data-wurl="' + esc(x.url) + '" data-wep="' + (x.ep ? 1 : 0) + '"' : '') + '>' +
