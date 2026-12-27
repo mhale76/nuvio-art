@@ -64,7 +64,7 @@ const os = require('os');
 const crypto = require('crypto');
 const { spawn } = require('child_process');
 
-const VERSION = '0.14.0';
+const VERSION = '0.15.0';
 const DISPATCHARR = (process.env.DISPATCHARR_URL || 'http://192.168.1.29:9191').replace(/\/$/, '');
 const PORT = parseInt(process.env.PORT || '8412', 10);
 const REFRESH_MS = parseInt(process.env.REFRESH_MINUTES || '30', 10) * 60000;
@@ -829,15 +829,30 @@ async function waysFor(t, pr, names, epName, dbg, epNo) {
 // day or so, and catch-up links from our own store. Worked out at most once a minute.
 const isFilm = (p, c) => p.e - p.s >= 70 * 60000 && (/film|movie/i.test(p.c || '') || /movie|cinema|film/i.test(c.group || '') || /film|cinema|movies/i.test(c.name));
 const tvCache = { at: 0, body: null };
+// A picture for a programme: its own, else one from another showing of the same title anywhere in the guide.
+const artCache = { at: 0, by: new Map() };
+function artFor(p) {
+  if (!p) return '';
+  if (p.i) return p.i;
+  if (artCache.at !== state.refreshedAt) {
+    artCache.at = state.refreshedAt; artCache.by = new Map();
+    for (const [k, arr] of titles) {
+      const hit = arr.find((x) => x.p.i);
+      if (!hit) continue;
+      artCache.by.set(k, hit.p.i);
+      const k2 = norm(cleanTitle(hit.p.t)); if (!artCache.by.has(k2)) artCache.by.set(k2, hit.p.i);
+    }
+  }
+  return artCache.by.get(norm(p.t)) || artCache.by.get(norm(cleanTitle(p.t))) || '';
+}
 async function tvHome(now) {
   if (tvCache.body && now - tvCache.at < 60000) return tvCache.body;
-  const onNow = [], cand = [], imgBy = new Map(), horizon = now + 30 * 3600000;
+  const onNow = [], cand = [], horizon = now + 30 * 3600000;
   for (const c of state.channels) {
     const cur = nowNext(c, now).cur;
-    if (cur && onNow.length < 30) onNow.push({ id: c.id, num: c.num, name: c.name, t: cleanTitle(cur.t), s: cur.s, e: cur.e, img: cur.i || '' });
+    if (cur && onNow.length < 30) onNow.push({ id: c.id, num: c.num, name: c.name, logo: !!c.logo, t: cleanTitle(cur.t), s: cur.s, e: cur.e, img: artFor(cur) });
     for (const p of progsFor(c)) {
       if (p.e <= now || p.s > horizon) continue;
-      if (p.i) { const k = norm(cleanTitle(p.t)); if (!imgBy.has(k)) imgBy.set(k, p.i); }
       if (p.e - now >= 20 * 60000 && isFilm(p, c)) cand.push({ c, p });
     }
   }
@@ -849,9 +864,14 @@ async function tvHome(now) {
     const k = norm(cleanTitle(x.p.t)), on = x.p.s <= now, n = per.get(x.c.id) || 0;
     if (seen.has(k) || n >= 2 || (on && live >= 10)) continue;
     seen.add(k); per.set(x.c.id, n + 1); if (on) live++;
-    films.push({ ch: x.c.id, num: x.c.num, name: x.c.name, s: x.p.s, e: x.p.e, t: cleanTitle(x.p.t), img: x.p.i || '', on });
+    films.push({ ch: x.c.id, num: x.c.num, name: x.c.name, logo: !!x.c.logo, s: x.p.s, e: x.p.e, t: cleanTitle(x.p.t), img: artFor(x.p), wide: '', on, _p: x.p, _c: x.c });
     if (films.length >= 24) break;
   }
+  // Films get TMDB's wide still where there is one: guide pictures are often posters, which crop badly.
+  // Answers are kept for a week, so only the first build after a guide change waits. Capped at four seconds.
+  await Promise.race([Promise.all(films.map(async (f) => { try { const t = await lookup(f._p, f._c); if (t && t.backdrop) f.wide = t.backdrop; } catch (e) { /* guide picture */ } })),
+    new Promise((r) => setTimeout(r, 4000))]);
+  for (const f of films) { delete f._p; delete f._c; }
   // the spotlight: a film that is on now with a good while left, a different one every ten minutes
   const spots = cand.filter((x) => x.p.s <= now && x.p.e - now >= 25 * 60000).slice(0, 5);
   let spot = null;
@@ -867,7 +887,7 @@ async function tvHome(now) {
   const catchup = [];
   for (const r of Object.values(links.titles)) for (const sid of ['iplayer', 'itvx', 'all4', 'channel5']) {
     const x = r.s[sid];
-    if (x && !r.bad[x.url]) catchup.push({ t: r.title, name: x.name, url: x.url, at: x.at, img: imgBy.get(norm(r.title)) || '' });
+    if (x && !r.bad[x.url]) catchup.push({ t: r.title, name: x.name, url: x.url, at: x.at, img: artFor({ t: r.title }) });
   }
   catchup.sort((a, b) => b.at - a.at);
   tvCache.at = now;
@@ -1282,7 +1302,7 @@ async function handle(req, res) {
   if (p === '/api/channels') {
     return json(res, 200, { now, channels: state.channels.map((c) => {
       const nn = nowNext(c, now);
-      return { id: c.id, num: c.num, name: c.name, group: c.group, logo: !!c.logo,
+      return { id: c.id, num: c.num, name: c.name, group: c.group, logo: !!c.logo, img: artFor(nn.cur),
         now: brief(nn.cur), next: brief(nn.next) };
     }) });
   }
@@ -1291,7 +1311,8 @@ async function handle(req, res) {
     const start = parseInt(url.searchParams.get('start'), 10) || now;
     const hours = Math.min(parseFloat(url.searchParams.get('hours')) || 6, 24);
     const end = start + hours * 3600000;
-    return json(res, 200, { start, end, channels: state.channels.map((c) => ({ id: c.id,
+    const grp = url.searchParams.get('group');   // the TV guide asks for one group at a time
+    return json(res, 200, { start, end, channels: state.channels.filter((c) => grp === null || c.group === grp).map((c) => ({ id: c.id,
       progs: progsFor(c).filter((x) => x.e > start && x.s < end).map(brief) })) });
   }
 
@@ -1344,7 +1365,7 @@ async function handle(req, res) {
       const up = arr.filter((x) => x.p.e > now).sort((a, b) => a.p.s - b.p.s);
       if (!up.length) continue;
       const f = up[0];
-      out.push({ t: f.p.t, ch: f.c.id, num: f.c.num, name: f.c.name, s: f.p.s, e: f.p.e, n: up.length,
+      out.push({ t: f.p.t, ch: f.c.id, num: f.c.num, name: f.c.name, s: f.p.s, e: f.p.e, n: up.length, img: artFor(f.p),
         on: f.p.s <= now, rank: at === 0 ? 0 : k.indexOf(' ' + q) >= 0 ? 1 : 2 });
     }
     out.sort((a, b) => (b.on - a.on) || (a.rank - b.rank) || (a.s - b.s));

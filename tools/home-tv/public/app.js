@@ -1,4 +1,20 @@
 /* Home TV, stage 1 front end. No build step: plain JavaScript, one file. */
+// Card pictures, used by the phone pages and the TV page.
+// A poster-shaped picture is shown whole over a blurred copy of itself, not cropped to the wide card.
+window.htvTall = function (im) {
+  if (im.classList.contains('piclogo') || im.naturalHeight <= im.naturalWidth * 1.15) return;
+  const a = im.parentNode; a.classList.add('pictall'); a.style.setProperty('--pic', 'url("' + im.src.replace(/["\\\n]/g, '') + '")');
+};
+// A picture that will not load gives way to the channel's logo, or to the plain card.
+window.htvFail = function (im) {
+  const id = im.dataset.logo;
+  if (!id) { im.remove(); return; }
+  delete im.dataset.logo; im.classList.add('piclogo'); im.src = '/logo/' + id;
+};
+window.htvPic = function (u, logoId, esc) {
+  if (/^https?:\/\//.test(u || '')) return '<img src="' + esc(u) + '" alt="" loading="lazy" onload="htvTall(this)" onerror="htvFail(this)"' + (logoId ? ' data-logo="' + esc(logoId) + '"' : '') + '>';
+  return logoId ? '<img class="piclogo" src="/logo/' + esc(logoId) + '" alt="" loading="lazy" onerror="this.remove()">' : '';
+};
 (function () {
   'use strict';
   // A TV that opens the normal address goes to the big-screen page. Settings can force it either way
@@ -114,15 +130,15 @@
 
   const H = { j: null, at: 0, busy: false, x: {}, y: 0, moved: 0 };
   const TINTS = ['#2B3A67', '#3A2B5E', '#1F4A45', '#5A2E2E', '#4A3F1F', '#233B5C', '#3B2447', '#24384F'];
-  const pic = (u) => (/^https?:\/\//.test(u || '') ? '<img src="' + esc(u) + '" alt="" loading="lazy" onerror="this.remove()">' : '');
+  const pic = (u, logoId) => window.htvPic(u, logoId, esc);
   const chLabel = (c) => (c.num == null ? '' : c.num + ' ') + c.name;
   function whenText(s) {
     const d = new Date(s), t = new Date(S.now), day = (x) => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime();
     const n = Math.round((day(d) - day(t)) / 86400000);
     return (n === 0 ? 'Today' : n === 1 ? 'Tomorrow' : d.toLocaleDateString('en-GB', { weekday: 'long' })) + ' ' + hm(s);
   }
-  // One card. o: href, ext (opens outside the app), img, tag, label, bar (per cent), title, sub.
-  const ncard = (o, i) => '<a class="nhcard" href="' + esc(o.href) + '"' + (o.ext ? ' target="_blank" rel="noopener"' : '') + '><span class="nhart" style="background:' + TINTS[i % TINTS.length] + '">' + pic(o.img) +
+  // One card. o: href, ext (opens outside the app), img, logo (channel id, used when there is no picture), tag, label, bar (per cent), title, sub.
+  const ncard = (o, i) => '<a class="nhcard" href="' + esc(o.href) + '"' + (o.ext ? ' target="_blank" rel="noopener"' : '') + '><span class="nhart" style="background:' + TINTS[i % TINTS.length] + '">' + pic(o.img, o.logo) +
     (o.tag ? '<span class="nhtag">' + esc(o.tag) + '</span>' : '') + (o.label ? '<span class="nhlab">' + esc(o.label) + '</span>' : '') +
     (o.bar != null ? '<i style="width:' + o.bar + '%"></i>' : '') + '</span><b>' + esc(o.title) + '</b><span class="nhsub">' + esc(o.sub) + '</span></a>';
   const nrow = (id, title, cards) => (cards.length ? '<section class="nhrow"><h2>' + esc(title) + '</h2><div class="nhtrack" data-nrow="' + id + '">' + cards.join('') + '</div></section>' : '');
@@ -138,8 +154,7 @@
     let h = '<div class="page nhp"><div class="top"><div><div class="mu" style="font-size:13px">' + esc(date) + ', ' + hm(now) + '</div><h1>Home</h1></div></div>';
     h += emptyState();
     if (!j && S.loaded) h += '<div class="msg mu">Finding what is on</div>';
-    const imgOf = new Map(j ? j.onNow.map((x) => [x.id, x.img]) : []);
-    const chCard = (c, i) => ncard({ href: '#/watch/' + c.id, img: imgOf.get(c.id) || '', label: chLabel(c), bar: c.now ? pct(c.now, now).toFixed(0) : null,
+    const chCard = (c, i) => ncard({ href: '#/watch/' + c.id, img: c.img || '', logo: c.logo ? c.id : '', label: chLabel(c), bar: c.now ? pct(c.now, now).toFixed(0) : null,
       title: c.now ? c.now.t : 'No information', sub: c.now ? 'Until ' + hm(c.now.e) : '' }, i);
     const sp = j && j.spot;
     if (sp) {
@@ -158,8 +173,8 @@
     const recentIds = store.get('recent', []).length ? store.get('recent', []) : (S.last ? [S.last] : []);
     h += nrow('recent', 'Carry on watching', recentIds.map(byId).filter(Boolean).map((c, i) => chCard(c, i + 3)));
     if (j) {
-      h += nrow('now', 'On now', j.onNow.map((c, i) => ncard({ href: '#/watch/' + c.id, img: c.img, label: chLabel(c), bar: pct(c, now).toFixed(0), title: c.t, sub: 'Until ' + hm(c.e) }, i)));
-      h += nrow('films', 'Films on TV, today and tomorrow', j.films.map((f, i) => ncard({ href: '#/prog/' + f.ch + '/' + f.s, img: f.img, tag: f.on ? 'On now' : '',
+      h += nrow('now', 'On now', j.onNow.map((c, i) => ncard({ href: '#/watch/' + c.id, img: c.img, logo: c.logo ? c.id : '', label: chLabel(c), bar: pct(c, now).toFixed(0), title: c.t, sub: 'Until ' + hm(c.e) }, i)));
+      h += nrow('films', 'Films on TV, today and tomorrow', j.films.map((f, i) => ncard({ href: '#/prog/' + f.ch + '/' + f.s, img: f.wide ? j.img + 'w780' + f.wide : f.img, logo: f.logo ? f.ch : '', tag: f.on ? 'On now' : '',
         title: f.t, sub: (f.on ? 'Until ' + hm(f.e) : whenText(f.s)) + ' \u00b7 ' + chLabel(f) }, i + 5)));
       h += nrow('catch', 'Catch up', j.catchup.map((x, i) => ncard({ href: x.url, ext: true, img: x.img, tag: x.name, title: x.t, sub: 'Opens ' + x.name }, i + 2)));
     }
@@ -939,9 +954,12 @@
     return j;
   }
   const TINTS = ['#2B3A67', '#3A2B5E', '#1F4A45', '#5A2E2E', '#4A3F1F', '#233B5C', '#3B2447', '#24384F'];
-  const MENU = [{ id: 'home', label: 'Home' }, { id: 'live', label: 'Live TV' }];
+  const MENU = [{ id: 'home', label: 'Home' }, { id: 'live', label: 'Live TV' }, { id: 'guide', label: 'Guide' }, { id: 'search', label: 'Search' }];
+  const PPM = 8, GW = 1500, ROWH = 88, GHOURS = 12;   // the guide: px per minute, width of the visible part, row height, hours loaded
   const PLAY = '<svg aria-hidden="true" viewBox="0 0 24 24" fill="currentColor"><path d="M7 4l13 8-13 8z"/></svg>';
-  const T = { page: 'home', home: null, chans: [], byId: new Map(), off: 0, group: null, y: 0, play: null, backEl: null, zap: [], stripT: 0, depth: 0 };
+  const T = { page: 'home', home: null, chans: [], byId: new Map(), off: 0, group: null, y: 0, play: null, backEl: null, zap: [], stripT: 0, depth: 0,
+    g: { group: null, rows: null, start: 0, end: 0, total: 0, gs: 0, gy: 0, at: 0, busy: null, error: false },
+    q: { s: '', res: null, seq: 0, timer: 0 } };
 
   const root = document.createElement('div');
   root.id = 'tv';
@@ -958,18 +976,18 @@
   const now = () => Date.now() + T.off;
   const pct = (p) => Math.max(0, Math.min(100, ((now() - p.s) / (p.e - p.s)) * 100)).toFixed(0);
   const chName = (c) => (c.num == null ? '' : c.num + ' ') + c.name;
-  const pic = (u) => (/^https?:\/\//.test(u || '') ? '<img src="' + esc(u) + '" alt="" loading="lazy" onerror="this.remove()">' : '');
+  const pic = (u, logoId) => window.htvPic(u, logoId, esc);
   function when(s) {
     const d = new Date(s), t = new Date(now()), day = (x) => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime();
     const n = Math.round((day(d) - day(t)) / 86400000);
     return (n === 0 ? 'Today' : n === 1 ? 'Tomorrow' : d.toLocaleDateString('en-GB', { weekday: 'long' })) + ' ' + hm(s);
   }
   // One card. o: key, data (attributes), img, tint, tag, label, bar (per cent), title, sub.
-  const card = (o, i) => '<button class="f tvcard" data-k="' + esc(o.key) + '" ' + o.data + '><span class="tvart" style="background:' + TINTS[i % TINTS.length] + '">' + pic(o.img) +
+  const card = (o, i) => '<button class="f tvcard" data-k="' + esc(o.key) + '" ' + o.data + '><span class="tvart" style="background:' + TINTS[i % TINTS.length] + '">' + pic(o.img, o.logo) +
     (o.tag ? '<span class="tvtag">' + esc(o.tag) + '</span>' : '') + (o.label ? '<span class="tvlab">' + esc(o.label) + '</span>' : '') +
     (o.bar != null ? '<i style="width:' + o.bar + '%"></i>' : '') + '</span><b>' + esc(o.title) + '</b><span class="tvsub">' + esc(o.sub) + '</span></button>';
   const row = (id, title, cards) => (cards.length ? '<section class="tvrow" data-row="' + id + '"><h2>' + esc(title) + '</h2><div class="tvview"><div class="tvtrack">' + cards.join('') + '</div></div></section>' : '');
-  const chCard = (c, i, key) => card({ key: key + ':' + c.id, data: 'data-play="' + esc(c.id) + '"', img: c.img || '', label: chName(c),
+  const chCard = (c, i, key) => card({ key: key + ':' + c.id, data: 'data-play="' + esc(c.id) + '"', img: c.img || '', logo: c.logo ? c.id : '', label: chName(c),
     bar: c.now ? pct(c.now) : null, title: c.now ? c.now.t : 'No information', sub: c.now ? 'Until ' + hm(c.now.e) : '' }, i);
 
   function drawMenu() {
@@ -994,10 +1012,10 @@
         '<div class="tvbtns"><button class="f tvbtn main" data-k="spot:play" data-play="' + esc(sp.ch) + '">' + PLAY + 'Watch live</button>' +
         '<button class="f tvbtn" data-k="spot:more" data-more="' + esc(sp.ch) + '" data-s="' + sp.s + '">More ways to watch</button></div></div></section>';
     }
-    s += row('now', 'On now', h.onNow.map((c, i) => card({ key: 'now:' + c.id, data: 'data-play="' + esc(c.id) + '"', img: c.img, label: chName(c), bar: pct(c), title: c.t, sub: 'Until ' + hm(c.e) }, i)));
+    s += row('now', 'On now', h.onNow.map((c, i) => card({ key: 'now:' + c.id, data: 'data-play="' + esc(c.id) + '"', img: c.img, logo: c.logo ? c.id : '', label: chName(c), bar: pct(c), title: c.t, sub: 'Until ' + hm(c.e) }, i)));
     const recent = ls.get('tvrecent', []).map((id) => T.byId.get(id)).filter(Boolean).slice(0, 12);
     s += row('recent', 'Carry on watching', recent.map((c, i) => chCard(c, i + 3, 'recent')));
-    s += row('films', 'Films on TV, today and tomorrow', h.films.map((f, i) => card({ key: 'film:' + f.ch + ':' + f.s, data: 'data-more="' + esc(f.ch) + '" data-s="' + f.s + '"', img: f.img,
+    s += row('films', 'Films on TV, today and tomorrow', h.films.map((f, i) => card({ key: 'film:' + f.ch + ':' + f.s, data: 'data-more="' + esc(f.ch) + '" data-s="' + f.s + '"', img: f.wide ? h.img + 'w780' + f.wide : f.img, logo: f.logo ? f.ch : '',
       tag: f.on ? 'On now' : '', title: f.t, sub: (f.on ? 'Until ' + hm(f.e) : when(f.s)) + ' \u00b7 ' + chName(f) }, i + 5)));
     s += row('catch', 'Catch up', h.catchup.map((x, i) => card({ key: 'catch:' + x.url, data: 'data-open="' + esc(x.url) + '"', img: x.img, tag: x.name, title: x.t, sub: 'Opens ' + x.name }, i + 2)));
     scroll.innerHTML = s;
@@ -1012,13 +1030,147 @@
       '<button class="f tvchip' + (T.group ? '' : ' on') + '" data-k="group:" data-group="">All channels</button></div>' +
       '<div class="tvgrid">' + list.map((c, i) => chCard(c, i, 'live')).join('') + '</div></div>';
   }
+  // ----- the guide: one group at a time, twelve hours from the last half hour
+  const groupsOf = () => [...new Set(T.chans.map((c) => c.group).filter(Boolean))];
+  const dayOf = (t) => { const d = new Date(t), n = new Date(now()), day = (x) => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime(), k = Math.round((day(d) - day(n)) / 86400000);
+    return k === 0 ? 'Today' : k === 1 ? 'Tomorrow' : d.toLocaleDateString('en-GB', { weekday: 'long' }); };
+  async function loadGuide(group) {
+    const G = T.g;
+    if (G.busy === group) return;
+    G.busy = group;
+    const start = Math.floor(now() / 1800000) * 1800000;
+    try {
+      const j = await api('/api/guide?start=' + start + '&hours=' + GHOURS + '&group=' + encodeURIComponent(group));
+      const by = new Map(j.channels.map((x) => [x.id, x.progs]));
+      G.rows = T.chans.filter((c) => c.group === group).map((c) => ({ c, progs: by.get(c.id) || [] }));
+      G.start = j.start; G.end = j.end; G.total = Math.round((j.end - j.start) / 60000 * PPM); G.error = false;
+      if (G.group !== group) { G.gs = 0; G.gy = 0; G.at = now(); }
+    } catch (e) { if (G.group !== group) G.rows = []; G.error = true; }
+    G.group = group; G.busy = null;
+    if (T.page !== 'guide' || !panel.hidden || T.play) return;
+    const inGrid = document.activeElement && document.activeElement.closest && document.activeElement.closest('.tvgbody');
+    draw(true);
+    if (inGrid && !(document.activeElement.closest && document.activeElement.closest('.tvgbody'))) {   // the programme in focus has gone: stay in the grid
+      const r = scroll.querySelector('.tvgrow'); const t = r && guideAt(r); if (t) focus(t);
+    }
+  }
+  // the programme in a row that covers the time being looked at
+  function guideAt(r) {
+    const at = T.g.at, ps = [...r.querySelectorAll('.tvgp')];
+    return ps.find((p) => +p.dataset.s <= at && +p.dataset.e > at) || ps.find((p) => +p.dataset.e > at) || ps[ps.length - 1] || r.querySelector('.tvgch');
+  }
+  function guide() {
+    const groups = groupsOf(), G = T.g, group = groups.includes(T.group) ? T.group : groups[0] || '';
+    let h = '<div class="tvpage tvgpage"><div class="tvghead"><h1>Guide</h1><div class="tvginfo" id="tvginfo"></div></div><div class="tvchiprow">' +
+      groups.map((g) => '<button class="f tvchip' + (group === g ? ' on' : '') + '" data-k="group:' + esc(g) + '" data-group="' + esc(g) + '">' + esc(g) + '</button>').join('') + '</div>';
+    if (G.group !== group || !G.rows) {
+      scroll.innerHTML = h + '<p class="tvmu">' + (T.chans.length ? 'Loading the guide' : 'Loading') + '</p></div>';
+      if (T.chans.length) loadGuide(group);
+      return;
+    }
+    if (now() - G.start > 2700000) loadGuide(group);   // the window has slid on: fetch a fresh one, keep showing this
+    const t0 = G.start, x = (t) => Math.round((t - t0) / 60000 * PPM), n = now();
+    let ticks = '';
+    for (let t = t0; t < G.end; t += 1800000) ticks += '<span class="tvgtick" style="left:' + x(t) + 'px">' + hm(t) + '</span>';
+    const rows = G.rows.map((r) => '<div class="tvgrow"><button class="f tvgch" data-k="gch:' + esc(r.c.id) + '" data-play="' + esc(r.c.id) + '"><b>' + esc(r.c.num == null ? '' : r.c.num) + '</b><span>' + esc(r.c.name) + '</span></button>' +
+      '<div class="tvgline"><div class="tvgx" style="width:' + G.total + 'px">' + r.progs.map((p) => {
+        const l = x(Math.max(p.s, t0)), w = Math.max(24, x(Math.min(p.e, G.end)) - l - 4);
+        return '<button class="f tvgp" data-k="gp:' + esc(r.c.id) + ':' + p.s + '" data-more="' + esc(r.c.id) + '" data-s="' + p.s + '" data-e="' + p.e + '" data-x="' + l + '" data-w="' + w + '"' + (p.s <= n && p.e > n ? ' data-live' : '') +
+          ' style="left:' + l + 'px;width:' + w + 'px;--x:' + l + 'px"><span>' + esc(p.t) + '</span></button>';
+      }).join('') + '</div></div></div>').join('');
+    h += '<div class="tvguide" id="tvguide" style="--gs:' + G.gs + 'px;--nowx:' + x(n) + 'px"><div class="tvgtimes"><span class="tvgcorner" id="tvgday">' + dayOf(t0 + G.gs / PPM * 60000) + '</span>' +
+      '<div class="tvgline"><div class="tvgx" style="width:' + G.total + 'px">' + ticks + '</div></div></div>' +
+      '<div class="tvgbody"><div class="tvgy" style="transform:translateY(' + -G.gy + 'px)">' + (rows || '<p class="tvmu">' + (G.error ? 'The guide could not be loaded.' : 'No channels in this group.') + '</p>') + '</div>' +
+      '<div class="tvgnowwrap"><i></i></div></div></div></div>';
+    scroll.innerHTML = h;
+    const body = scroll.querySelector('.tvgbody');
+    let top = 0;
+    for (let e = body; e && e !== scroll; e = e.offsetParent) top += e.offsetTop;
+    body.style.height = Math.max(ROWH * 3, Math.floor((1080 - top - 24) / ROWH) * ROWH) + 'px';
+  }
+  function revealGuide(el) {
+    const g = document.getElementById('tvguide'), G = T.g;
+    if (!g) return;
+    const row = el.closest('.tvgrow'), info = document.getElementById('tvginfo'), ch = row && row.querySelector('.tvgch');
+    if (el.classList.contains('tvgp')) {
+      const x = +el.dataset.x, w = +el.dataset.w;
+      let gs = G.gs;
+      if (x < gs) gs = x; else if (x + w > gs + GW) gs = w > GW ? x : x + w - GW;
+      G.gs = Math.max(0, Math.min(gs, Math.max(0, G.total - GW)));
+      g.style.setProperty('--gs', G.gs + 'px');
+      const day = document.getElementById('tvgday'); if (day) day.textContent = dayOf(G.start + G.gs / PPM * 60000);
+      const s = +el.dataset.s, e = +el.dataset.e, live = s <= now() && e > now();
+      if (info) info.innerHTML = '<b>' + esc(el.textContent) + '</b><span>' + esc((live ? 'On now, until ' + hm(e) : dayOf(s) + ' ' + hm(s) + ' to ' + hm(e)) + (ch ? ' \u00b7 ' + ch.textContent.replace(/^(\d+)/, '$1 ') : '')) + '</span>';
+    } else if (info && ch) info.innerHTML = '<b>' + esc(ch.textContent.replace(/^(\d+)/, '$1 ')) + '</b><span>OK plays the channel</span>';
+    if (!row) return;
+    const body = g.querySelector('.tvgbody'), top = row.offsetTop, hgt = body.clientHeight;
+    let y = G.gy;
+    if (top + ROWH > y + hgt) y = top + ROWH - hgt;
+    if (top < y) y = top;
+    G.gy = y; g.querySelector('.tvgy').style.transform = 'translateY(' + -y + 'px)';
+  }
+  // Arrows inside the guide go by time and by row, not by what is nearest on the screen.
+  // Returns the place to go, null to stay put, or undefined to leave it to the usual rule.
+  function guideMove(cur, dir) {
+    const G = T.g, row = cur.closest ? cur.closest('.tvgrow') : null;
+    if (!row) {
+      if (dir !== 'down' || !cur.classList.contains('tvchip')) return undefined;
+      const b = cur.getBoundingClientRect();
+      if ([...scroll.querySelectorAll('.tvchip')].some((c) => c.getBoundingClientRect().top > b.bottom - 2)) return undefined;   // another line of groups below
+      const r = scroll.querySelector('.tvgrow');
+      return r ? guideAt(r) : undefined;
+    }
+    const isP = cur.classList.contains('tvgp');
+    if (dir === 'left' || dir === 'right') {
+      const t = isP ? (dir === 'left' ? cur.previousElementSibling || row.querySelector('.tvgch') : cur.nextElementSibling) : (dir === 'right' ? guideAt(row) : null);
+      if (t && t.classList.contains('tvgp')) { const s = +t.dataset.s; G.at = s <= now() && +t.dataset.e > now() ? now() : s + 60000; }
+      return t || null;
+    }
+    const r2 = dir === 'up' ? row.previousElementSibling : row.nextElementSibling;
+    if (!r2) return dir === 'up' ? scroll.querySelector('.tvchip.on') || undefined : null;
+    return isP ? guideAt(r2) : r2.querySelector('.tvgch');
+  }
+
+  // ----- search: channels by name or number, programmes across the whole guide
+  function results() {
+    const Q = T.q, q = Q.s.trim().toLowerCase();
+    if (q.length < 2) return '<p class="tvmu">Type two letters or more. With a remote, press OK on the box for the keyboard, then Down for the results.</p>';
+    const chans = T.chans.filter((c) => c.name.toLowerCase().includes(q) || String(c.num) === q).slice(0, 12);
+    let h = '';
+    if (chans.length) h += '<h2>Channels</h2><div class="tvgrid">' + chans.map((c, i) => chCard(c, i, 'sch')).join('') + '</div>';
+    if (Q.res === null) h += '<p class="tvmu">Searching</p>';
+    else if (Q.res.length) h += '<h2>Programmes</h2><div class="tvgrid">' + Q.res.map((p, i) => { const c = T.byId.get(p.ch);
+      return card({ key: 'sp:' + p.ch + ':' + p.s, data: 'data-more="' + esc(p.ch) + '" data-s="' + p.s + '"', img: p.img, logo: c && c.logo ? p.ch : '', tag: p.on ? 'On now' : '', title: p.t,
+        sub: (p.on ? 'Until ' + hm(p.e) : when(p.s)) + ' \u00b7 ' + chName(p) + (p.n > 1 ? ' \u00b7 ' + (p.n - 1) + ' more' : '') }, i + 3); }).join('') + '</div>';
+    else if (!chans.length) h += '<p class="tvmu">Nothing found for that.</p>';
+    return h;
+  }
+  function search() {
+    scroll.innerHTML = '<div class="tvpage tvspage"><h1>Search</h1><input class="f tvsearch" id="tvq" data-k="search:q" type="search" enterkeyhint="search" autocomplete="off" spellcheck="false" placeholder="A programme or a channel" value="' + esc(T.q.s) + '">' +
+      '<div id="tvres">' + results() + '</div></div>';
+  }
+  scroll.addEventListener('input', (ev) => {
+    if (ev.target.id !== 'tvq') return;
+    const Q = T.q, seq = ++Q.seq;
+    Q.s = ev.target.value; Q.res = null;
+    const out = document.getElementById('tvres'); if (out) out.innerHTML = results();
+    clearTimeout(Q.timer);
+    if (Q.s.trim().length < 2) return;
+    Q.timer = setTimeout(async () => {
+      let res = [];
+      try { res = (await api('/api/search?q=' + encodeURIComponent(Q.s.trim()))).progs; } catch (e) { /* show nothing found */ }
+      if (seq !== Q.seq) return;
+      Q.res = res;
+      const el = document.getElementById('tvres'); if (el && T.page === 'search') el.innerHTML = results();
+    }, 350);
+  });
+
   function draw(keep) {
     const k = keep && document.activeElement && document.activeElement.dataset ? document.activeElement.dataset.k : '';
     if (!keep) T.y = 0;
-    (T.page === 'live' ? live : home)();
+    ({ live, guide, search }[T.page] || home)();
     drawMenu();
     scroll.style.transform = 'translateY(' + -T.y + 'px)';
-    stage.querySelectorAll('img').forEach((im) => im.addEventListener('error', () => im.remove(), { once: true }));   // a picture that will not load leaves the plain card
     if (!panel.hidden || T.play) return;
     const el = (k && [...stage.querySelectorAll('.f')].find((e) => e.dataset.k === k)) || scroll.querySelector('.f') || menu.querySelector('.f');
     if (el) focus(el);
@@ -1026,6 +1178,7 @@
 
   // ----- focus: the arrows move to the nearest thing in that direction
   function reveal(el) {
+    if (el.closest('.tvgbody')) { revealGuide(el); T.y = 0; scroll.style.transform = 'translateY(0px)'; return; }
     const track = el.closest('.tvtrack');
     if (track) {
       const w = track.parentNode.clientWidth - 12, l = el.offsetLeft, r = l + el.offsetWidth;
@@ -1052,6 +1205,7 @@
     const all = [...scope.querySelectorAll('.f')].filter((e) => !e.closest('[hidden]') && e.offsetWidth > 0);
     const cur = document.activeElement;
     if (!all.includes(cur)) { const e = all.find((x) => !x.closest('.tvmenu')) || all[0]; if (e) focus(e); return; }
+    if (T.page === 'guide' && panel.hidden) { const t = guideMove(cur, dir); if (t) { focus(t); return; } if (t === null) return; }
     const a = cur.getBoundingClientRect(), ax = a.left + a.width / 2, ay = a.top + a.height / 2;
     let best = null, score = Infinity;
     if (dir === 'left' || dir === 'right') {
@@ -1076,6 +1230,7 @@
     // Up into the menu always lands on the current page's name, never on whatever is nearest
     // (so a stray OK cannot hit "Phone layout").
     if (best && dir === 'up' && best.closest('.tvmenu') && !cur.closest('.tvmenu')) best = menu.querySelector('.tvmi.on') || best;
+    if (best && dir === 'down' && cur.closest('.tvmenu') && best.classList.contains('tvchip')) best = scroll.querySelector('.tvchip.on') || best;   // and down from the menu lands on the group in use
     if (best) focus(best);
   }
   // Each layer (details, a channel playing, the Live TV page) is a step in the browser's history,
@@ -1137,7 +1292,7 @@
   }
   async function play(id, from, again) {
     const c = T.byId.get(id); if (!c) return;
-    if (!again && !T.play) { if (panel.hidden) push(); T.backEl = from; T.backKey = from && from.dataset.k; T.zap = from && from.closest('.tvgrid') ? T.liveList : T.chans.map((x) => x.id); }
+    if (!again && !T.play) { if (panel.hidden) push(); T.backEl = from; T.backKey = from && from.dataset.k; T.zap = from && from.closest('.tvgbody') && T.g.rows ? T.g.rows.map((r) => r.c.id) : from && from.closest('.tvgrid') && T.page === 'live' ? T.liveList : T.chans.map((x) => x.id); }
     stopPlay();
     const me = T.play = { id, session: '', hls: null, timer: 0 };
     panel.hidden = true; panel.innerHTML = ''; player.hidden = false;
@@ -1184,6 +1339,12 @@
       else if (k === 'ArrowLeft' || k === 'ArrowRight') { const c = T.byId.get(T.play.id); if (c) strip(c); }
       return;
     }
+    if (ev.target && ev.target.id === 'tvq') {   // letters, Backspace, Left and Right belong to the box
+      if (k === 'ArrowDown') { ev.preventDefault(); const first = document.querySelector('#tvres .f'); if (first) focus(first); }
+      else if (k === 'ArrowUp') { ev.preventDefault(); move('up'); }
+      else if (k === 'Escape' || k === 'GoBack' || k === 'BrowserBack') { ev.preventDefault(); back(); }
+      return;
+    }
     const dir = { ArrowLeft: 'left', ArrowRight: 'right', ArrowUp: 'up', ArrowDown: 'down' }[k];
     if (dir) { ev.preventDefault(); move(dir); }
     else if (BACK.includes(k)) { ev.preventDefault(); back(); }
@@ -1200,7 +1361,8 @@
     else if ('page' in d) {
       if (d.page === T.page) return;
       if (d.page === 'home') { back(); return; }
-      push(); T.page = d.page; draw(false); const m = menu.querySelector('.tvmi.on'); if (m) focus(m);
+      if (T.page === 'home') push();   // one step back from any page is Home
+      T.page = d.page; draw(false); const m = menu.querySelector('.tvmi.on'); if (m) focus(m);
     }
     else if ('play' in d) play(d.play, panel.hidden ? t : T.backEl);
     else if ('more' in d) more(d.more, +d.s, t);
@@ -1215,11 +1377,10 @@
     try {
       const [h, c] = await Promise.all([api('/api/tv/home'), api('/api/channels')]);
       T.off = h.now - Date.now(); T.home = h; T.error = false;
-      const img = new Map(h.onNow.map((x) => [x.id, x.img]));
-      T.chans = c.channels.map((x) => Object.assign({ img: img.get(x.id) || '' }, x));
+      T.chans = c.channels;
       T.byId = new Map(T.chans.map((x) => [x.id, x]));
     } catch (e) { T.error = true; }
-    if (first || (panel.hidden && !T.play)) draw(!first);
+    if (first || (panel.hidden && !T.play && T.page !== 'search')) draw(!first);   // a redraw would take the keyboard away from the search box
   }
   setInterval(() => { const el = document.getElementById('tvclock'); if (el) el.textContent = hm(now()); }, 20000);
   setInterval(() => load(false), 180000);

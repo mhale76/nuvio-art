@@ -216,6 +216,28 @@ Added in 0.14.0:
   `/tv` typed by hand always opens the TV page.
 - On the TV page, Up into the menu always lands on the current page's name.
 
+Added in 0.15.0:
+
+- **Card pictures, on the phone Home and the TV page.** Fixed: only the first 30
+  channels carried a picture, so most Live TV cards, and favourites and recent
+  channels further down the list, were blank. Now `/api/channels` gives every
+  channel the picture of what is on (`img`). A programme with no picture
+  borrows one from another showing of the same title. With none at all, or a
+  picture that will not load, the channel's logo shows on the plain card. Films
+  use TMDB's wide still where there is one (`wide`). A poster-shaped picture is
+  shown whole over a blurred copy of itself, not cropped.
+- **TV page: Guide.** One group at a time, twelve hours from the last half
+  hour (`/api/guide?group=`). Left and Right walk a channel's programmes and
+  the grid slides. Up and Down keep the same time on the next channel. A line
+  at the top names the programme in focus, its times and channel. OK on a
+  programme opens details. OK on the channel name plays it. A red line marks
+  now.
+- **TV page: Search.** Channels by name or number, programmes across the whole
+  guide. Letters, Backspace, Left and Right belong to the box. Down goes to
+  the results.
+- TV page: Down from the menu lands on the group in use. Back from any page
+  other than Home is one press.
+
 Not built yet: sound track choice, subtitles, reminders.
 
 ## Files
