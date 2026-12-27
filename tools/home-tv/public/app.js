@@ -1,0 +1,296 @@
+/* Home TV, stage 1 front end. No build step: plain JavaScript, one file. */
+(function () {
+  'use strict';
+  const view = document.getElementById('view');
+  const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const store = {
+    get(k, d) { try { const v = localStorage.getItem('hometv.' + k); return v === null ? d : JSON.parse(v); } catch (e) { return d; } },
+    set(k, v) { try { localStorage.setItem('hometv.' + k, JSON.stringify(v)); } catch (e) { /* private mode */ } }
+  };
+  const hm = (t) => new Date(t).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
+  const pct = (p, now) => Math.max(0, Math.min(100, ((now - p.s) / (p.e - p.s)) * 100));
+  const minsLeft = (p, now) => Math.max(1, Math.round((p.e - now) / 60000));
+  const ICON = {
+    back: '<svg aria-hidden="true" viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></svg>',
+    star: '<svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 4l2.5 5.2 5.7.8-4.1 4 1 5.6L12 17l-5.1 2.6 1-5.6-4.1-4 5.7-.8z"/></svg>',
+    full: '<svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg>'
+  };
+  const ACCENTS = [
+    { id: 'amber', label: 'Amber', hex: '#FFB703', dark: '#8F4B00' },
+    { id: 'sky', label: 'Sky blue', hex: '#4CC9F0', dark: '#0B6384' },
+    { id: 'mint', label: 'Mint', hex: '#5EE6A8', dark: '#0B6B45' },
+    { id: 'coral', label: 'Coral', hex: '#FF7A70', dark: '#B02A20' },
+    { id: 'lilac', label: 'Lilac', hex: '#B9A2FF', dark: '#5B3FC4' },
+    { id: 'lime', label: 'Lime', hex: '#C6F24E', dark: '#4F6B00' }
+  ];
+
+  const S = { channels: [], now: Date.now(), loaded: false, error: '', group: store.get('group', ''),
+    favs: store.get('favs', []), last: store.get('last', ''), play: null };
+  let cid = store.get('cid', '');
+  if (!cid) { cid = Math.random().toString(36).slice(2, 12); store.set('cid', cid); }
+
+  // ---------- look ----------
+  function applyLook() {
+    const theme = store.get('theme', 'auto');
+    const light = theme === 'light' || (theme === 'auto' && window.matchMedia('(prefers-color-scheme: light)').matches);
+    const a = ACCENTS.find((x) => x.id === store.get('accent', 'amber')) || ACCENTS[0];
+    const r = document.documentElement;
+    r.dataset.theme = light ? 'light' : 'dark';
+    r.style.setProperty('--acc', a.hex);
+    r.style.setProperty('--acc-dark', a.dark);
+    r.style.setProperty('--acc-tx', light ? a.dark : a.hex);
+    const meta = document.querySelector('meta[name="theme-color"]');
+    if (meta) meta.content = light ? '#F4F5F7' : '#0C0F14';
+  }
+  window.matchMedia('(prefers-color-scheme: light)').addEventListener('change', applyLook);
+
+  // ---------- data ----------
+  async function api(path) {
+    const r = await fetch(path);
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) throw Object.assign(new Error(j.error || 'failed'), { detail: j.detail || '' });
+    return j;
+  }
+  async function loadChannels() {
+    try {
+      const j = await api('/api/channels');
+      S.channels = j.channels; S.now = j.now; S.loaded = true; S.error = '';
+    } catch (e) { S.error = 'The channel list could not be loaded. Is the Home TV app running on the NAS?'; }
+  }
+  const byId = (id) => S.channels.find((c) => c.id === id);
+  const groups = () => [...new Set(S.channels.map((c) => c.group).filter(Boolean))];
+  const shown = () => (S.group ? S.channels.filter((c) => c.group === S.group) : S.channels);
+  const isFav = (id) => S.favs.includes(id);
+  function toggleFav(id) {
+    S.favs = isFav(id) ? S.favs.filter((x) => x !== id) : S.favs.concat(id);
+    store.set('favs', S.favs);
+  }
+
+  // ---------- shared pieces ----------
+  function chips() {
+    const all = '<button class="chip' + (S.group ? '' : ' on') + '" data-group="">All</button>';
+    return '<div class="chips">' + all + groups().map((g) =>
+      '<button class="chip' + (S.group === g ? ' on' : '') + '" data-group="' + esc(g) + '">' + esc(g) + '</button>').join('') + '</div>';
+  }
+  function row(c) {
+    const p = c.now;
+    return '<a class="row" href="#/watch/' + c.id + '"><span class="num">' + esc(c.num == null ? '' : c.num) + '</span>' +
+      '<span class="mid"><span class="l"><b>' + esc(c.name) + '</b><span>' + esc(p ? p.t : 'No information') + '</span></span>' +
+      (p ? '<span class="bar"><i style="width:' + pct(p, S.now).toFixed(0) + '%"></i></span>' : '') + '</span>' +
+      (p ? '<span class="left">' + minsLeft(p, S.now) + ' min left</span>' : '') + '</a>';
+  }
+  function emptyState() {
+    if (S.error) return '<div class="msg">' + esc(S.error) + '</div>';
+    if (!S.loaded) return '<div class="msg mu">Loading channels</div>';
+    return '';
+  }
+
+  // ---------- home ----------
+  function home() {
+    const last = byId(S.last);
+    const favs = S.favs.map(byId).filter(Boolean);
+    const date = new Date(S.now).toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long' });
+    let h = '<div class="page"><div class="top"><div><div class="mu" style="font-size:13px">' + esc(date) + ', ' + hm(S.now) + '</div><h1>On now</h1></div></div>';
+    h += emptyState();
+    if (last) {
+      const p = last.now;
+      h += '<a class="hero" href="#/watch/' + last.id + '"><span class="mu" style="font-size:12px">Carry on watching: ' + esc((last.num == null ? '' : last.num + ' ') + last.name) + '</span>' +
+        '<div class="t">' + esc(p ? p.t : last.name) + '</div>' +
+        (p ? '<div class="span"><span>' + hm(p.s) + '</span><span class="bar"><i style="width:' + pct(p, S.now).toFixed(0) + '%"></i></span><span>' + hm(p.e) + '</span></div>' : '') + '</a>';
+    }
+    if (favs.length) {
+      h += '<div class="sec"><h2>Favourites</h2></div><div class="favs">' + favs.map((c) =>
+        '<a class="fav" href="#/watch/' + c.id + '"><b>' + esc(c.num == null ? '' : c.num) + '</b><span>' + esc(c.name) + '</span></a>').join('') + '</div>';
+    }
+    h += '<div class="sec"><h2>Channels</h2><span class="mu" style="font-size:13px">' + shown().length + '</span></div>' + chips();
+    h += '<div class="rows">' + shown().map(row).join('') + '</div></div>';
+    view.innerHTML = h;
+  }
+
+  // ---------- search ----------
+  function search() {
+    view.innerHTML = '<div class="page"><div class="top"><h1>Search</h1></div>' +
+      '<label class="mu" for="q" style="display:block;margin-bottom:8px;font-size:13px">Channel or programme on now</label>' +
+      '<input class="find" id="q" type="search" autocomplete="off"><div class="rows" id="hits"></div></div>';
+    const q = document.getElementById('q'), hits = document.getElementById('hits');
+    q.addEventListener('input', () => {
+      const s = q.value.trim().toLowerCase();
+      hits.innerHTML = s.length < 2 ? '' : S.channels.filter((c) =>
+        c.name.toLowerCase().includes(s) || String(c.num) === s || (c.now && c.now.t.toLowerCase().includes(s)) ||
+        (c.next && c.next.t.toLowerCase().includes(s))).slice(0, 60).map(row).join('') || '<div class="msg mu">Nothing found</div>';
+    });
+    q.focus();
+  }
+
+  // ---------- guide ----------
+  const G = { start: 0, hours: 6, pxm: 3.4, pick: null };
+  async function guide() {
+    const wide = window.innerWidth >= 900;
+    const chw = wide ? 160 : 84;
+    if (!G.start) G.start = Math.floor(Date.now() / 1800000) * 1800000;
+    view.innerHTML = '<div class="gpage"><div class="ghead"><div class="top"><h1>Guide</h1>' +
+      '<div style="display:flex;gap:8px"><button class="chip" data-shift="-3">Earlier</button><button class="chip" data-shift="0">Now</button><button class="chip" data-shift="3">Later</button></div></div>' +
+      chips() + '</div><div class="grid" id="grid"><div class="msg mu" style="margin:20px">Loading guide</div></div><div id="sheet"></div></div>';
+    let j;
+    try { j = await api('/api/guide?start=' + G.start + '&hours=' + G.hours); } catch (e) {
+      document.getElementById('grid').innerHTML = '<div class="msg" style="margin:20px">The guide could not be loaded.</div>'; return;
+    }
+    if (!location.hash.startsWith('#/guide')) return;
+    const progs = new Map(j.channels.map((c) => [c.id, c.progs]));
+    const now = Date.now(), width = G.hours * 60 * G.pxm;
+    const x = (t) => chw + ((t - G.start) / 60000) * G.pxm;
+    let h = '<div class="gin" style="width:' + (chw + width) + 'px;--chw:' + chw + 'px"><div class="ruler">';
+    for (let t = G.start; t < j.end; t += 1800000) h += '<span style="left:' + x(t) + 'px">' + hm(t) + '</span>';
+    h += '</div>';
+    for (const c of shown()) {
+      h += '<div class="grow"><a class="gch" href="#/watch/' + c.id + '"><span>' + esc(c.num == null ? '' : c.num) + '</span><b>' + esc(c.name) + '</b></a>';
+      for (const p of progs.get(c.id) || []) {
+        const l = Math.max(x(p.s), chw), r = Math.min(x(p.e), chw + width);
+        if (r - l < 6) continue;
+        h += '<button class="pg' + (p.s <= now && p.e > now ? ' on' : '') + '" style="left:' + (l + 2) + 'px;width:' + (r - l - 4) + 'px" data-ch="' + c.id + '" data-s="' + p.s + '"><b>' + esc(p.t) + '</b><span>' + hm(p.s) + '</span></button>';
+      }
+      h += '</div>';
+    }
+    if (now >= G.start && now < j.end) h += '<div class="nowline" style="left:' + x(now) + 'px"></div><div class="nowtag" style="left:' + x(now) + 'px">' + hm(now) + '</div>';
+    h += '</div>';
+    const grid = document.getElementById('grid');
+    grid.innerHTML = h;
+    if (now >= G.start && now < j.end) grid.scrollLeft = Math.max(0, x(now) - chw - 40);
+  }
+  async function pick(chId, s) {
+    const c = byId(chId), sheet = document.getElementById('sheet');
+    if (!c || !sheet) return;
+    let p = null;
+    try { const j = await api('/api/channel/' + chId); p = j.progs.find((q) => q.s === s) || null; } catch (e) { /* brief only */ }
+    const now = Date.now(), on = p && p.s <= now && p.e > now;
+    const title = p ? p.t : 'Programme';
+    sheet.innerHTML = '<div class="sheet">' + (on ? '<span class="live">On now</span> ' : '') +
+      '<span class="mu" style="font-size:12px">' + esc((c.num == null ? '' : c.num + ' ') + c.name) + (p ? ', ' + hm(p.s) + ' to ' + hm(p.e) : '') + '</span>' +
+      '<div class="t">' + esc(title) + '</div>' +
+      (p && (p.st || p.ep) ? '<div class="mu" style="font-size:12px">' + esc([p.ep, p.st].filter(Boolean).join(' ')) + '</div>' : '') +
+      (p && p.d ? '<p>' + esc(p.d) + '</p>' : '') +
+      '<div class="acts"><a class="btn" href="#/watch/' + c.id + '">' + (on ? 'Watch' : 'Go to channel') + '</a>' +
+      '<button class="btn plain icon" data-close aria-label="Close details">&times;</button></div></div>';
+  }
+
+  // ---------- watch ----------
+  function stopPlay() {
+    const p = S.play; S.play = null;
+    if (!p) return;
+    clearInterval(p.timer);
+    if (p.hls) { try { p.hls.destroy(); } catch (e) { /* gone */ } }
+    if (p.session) navigator.sendBeacon('/api/stop?s=' + p.session + '&c=' + cid);
+  }
+  async function watch(id) {
+    const c = byId(id);
+    if (!c) { view.innerHTML = '<div class="page">' + (emptyState() || '<div class="msg">That channel is not in the line-up.</div>') + '</div>'; return; }
+    S.last = id; store.set('last', id);
+    view.innerHTML = '<div class="watch"><div class="stage" id="stage"><a class="back" href="#/home" aria-label="Back">' + ICON.back + '</a>' +
+      '<video id="v" playsinline controls></video><div class="over" id="over">Starting ' + esc(c.name) + '</div></div>' +
+      '<div class="page winfo" id="info"></div></div>';
+    const play = S.play = { id, session: '', hls: null, timer: 0 };
+    const over = document.getElementById('over'), v = document.getElementById('v');
+    const fail = (title, detail) => { if (S.play === play) over.innerHTML = '<b>' + esc(title) + '</b><span style="font-size:13px">' + esc(detail) + '</span><button class="btn" data-retry>Try again</button>'; };
+    info(c);
+    play.timer = setInterval(() => { if (S.play === play) info(c); }, 60000);
+    let j;
+    try { j = await api('/api/play/' + id + '?c=' + cid); } catch (e) {
+      return fail(e.message === 'busy' ? 'All connections are busy' : 'This channel did not start',
+        e.message === 'busy' ? 'The TVs come first. Try again when one is free.' : 'The connections may be in use by the TVs, or the stream is down. ' + (e.detail || ''));
+    }
+    if (S.play !== play) { navigator.sendBeacon('/api/stop?s=' + j.session + '&c=' + cid); return; }
+    play.session = j.session;
+    const start = () => v.play().then(() => { over.remove(); }).catch(() => {
+      over.innerHTML = '<button class="btn" data-tap>Tap to play</button>';
+    });
+    if (window.Hls && window.Hls.isSupported()) {
+      play.hls = new window.Hls({ liveSyncDurationCount: 3, lowLatencyMode: false });
+      play.hls.on(window.Hls.Events.ERROR, (ev, d) => { if (d.fatal) fail('Playback stopped', d.details || 'The stream ended. A TV may have needed the connection.'); });
+      play.hls.loadSource(j.url); play.hls.attachMedia(v);
+      play.hls.on(window.Hls.Events.MANIFEST_PARSED, start);
+    } else if (v.canPlayType('application/vnd.apple.mpegurl')) {
+      v.src = j.url; v.addEventListener('loadedmetadata', start, { once: true });
+      v.addEventListener('error', () => fail('Playback stopped', 'The stream ended. A TV may have needed the connection.'), { once: true });
+    } else fail('This browser cannot play the stream', 'Try Chrome, Edge or Safari.');
+  }
+  async function info(c) {
+    const box = document.getElementById('info');
+    if (!box) return;
+    let j = { progs: [], now: Date.now() };
+    try { j = await api('/api/channel/' + c.id); } catch (e) { /* show the channel alone */ }
+    if (!document.getElementById('info')) return;
+    const now = j.now, cur = j.progs.find((p) => p.s <= now && p.e > now), next = j.progs.filter((p) => p.s > now).slice(0, 4);
+    let h = '<div class="mu" style="font-size:13px">' + esc((c.num == null ? '' : c.num + ' ') + c.name) + '</div><h1>' + esc(cur ? cur.t : c.name) + '</h1>';
+    if (cur) {
+      if (cur.ep || cur.st) h += '<div class="mu" style="font-size:13px;margin-top:2px">' + esc([cur.ep, cur.st].filter(Boolean).join(' ')) + '</div>';
+      h += '<div class="span" style="margin-top:12px"><span>' + hm(cur.s) + '</span><span class="bar"><i style="width:' + pct(cur, now).toFixed(0) + '%"></i></span><span>' + hm(cur.e) + '</span></div>';
+      if (cur.d) h += '<p>' + esc(cur.d) + '</p>';
+    }
+    h += '<div class="acts"><button class="btn plain star' + (isFav(c.id) ? ' on' : '') + '" data-fav="' + c.id + '">' + ICON.star + (isFav(c.id) ? 'Favourite' : 'Add favourite') + '</button>' +
+      '<button class="btn plain" data-full>' + ICON.full + 'Full screen</button></div>';
+    if (next.length) h += '<div class="sec"><h2>Up next on this channel</h2></div>' + next.map((p) =>
+      '<div class="next"><span class="num">' + hm(p.s) + '</span><span>' + esc(p.t) + '</span><span class="mu" style="font-size:12px">' + Math.round((p.e - p.s) / 60000) + ' min</span></div>').join('');
+    box.innerHTML = h;
+  }
+
+  // ---------- settings ----------
+  async function settings() {
+    const theme = store.get('theme', 'auto'), accent = store.get('accent', 'amber');
+    const a = ACCENTS.find((x) => x.id === accent) || ACCENTS[0];
+    let h = '<div class="page"><div class="top"><h1>Settings</h1></div><div class="sec" style="margin-top:0"><h2>Appearance</h2></div><div class="card">' +
+      '<div class="mu" style="font-size:13px;margin-bottom:8px">Theme</div><div class="seg" role="group" aria-label="Theme">' +
+      [['dark', 'Dark'], ['light', 'Light'], ['auto', 'Match device']].map((t) => '<button data-th="' + t[0] + '" aria-pressed="' + (theme === t[0]) + '" class="' + (theme === t[0] ? 'on' : '') + '">' + t[1] + '</button>').join('') + '</div>' +
+      '<div style="display:flex;justify-content:space-between;margin:16px 0 10px;font-size:13px"><span class="mu">Highlight colour</span><b>' + a.label + '</b></div><div class="sw">' +
+      ACCENTS.map((x) => '<button data-accent="' + x.id + '" aria-label="' + x.label + '" aria-pressed="' + (x.id === accent) + '" class="' + (x.id === accent ? 'on' : '') + '" style="background:' + x.hex + '"></button>').join('') + '</div></div>' +
+      '<div class="sec"><h2>About</h2></div><div class="card" id="about"><div class="kv"><span>Home TV</span><span class="mu">checking</span></div></div></div>';
+    view.innerHTML = h;
+    try {
+      const j = await fetch('/health').then((r) => r.json());
+      const el = document.getElementById('about');
+      if (el) el.innerHTML = [['Version', j.version], ['Channels', j.channels], ['Programmes in guide', j.programmes],
+        ['Guide runs ahead', j.guide_hours_ahead == null ? 'unknown' : Math.round(j.guide_hours_ahead) + ' hours'],
+        ['Playing now through Home TV', j.playing]].map((r) => '<div class="kv"><span>' + r[0] + '</span><span class="mu">' + esc(r[1]) + '</span></div>').join('') +
+        (j.error ? '<div class="kv"><span>Last refresh problem</span><span class="mu">' + esc(j.error) + '</span></div>' : '');
+    } catch (e) { /* leave as is */ }
+  }
+
+  // ---------- routing and events ----------
+  function route() {
+    const parts = location.hash.replace(/^#\/?/, '').split('/');
+    const name = parts[0] || 'home';
+    if (name !== 'watch') stopPlay(); else if (S.play && S.play.id !== parts[1]) stopPlay();
+    document.querySelectorAll('.tabs a').forEach((a) => a.classList.toggle('on', a.dataset.tab === name));
+    if (name === 'guide') guide();
+    else if (name === 'watch') { if (!S.play) watch(parts[1]); }
+    else if (name === 'settings') settings();
+    else if (name === 'search') search();
+    else home();
+    if (name !== 'watch' || !S.play) view.scrollTop = 0;
+  }
+  view.addEventListener('click', (ev) => {
+    const t = ev.target.closest('[data-group],[data-shift],[data-ch],[data-close],[data-retry],[data-tap],[data-fav],[data-full],[data-th],[data-accent]');
+    if (!t) return;
+    const d = t.dataset;
+    if ('group' in d) { S.group = d.group; store.set('group', S.group); route(); }
+    else if ('shift' in d) { G.start = +d.shift ? G.start + d.shift * 3600000 : 0; guide(); }
+    else if ('ch' in d) pick(d.ch, +d.s);
+    else if ('close' in d) document.getElementById('sheet').innerHTML = '';
+    else if ('retry' in d) { const id = S.play && S.play.id; stopPlay(); if (id) watch(id); }
+    else if ('tap' in d) { const v = document.getElementById('v'); v.play().then(() => { const o = document.getElementById('over'); if (o) o.remove(); }).catch(() => {}); }
+    else if ('fav' in d) { toggleFav(d.fav); const c = byId(d.fav); if (c) info(c); }
+    else if ('full' in d) { const st = document.getElementById('stage'); const v = document.getElementById('v'); if (st.requestFullscreen) st.requestFullscreen(); else if (v.webkitEnterFullscreen) v.webkitEnterFullscreen(); }
+    else if ('th' in d) { store.set('theme', d.th); applyLook(); settings(); }
+    else if ('accent' in d) { store.set('accent', d.accent); applyLook(); settings(); }
+  });
+  window.addEventListener('hashchange', route);
+  window.addEventListener('pagehide', stopPlay);
+  setInterval(async () => {
+    await loadChannels();
+    const name = location.hash.replace(/^#\/?/, '').split('/')[0] || 'home';
+    if (name === 'home' && view.scrollTop < 40) home();
+  }, 60000);
+
+  applyLook();
+  route();
+  loadChannels().then(() => { if (!S.play) route(); });
+})();

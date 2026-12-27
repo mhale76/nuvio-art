@@ -1,0 +1,84 @@
+# Home TV
+
+A small web client for the Dispatcharr line-up: channels, guide and playback in any
+browser on the home network. Stage 1 of the plan in the project doc
+`claude/home-tv-app-plan.md`.
+
+## What stage 1 does
+
+- Reads the playlist and guide Dispatcharr already publishes (`/output/m3u`,
+  `/output/epg`). No login or key needed.
+- Home, Guide, Search, Settings and a player page. Dark and light themes, six
+  highlight colours, favourites. Bottom bar on phones, left menu on wider screens.
+- Plays a channel by pulling it through Dispatcharr and repackaging it as HLS with
+  AAC stereo sound. The picture is copied untouched. This is what makes channels
+  with AC3 or MP2 sound audible in a browser.
+- Streams go through Dispatcharr, so its connection counting stays correct. If
+  Dispatcharr refuses the stream because the connections are in use, the player
+  says so.
+
+Not in stage 1: programme pages with TMDB data, the slide-out channel list,
+dropping a phone when a TV needs the connection.
+
+## Files
+
+| File | What |
+|---|---|
+| `server.js` | The server. Node 22, no packages. Needs `ffmpeg` on the path |
+| `public/index.html`, `app.css`, `app.js` | The pages. No build step |
+
+## Settings (environment)
+
+| Name | Default |
+|---|---|
+| `DISPATCHARR_URL` | `http://192.168.1.29:9191` |
+| `PORT` | `8412` |
+| `REFRESH_MINUTES` | `30` |
+| `MAX_SESSIONS` | `3` (channels playing at once through this app) |
+| `WORK_DIR` | `/tmp/home-tv` (HLS segments, deleted when playback stops) |
+
+## Checks
+
+- `/health` returns version, channel and programme counts, how far ahead the
+  guide runs, and how many channels are playing through the app.
+
+## TrueNAS custom app (same pattern as series-fix and tv-health)
+
+Code is fetched from GitHub at each start, with a last-good copy kept on the pool,
+so an update is a commit plus a redeploy.
+
+```yaml
+services:
+  home-tv:
+    image: node:22-alpine
+    restart: unless-stopped
+    ports:
+      - "8412:8412"
+    environment:
+      DISPATCHARR_URL: http://192.168.1.29:9191
+      PORT: "8412"
+      SRC: https://raw.githubusercontent.com/mhale76/nuvio-art/main/tools/home-tv
+    volumes:
+      - /mnt/mainpool/apps/home-tv:/data
+    command:
+      - sh
+      - -c
+      - >
+        apk add --no-cache ffmpeg >/dev/null 2>&1;
+        mkdir -p /app/public /data/last-good/public; ok=1;
+        for f in server.js public/index.html public/app.css public/app.js; do
+        wget -qO /app/$$f $$SRC/$$f || ok=0; done;
+        if [ $$ok = 1 ]; then cp -r /app/. /data/last-good/;
+        else cp -r /data/last-good/. /app/; fi;
+        exec node /app/server.js
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8412/health"]
+      interval: 60s
+      timeout: 10s
+      retries: 3
+```
+
+Known weakness: `ffmpeg` is installed at each start, which needs the internet. If
+the NAS boots with no internet the app starts but cannot play until restarted.
+
+While testing from a branch, point `SRC` at that branch instead of `main`.
