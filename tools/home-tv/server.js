@@ -60,7 +60,7 @@ const os = require('os');
 const crypto = require('crypto');
 const { spawn } = require('child_process');
 
-const VERSION = '0.9.0';
+const VERSION = '0.9.1';
 const DISPATCHARR = (process.env.DISPATCHARR_URL || 'http://192.168.1.29:9191').replace(/\/$/, '');
 const PORT = parseInt(process.env.PORT || '8412', 10);
 const REFRESH_MS = parseInt(process.env.REFRESH_MINUTES || '30', 10) * 60000;
@@ -325,7 +325,11 @@ function waysFor(t) {
   const nuvio = t.imdb ? 'nuvio://' + (t.kind === 'tv' ? 'series' : 'movie') + '/' + t.imdb
     : 'nuvio://tmdb/' + (t.kind === 'tv' ? 'tv' : 'movie') + '/' + t.id;
   const w = t.watch || { link: '', list: [], more: false };
-  return { nuvio, link: w.link, more: w.more, list: w.list.map((x) => {
+  // A paid tier of a service already listed ("ITVX Premium" beside "ITVX") is the same place to go.
+  const base = (n) => n.replace(/\s+premium$/i, '');
+  const have = new Set(w.list.map((x) => x.name.toLowerCase()));
+  const list = w.list.filter((x) => base(x.name) === x.name || !have.has(base(x.name).toLowerCase()));
+  return { nuvio, link: w.link, more: w.more, list: list.map((x) => {
     const d = DIRECT.find((r) => r[0].test(x.name));
     return { name: x.name, logo: x.logo, kind: x.kind, url: d ? d[1](t.title) : w.link, direct: !!d };
   }).filter((x) => x.url) };
