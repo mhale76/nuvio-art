@@ -408,7 +408,14 @@
     const st = document.getElementById('stage'), v = document.getElementById('v');
     W.open = false; W.group = ''; W.opts = false; W.locked = false;
     applyFit();
-    ['pointermove', 'pointerdown'].forEach((t) => st.addEventListener(t, poke, { passive: true }));
+    // A mouse moving over the picture shows the controls. A tap on the picture toggles them:
+    // it shows them, and a second tap puts them away at once instead of waiting four seconds.
+    st.addEventListener('pointermove', (ev) => { if (ev.pointerType !== 'touch') poke(); }, { passive: true });
+    st.addEventListener('pointerdown', (ev) => {
+      const onPicture = ev.pointerType !== 'mouse' && !ev.target.closest('.hud,.opts,.chlist,.pinfo,.lock,.banner,.over,.scrim');
+      if (onPicture && st.classList.contains('show') && !W.open && !W.opts && !W.locked) { clearTimeout(W.hide); st.classList.remove('show'); return; }
+      poke();
+    }, { passive: true });
     // Screen lock: a tap shows the unlock button, holding it for most of a second unlocks.
     const lk = document.getElementById('lock'), un = document.getElementById('unlock');
     lk.addEventListener('pointerdown', (ev) => { ev.stopPropagation(); flashLock(); });

@@ -166,6 +166,10 @@ Added in 0.12.0: our own store of links (`/data/links.json`).
   `links_kept`, `links_checked_by_you`, `links_marked_wrong`.
 - Tests only: `CHECK_VIA`.
 
+Added in 0.12.2: on a touch screen, a tap on the picture toggles the player's
+controls. A second tap puts them away at once. They still go by themselves
+after four seconds. A tap on a control keeps them up. A mouse is unchanged.
+
 Not built yet: sound track choice, subtitles, reminders.
 
 ## Files
