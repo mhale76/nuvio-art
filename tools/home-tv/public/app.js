@@ -15,7 +15,10 @@
     star: '<svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 4l2.5 5.2 5.7.8-4.1 4 1 5.6L12 17l-5.1 2.6 1-5.6-4.1-4 5.7-.8z"/></svg>',
     play: '<svg aria-hidden="true" viewBox="0 0 24 24" class="solid"><path d="M7 4l14 8-14 8z"/></svg>',
     list: '<svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 6h16M4 12h10M4 18h13"/></svg>',
-    full: '<svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg>'
+    full: '<svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg>',
+    prev: '<svg aria-hidden="true" viewBox="0 0 24 24"><path d="M6 8h12l-3-3M18 16H6l3 3"/></svg>',
+    more: '<svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/></svg>',
+    lock: '<svg aria-hidden="true" viewBox="0 0 24 24"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 018 0v3"/></svg>'
   };
   const ACCENTS = [
     { id: 'amber', label: 'Amber', hex: '#FFB703', dark: '#8F4B00' },
@@ -182,7 +185,8 @@
   // ---------- watch ----------
   // The player page is built once and then re-tuned in place, so changing
   // channel does not drop out of full screen.
-  const W = { group: '', open: false, hide: 0, bannerT: 0, touch: null, mode: 'off', pauseT: 0, lastId: '', from: '', cur: null, byRotate: false };
+  const W = { group: '', open: false, hide: 0, bannerT: 0, touch: null, mode: 'off', pauseT: 0, lastId: '', from: '', cur: null, byRotate: false,
+    prev: store.get('prev', ''), opts: false, locked: false, sleepAt: 0, sleepMin: 0, sleepT: 0, lockT: 0, holdT: 0, stripAt: 0, stripId: '' };
   const PAUSE_LIMIT_MS = 120000;   // a paused stream still holds a connection, so let it go
   function endSession() {
     const p = S.play; S.play = null;
@@ -200,22 +204,69 @@
     host.className = 'player ' + mode;
     document.getElementById('content').classList.toggle('watching', mode === 'full');
     if (!v) return;
-    v.controls = mode === 'full';
+    if (mode !== 'full') { setLock(false); setOpts(false); }
+    v.controls = mode === 'full' && !W.locked;
     pauseInfo();
     if (mode !== 'full') {
       if (W.open) setList(false);
       if (inFull()) document.exitFullscreen().catch(() => {});
     }
   }
-  function autoStop() {
-    const v = document.getElementById('v');
-    if (!v || !v.paused || !S.play || !S.play.session) return;
+  // Stop the stream and say why, with a button to carry on.
+  function halt(title, detail) {
     endSession();
     if (W.mode !== 'full') return setMode('off');
+    setLock(false); setOpts(false);
     const over = document.getElementById('over');
     over.hidden = false;
     pauseInfo(false);
-    over.innerHTML = '<b>Stopped after a long pause</b><span style="font-size:13px">This frees the connection for the TVs.</span><button class="btn" data-retry>Carry on watching</button>';
+    over.innerHTML = '<b>' + esc(title) + '</b><span style="font-size:13px">' + esc(detail) + '</span><button class="btn" data-retry>Carry on watching</button>';
+  }
+  function autoStop() {
+    const v = document.getElementById('v');
+    if (!v || !v.paused || !S.play || !S.play.session) return;
+    halt('Stopped after a long pause', 'This frees the connection for the TVs.');
+  }
+  // ---------- player extras: picture size, sleep timer, screen lock, last channel ----------
+  function applyFit() { const v = document.getElementById('v'); if (v) v.style.objectFit = store.get('fit', 'contain'); }
+  function renderOpts() {
+    const box = document.getElementById('opts'); if (!box) return;
+    const fit = store.get('fit', 'contain');
+    box.innerHTML = '<div class="ol">Picture size</div><div class="oseg" role="group" aria-label="Picture size">' +
+      [['contain', 'Fit'], ['cover', 'Fill'], ['fill', 'Stretch']].map((f) => '<button data-fit="' + f[0] + '" class="' + (fit === f[0] ? 'on' : '') + '" aria-pressed="' + (fit === f[0]) + '">' + f[1] + '</button>').join('') + '</div>' +
+      '<div class="ol">Sleep timer' + (W.sleepAt ? '<span>stops at ' + hm(W.sleepAt) + '</span>' : '<span>minutes</span>') + '</div><div class="oseg" role="group" aria-label="Sleep timer, minutes">' +
+      [0, 15, 30, 60, 90].map((m) => '<button data-sleep="' + m + '" class="' + (W.sleepMin === m ? 'on' : '') + '" aria-pressed="' + (W.sleepMin === m) + '">' + (m || 'Off') + '</button>').join('') + '</div>' +
+      '<button class="obtn" data-lock>' + ICON.lock + 'Lock the screen</button>';
+  }
+  function setOpts(open) {
+    const box = document.getElementById('opts'), st = document.getElementById('stage'); if (!box) return;
+    W.opts = open; box.hidden = !open; st.classList.toggle('optsopen', open);
+    const btn = st.querySelector('[data-more]'); if (btn) btn.setAttribute('aria-expanded', String(open));
+    if (open) { renderOpts(); poke(); }
+  }
+  function setSleep(min) {
+    clearTimeout(W.sleepT);
+    W.sleepMin = min; W.sleepAt = min ? Date.now() + min * 60000 : 0;
+    if (min) W.sleepT = setTimeout(() => { W.sleepAt = 0; W.sleepMin = 0; if (S.play) halt('Sleep timer ended', 'Playback has stopped.'); }, min * 60000);
+    renderOpts();
+  }
+  // Locked: the picture ignores touches. Tap shows the unlock button; hold it to unlock.
+  function setLock(on) {
+    const lk = document.getElementById('lock'), st = document.getElementById('stage'), v = document.getElementById('v'); if (!lk) return;
+    W.locked = on; lk.hidden = !on; st.classList.toggle('locked', on);
+    v.controls = !on && W.mode === 'full';
+    if (on) { setOpts(false); if (W.open) setList(false); flashLock(); }
+  }
+  function flashLock() {
+    const lk = document.getElementById('lock'); if (!lk) return;
+    lk.classList.add('peek'); clearTimeout(W.lockT);
+    W.lockT = setTimeout(() => { const el = document.getElementById('lock'); if (el) el.classList.remove('peek'); }, 3000);
+  }
+  function showPrev() {
+    const b = document.getElementById('prevbtn'); if (!b) return;
+    const c = W.prev && W.prev !== curId() ? byId(W.prev) : null;
+    b.hidden = !c;
+    if (c) b.setAttribute('aria-label', 'Last channel: ' + c.name);
   }
   // The server decides when a paused or out-of-sight stream is let go, because a locked phone
   // cannot be trusted to keep time. This tells it which state we are in.
@@ -232,8 +283,11 @@
   const inFull = () => !!document.fullscreenElement && document.fullscreenElement.id === 'stage';
   function poke() {
     const st = document.getElementById('stage'); if (!st) return;
+    if (W.locked) return;
     st.classList.add('show'); clearTimeout(W.hide);
-    W.hide = setTimeout(() => { const el = document.getElementById('stage'); if (el && !W.open) el.classList.remove('show'); }, 4000);
+    W.hide = setTimeout(() => { const el = document.getElementById('stage'); if (el && !W.open && !W.opts) el.classList.remove('show'); }, 4000);
+    const c = S.play && byId(S.play.id);
+    if (c && (W.stripId !== c.id || Date.now() - W.stripAt > 20000)) strip(c);
   }
   function listChannels() {
     if (W.group === '__fav') return S.favs.map(byId).filter(Boolean);
@@ -275,12 +329,18 @@
     const list = listChannels(); const i = list.findIndex((x) => x.id === c.id);
     if (list.length > 1) go(list[(i + dir + list.length) % list.length].id);
   }
-  function banner(c) {
-    const b = document.getElementById('banner'); if (!b) return;
-    b.innerHTML = '<span class="num">' + esc(c.num == null ? '' : c.num) + '</span><span><b>' + esc(c.name) + '</b>' + (c.now ? '<span>' + esc(c.now.t) + '</span>' : '') + '</span>';
-    b.classList.add('show'); clearTimeout(W.bannerT);
-    W.bannerT = setTimeout(() => { const el = document.getElementById('banner'); if (el) el.classList.remove('show'); }, 3500);
+  // Now and next for the channel on screen. Shown with the controls: on a tap, and when a channel starts.
+  function strip(c) {
+    const b = document.getElementById('banner'); if (!b || !c) return;
+    const w = W.cur && W.cur.id === c.id ? W.cur : null, now = Date.now() + (w ? w.off : 0);
+    const cur = w ? (w.cur && w.cur.e > now ? w.cur : null) : c.now, next = w ? w.next : c.next;
+    W.stripId = c.id; W.stripAt = Date.now();
+    b.innerHTML = '<span class="num">' + esc(c.num == null ? '' : c.num) + '</span><span class="bi"><b>' + esc(c.name) + '</b>' +
+      (cur ? '<span class="bl">' + esc(cur.t) + '</span><span class="bx bbar"><i style="width:' + pct(cur, now).toFixed(0) + '%"></i></span>' : '') +
+      (cur ? '<span class="bx bl">Until ' + hm(cur.e) + '</span>' : '') +
+      (next ? '<span class="bx bl">Next ' + hm(next.s) + ' &middot; ' + esc(next.t) + '</span>' : '') + '</span>';
   }
+  function banner(c) { strip(c); poke(); }
   // Programme details over the picture while paused. Always dark, whatever the theme,
   // because it sits on the picture. Kept to the left so it clears the play button.
   function pauseInfo(force) {
@@ -309,18 +369,30 @@
     if (document.getElementById('stage')) return;
     document.getElementById('player').innerHTML = '<div class="stage show" id="stage"><video id="v" playsinline controls controlslist="nofullscreen"></video>' +
       '<div class="over" id="over"></div><div class="pinfo" id="pinfo" hidden></div>' +
-      '<div class="hud"><button class="rb wide" data-leave>' + ICON.back + 'Back</button>' +
-      '<button class="rb wide" data-list>' + ICON.list + 'Channels</button><span style="flex:1"></span>' +
+      '<div class="hud"><button class="rb wide" data-leave>' + ICON.back + '<span class="lbl">Back</span></button>' +
+      '<button class="rb wide" data-list aria-label="Channels">' + ICON.list + '<span class="lbl">Channels</span></button><span style="flex:1"></span>' +
+      '<button class="rb" data-prev id="prevbtn" hidden aria-label="Last channel">' + ICON.prev + '</button>' +
+      '<button class="rb" data-more aria-label="More options" aria-expanded="false">' + ICON.more + '</button>' +
       '<button class="rb" data-full aria-label="Full screen">' + ICON.full + '</button></div>' +
+      '<div class="opts" id="opts" hidden></div>' +
       '<div class="banner" id="banner"></div><div class="scrim" id="scrim" data-listclose hidden></div>' +
-      '<aside class="chlist" id="chlist" aria-label="Channels" aria-hidden="true"></aside></div>' +
+      '<aside class="chlist" id="chlist" aria-label="Channels" aria-hidden="true"></aside>' +
+      '<div class="lock" id="lock" hidden><button class="rb wide unlock" id="unlock">' + ICON.lock + 'Hold to unlock</button></div></div>' +
       '<div class="minibar"><span id="minilabel"></span><button data-ministop aria-label="Stop playing">&times;</button></div>';
     const st = document.getElementById('stage'), v = document.getElementById('v');
-    W.open = false; W.group = '';
+    W.open = false; W.group = ''; W.opts = false; W.locked = false;
+    applyFit();
     ['pointermove', 'pointerdown'].forEach((t) => st.addEventListener(t, poke, { passive: true }));
+    // Screen lock: a tap shows the unlock button, holding it for most of a second unlocks.
+    const lk = document.getElementById('lock'), un = document.getElementById('unlock');
+    lk.addEventListener('pointerdown', (ev) => { ev.stopPropagation(); flashLock(); });
+    lk.addEventListener('click', (ev) => { ev.stopPropagation(); ev.preventDefault(); });
+    const letGo = () => { clearTimeout(W.holdT); un.classList.remove('holding'); };
+    un.addEventListener('pointerdown', () => { un.classList.add('holding'); clearTimeout(W.holdT); W.holdT = setTimeout(() => { letGo(); setLock(false); poke(); }, 800); });
+    ['pointerup', 'pointercancel', 'pointerleave'].forEach((t) => un.addEventListener(t, letGo));
     st.addEventListener('touchstart', (ev) => {
       const t = ev.touches[0];
-      W.touch = ev.touches.length === 1 && !ev.target.closest('.chlist,.hud') ? { x: t.clientX, y: t.clientY } : null;
+      W.touch = ev.touches.length === 1 && !W.locked && !ev.target.closest('.chlist,.hud,.opts') ? { x: t.clientX, y: t.clientY } : null;
     }, { passive: true });
     st.addEventListener('touchend', (ev) => {
       if (!W.touch || !inFull()) { W.touch = null; return; }
@@ -331,7 +403,7 @@
     st.addEventListener('fullscreenchange', () => {
       // Opened with the button: hold the screen sideways. Opened by turning the phone: leave it
       // free, so turning the phone upright again can close full screen.
-      if (!inFull()) W.byRotate = false;
+      if (!inFull()) { W.byRotate = false; if (W.locked) setLock(false); }
       else if (!W.byRotate && screen.orientation && screen.orientation.lock) screen.orientation.lock('landscape').catch(() => {});
       poke();
     });
@@ -359,7 +431,9 @@
     const c = byId(id);
     over.hidden = false;
     if (!c) { over.textContent = S.loaded ? 'That channel is not in the line-up.' : 'Loading channels'; return; }
+    if (S.last && S.last !== id && byId(S.last)) { W.prev = S.last; store.set('prev', W.prev); }   // for the last-channel button
     S.last = id; store.set('last', id); W.lastId = id;
+    showPrev();
     if (!W.group) W.group = c.group;
     document.getElementById('minilabel').textContent = (c.num == null ? '' : c.num + ' ') + c.name;
     const play = S.play = { id, session: '', hls: null, timer: 0, retryT: 0, waiting: !!again, st: '', stopped: null };
@@ -584,11 +658,17 @@
       else if (S.play) location.hash = '#/watch/' + S.play.id;
       ev.preventDefault(); return;
     }
-    const t = ev.target.closest('[data-back],[data-leave],[data-dfav],[data-season],[data-ep],[data-list],[data-listclose],[data-tune],[data-lg],[data-group],[data-shift],[data-ch],[data-close],[data-retry],[data-stopwait],[data-tap],[data-fav],[data-full],[data-th],[data-accent]');
+    if (W.opts && !ev.target.closest('#opts,[data-more]')) setOpts(false);   // a tap anywhere else closes the options
+    const t = ev.target.closest('[data-back],[data-leave],[data-prev],[data-more],[data-fit],[data-sleep],[data-lock],[data-dfav],[data-season],[data-ep],[data-list],[data-listclose],[data-tune],[data-lg],[data-group],[data-shift],[data-ch],[data-close],[data-retry],[data-stopwait],[data-tap],[data-fav],[data-full],[data-th],[data-accent]');
     if (!t) return;
     const d = t.dataset;
     if ('back' in d) { if (history.length > 1) history.back(); else location.hash = '#/guide'; }
     else if ('leave' in d) location.hash = W.from || '#/home';   // back to the page the player was opened from; the stream carries on in the mini player
+    else if ('prev' in d) go(W.prev);
+    else if ('more' in d) setOpts(!W.opts);
+    else if ('fit' in d) { store.set('fit', d.fit); applyFit(); renderOpts(); }
+    else if ('sleep' in d) setSleep(+d.sleep);
+    else if ('lock' in d) setLock(true);
     else if ('dfav' in d) { toggleFav(d.dfav); renderDetail(); }
     else if ('season' in d) {
       const n = +d.season, j = D.j, key = D.key;
@@ -613,7 +693,7 @@
     else if ('accent' in d) { store.set('accent', d.accent); applyLook(); settings(); }
   });
   window.addEventListener('keydown', (ev) => {
-    if (W.mode !== 'full' || ev.target.closest('input')) return;
+    if (W.mode !== 'full' || W.locked || ev.target.closest('input')) return;
     if (ev.key === 'c' || ev.key === 'C') setList(!W.open);
     else if (ev.key === 'Escape' && W.open && !inFull()) setList(false);
     else if (ev.key === 'PageUp') zap(-1);

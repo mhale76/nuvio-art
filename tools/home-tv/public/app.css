@@ -133,12 +133,40 @@ input.find { width: 100%; height: 48px; padding: 0 16px; border-radius: 24px; bo
 .rb { flex-shrink: 0; min-width: 44px; height: 44px; border-radius: 22px; background: #0C0F14; color: #F2F4F7; display: flex; align-items: center; justify-content: center; gap: 8px; font-size: 14px; font-weight: 500; }
 .rb.wide { padding: 0 16px 0 12px; }
 .rb svg, .btn svg, .star svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
-.banner { position: absolute; left: 12px; bottom: 64px; z-index: 3; max-width: calc(100% - 24px); padding: 10px 14px; border-radius: 14px; background: rgba(12, 15, 20, 0.92); color: #F2F4F7; display: flex; align-items: center; gap: 12px; opacity: 0; pointer-events: none; transition: opacity 0.2s; }
-.banner.show { opacity: 1; }
-.stage.paused .banner { opacity: 0; }
+.banner { position: absolute; left: 12px; bottom: 64px; z-index: 3; max-width: min(calc(100% - 24px), 520px); padding: 10px 14px; border-radius: 14px; background: rgba(12, 15, 20, 0.92); color: #F2F4F7; display: flex; align-items: center; gap: 12px; opacity: 0; pointer-events: none; transition: opacity 0.2s; }
+.banner:empty { display: none; }
+.stage.show .banner { opacity: 1; }
+.over:not([hidden]) ~ .banner, .stage.paused .banner, .stage.listopen .banner, .stage.optsopen .banner, .stage.locked .banner { opacity: 0; }
 .banner .num { font-size: 18px; font-weight: 700; }
-.banner b { display: block; font-size: 14px; }
-.banner span span { font-size: 12px; color: #A3ADBB; }
+.banner .bi { min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.banner b { font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.banner .bl { font-size: 12px; color: #A3ADBB; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.banner .bbar { height: 3px; border-radius: 2px; background: rgba(242, 244, 247, 0.28); overflow: hidden; margin: 2px 0; min-width: 160px; }
+.banner .bbar > i { display: block; height: 100%; background: var(--acc); }
+.banner .bx { display: none; }
+.stage:fullscreen .banner .bx { display: block; }
+/* more options: picture size, sleep timer, screen lock. Always dark, it sits on the picture */
+.rb[hidden], .opts[hidden], .lock[hidden] { display: none; }
+.opts { position: absolute; right: 12px; top: 64px; z-index: 6; width: min(300px, calc(100% - 24px)); padding: 12px; border-radius: 16px; background: rgba(12, 15, 20, 0.97); color: #F2F4F7; display: flex; flex-direction: column; gap: 8px; box-shadow: 0 8px 28px rgba(0, 0, 0, 0.5); }
+.ol { display: flex; justify-content: space-between; font-size: 12px; color: #A3ADBB; margin-top: 2px; }
+.oseg { display: flex; gap: 4px; padding: 4px; border-radius: 26px; background: #252D3A; }
+.oseg button { flex: 1; height: 44px; border-radius: 22px; font-size: 13px; font-weight: 500; color: #F2F4F7; }
+.oseg button.on { background: #F2F4F7; color: #0C0F14; }
+.obtn { height: 44px; margin-top: 4px; border-radius: 22px; background: #252D3A; color: #F2F4F7; display: flex; align-items: center; justify-content: center; gap: 8px; font-size: 14px; font-weight: 500; }
+.obtn svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.lock { position: absolute; inset: 0; z-index: 30; display: flex; align-items: flex-end; justify-content: center; padding-bottom: 28px; touch-action: none; }
+.unlock { opacity: 0; pointer-events: none; transition: opacity 0.2s, background 0.8s linear, color 0.8s linear; }
+.lock.peek .unlock { opacity: 1; pointer-events: auto; }
+.unlock.holding { background: var(--acc); color: #0C0F14; }
+.stage.locked .hud { opacity: 0; pointer-events: none; }
+@media (max-width: 430px) {
+  .hud { left: 8px; right: 8px; gap: 6px; }
+  .hud .rb.wide { padding: 0 12px 0 8px; }
+}
+@media (max-width: 380px) {
+  .hud [data-list] .lbl { display: none; }
+  .hud [data-list] { padding: 0; }
+}
 .scrim { position: fixed; inset: 0; z-index: 19; }
 .chlist { position: fixed; left: 0; top: 0; bottom: 0; z-index: 20; width: min(340px, 88vw); display: flex; flex-direction: column; background: rgba(12, 15, 20, 0.95); color: #F2F4F7; transform: translateX(-102%); transition: transform 0.25s ease; visibility: hidden; }
 .chlist.open { transform: none; visibility: visible; }
@@ -238,6 +266,7 @@ a.next { color: inherit; }
   .content.watching { display: grid; grid-template-columns: minmax(0, 1.7fr) minmax(300px, 1fr); align-items: start; }
   .content.watching main { height: 100%; }
   .player.full .stage { max-height: 100dvh; }
+  .banner .bx { display: block; }
   .pin { left: 24px; top: 72px; gap: 6px; }
   .pch, .ptime { font-size: 13px; line-height: 18px; }
   .pt { font-size: 24px; line-height: 29px; }

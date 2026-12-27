@@ -64,7 +64,19 @@ Added in 0.6.0: the TVs come first.
   also kept by the server, because a locked phone cannot be trusted to keep time.
   The page says why a stream stopped.
 
-Not built yet: reminders.
+Added in 0.7.0: player extras.
+
+- A More button on the player opens picture size (Fit, Fill, Stretch), a sleep
+  timer (15, 30, 60, 90 minutes) and a screen lock (tap, then hold the button for
+  a second to unlock).
+- A last-channel button swaps back to the channel watched before this one.
+- The channel pop-up is now a now-and-next strip, shown with the controls. In
+  full screen and on wide screens it also shows the end time and what is next.
+- The app notes what each channel carries (picture, sound tracks, subtitle
+  tracks) every time one is played, in `/data/tracks.json`. Read it at
+  `/api/tracks`. This is what reaches the app after Dispatcharr.
+
+Not built yet: sound track choice, subtitles, reminders.
 
 ## Files
 

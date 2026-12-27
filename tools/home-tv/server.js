@@ -31,6 +31,8 @@
                        Dispatcharr's log and status and to stop this app's own stream
      AWAY_SECONDS      a stream paused with the page out of sight (phone locked, or
                        another app in front) is stopped after this long, default 60
+     TRACKS_FILE       where the notes on each channel's sound and subtitle tracks are
+                       kept, default /data/tracks.json
      TMDB_KEY          optional. A TMDB API key (v3) or read access token (v4).
                        With it, programme pages gain cast, artwork and episodes
      CACHE_FILE        where TMDB answers are kept, default /data/tmdb-cache.json
@@ -57,7 +59,7 @@ const os = require('os');
 const crypto = require('crypto');
 const { spawn } = require('child_process');
 
-const VERSION = '0.6.0';
+const VERSION = '0.7.0';
 const DISPATCHARR = (process.env.DISPATCHARR_URL || 'http://192.168.1.29:9191').replace(/\/$/, '');
 const PORT = parseInt(process.env.PORT || '8412', 10);
 const REFRESH_MS = parseInt(process.env.REFRESH_MINUTES || '30', 10) * 60000;
@@ -79,6 +81,7 @@ const TMDB = (process.env.TMDB_URL || 'https://api.themoviedb.org/3').replace(/\
 const TMDB_IMG = process.env.TMDB_IMG || 'https://image.tmdb.org/t/p/';
 const CACHE_FILE = process.env.CACHE_FILE || '/data/tmdb-cache.json';
 const TMDB_TTL_MS = 7 * 86400000;
+const TRACKS_FILE = process.env.TRACKS_FILE || '/data/tracks.json';
 
 const state = { channels: [], byId: new Map(), guide: new Map(), programmes: 0,
   refreshedAt: null, error: null, horizon: null };
@@ -86,6 +89,8 @@ const sessions = new Map();   // channel id -> session
 const logos = new Map();      // channel id -> {type, body}
 const titles = new Map();     // normalised title -> [{c: channel, p: programme}]
 const tmdbCache = new Map();  // lookup key -> {at, body}
+const tracks = new Map();     // channel id -> what the stream carried the last time it was played
+let tracksDirty = false;
 const tmdbState = { ok: null, error: TMDB_KEY ? null : 'key not set', dirty: false };
 
 function log() { console.log(new Date().toISOString(), ...arguments); }
@@ -369,6 +374,35 @@ const chanProfile = new Map();  // channel id -> the Dispatcharr connection prof
 const cool = { until: 0, profiles: new Set() };
 const chUuid = (ch) => (/\/stream\/([0-9a-f-]{36})/i.exec(ch.url) || [])[1] || '';
 
+// What a stream carries: picture, sound tracks, subtitle tracks. Read from ffmpeg's own
+// description of its input whenever a channel is played, so it costs no extra connection.
+// It is what reaches this app after Dispatcharr, which may pass on fewer tracks than the provider sends.
+function parseTracks(text) {
+  const out = { video: null, audio: [], subs: [] };
+  let inInput = false;
+  for (const line of text.split('\n')) {
+    if (/^Input #0/.test(line)) { inInput = true; continue; }
+    if (/^(Output #0|Stream mapping:)/.test(line)) break;
+    if (!inInput) continue;
+    const m = /^\s*Stream #0:\d+(?:\[[^\]]*\])?(?:\((\w+)\))?: (Video|Audio|Subtitle): ([\w-]+)(.*)$/.exec(line);
+    if (!m) continue;
+    const lang = m[1] || '', codec = m[3], rest = m[4];
+    if (m[2] === 'Video' && !out.video) out.video = { codec, size: (/(\d{3,4}x\d{3,4})/.exec(rest) || [])[1] || '' };
+    else if (m[2] === 'Audio') out.audio.push({ lang, codec, ch: (/(mono|stereo|5\.1|7\.1|\d+ channels)/.exec(rest) || [])[1] || '',
+      note: /visual impaired|descriptions/.test(rest) ? 'audio description' : /hearing impaired/.test(rest) ? 'hearing impaired' : '' });
+    else if (m[2] === 'Subtitle') out.subs.push({ lang, codec });
+  }
+  return out.video || out.audio.length ? out : null;
+}
+function loadTracks() {
+  try { for (const [k, v] of JSON.parse(fs.readFileSync(TRACKS_FILE, 'utf8'))) tracks.set(k, v); log('track notes loaded:', tracks.size); } catch (e) { /* none yet */ }
+}
+setInterval(() => {
+  if (!tracksDirty) return;
+  tracksDirty = false;
+  fs.writeFile(TRACKS_FILE, JSON.stringify([...tracks]), (err) => { if (err) log('track notes not saved:', err.code || err.message); });
+}, 30000).unref();
+
 function endSession(sess, why) {
   if (sessions.get(sess.ch) === sess) sessions.delete(sess.ch);
   for (const c of sess.viewers.keys()) ended.set(c, { why, at: Date.now(), ch: sess.ch });
@@ -430,7 +464,7 @@ function startSession(ch) {
     const r = await openUpstream(ch.url, sess);
     if (sessions.get(ch.id) !== sess) { if (r.up) r.up.destroy(); return { error: 'unavailable', detail: 'stopped before it started' }; }
     if (r.error) return r;
-    const args = ['-hide_banner', '-loglevel', 'warning', '-fflags', '+genpts+discardcorrupt',
+    const args = ['-hide_banner', '-loglevel', 'info', '-nostats', '-fflags', '+genpts+discardcorrupt',
       '-i', 'pipe:0', '-map', '0:v:0', '-map', '0:a:0?', '-c:v', 'copy',
       '-c:a', 'aac', '-ac', '2', '-b:a', '160k',
       '-f', 'hls', '-hls_time', '2', '-hls_list_size', '8',
@@ -438,7 +472,20 @@ function startSession(ch) {
       '-hls_segment_type', 'fmp4', '-hls_fmp4_init_filename', 'init.mp4',
       '-hls_segment_filename', path.join(dir, 's%05d.m4s'), path.join(dir, 'index.m3u8')];
     const proc = sess.proc = spawn(FFMPEG, args, { stdio: ['pipe', 'ignore', 'pipe'] });
-    proc.stderr.on('data', (b) => { sess.lastErr = (sess.lastErr + b).slice(-400); });
+    let head = '';
+    proc.stderr.on('data', (b) => {
+      const text = String(b);
+      if (head !== null) {   // the opening lines describe the input: note what the channel carries
+        head += text;
+        if (/\n(Output #0|Stream mapping:)/.test(head) || head.length > 20000) {
+          const t = parseTracks(head); head = null;
+          if (t) { t.at = Date.now(); tracks.set(ch.id, t); tracksDirty = true; }
+        }
+      }
+      // keep the last real message for error reports; skip the routine chatter
+      const keep = text.split('\n').filter((l) => l.trim() && !/Opening '|^\s*(Stream|Input|Output|Metadata|Duration|Program|encoder|service_|variant_|major_brand|minor_version|compatible_brands|Press \[q\])|^\[(hls|mp4|aac) @/.test(l)).join('\n');
+      if (keep) sess.lastErr = (sess.lastErr + '\n' + keep).slice(-400);
+    });
     proc.stdin.on('error', () => {});   // ffmpeg has gone; the exit handler deals with it
     proc.on('error', (e) => { sess.exited = true; sess.lastErr = String(e.message); });
     proc.on('exit', () => { sess.exited = true; if (sessions.get(ch.id) === sess) endSession(sess, 'source ended'); });
@@ -613,7 +660,9 @@ async function handle(req, res) {
       playing: sessions.size, error: state.error,
       tmdb: !TMDB_KEY ? 'key not set' : tmdbState.ok ? 'connected' : tmdbState.error || 'not checked yet',
       tv_priority: !tv.on ? 'off: ' + tv.error : tv.error ? 'error: ' + tv.error : tv.cursor ? 'on' : 'starting',
-      tv_given: tv.yields, tv_last: tv.last });
+      tv_given: tv.yields, tv_last: tv.last,
+      channels_noted: tracks.size, with_subtitles: [...tracks.values()].filter((t) => t.subs.length).length,
+      with_two_sound_tracks: [...tracks.values()].filter((t) => t.audio.length > 1).length });
   }
 
   if (p === '/api/channels') {
@@ -720,6 +769,11 @@ async function handle(req, res) {
     return json(res, 200, { ok: !!v });
   }
 
+  // What each channel carried when it was last played here: sound and subtitle tracks.
+  if (p === '/api/tracks') {
+    return json(res, 200, { channels: [...tracks].map(([id, t]) => { const c = state.byId.get(id); return c && { num: c.num, name: c.name, group: c.group, at: t.at, video: t.video, audio: t.audio, subs: t.subs }; }).filter(Boolean).sort((a, b) => (a.num || 0) - (b.num || 0)) });
+  }
+
   // Why did my stream stop? Also: is it still there?
   if (p === '/api/why') {
     const sid = url.searchParams.get('s'), client = url.searchParams.get('c');
@@ -763,6 +817,7 @@ async function handle(req, res) {
 fs.rmSync(WORK, { recursive: true, force: true });
 fs.mkdirSync(WORK, { recursive: true });
 loadCache();
+loadTracks();
 if (TMDB_KEY) tmdbGet('/configuration').then(() => log('TMDB:', tmdbState.ok ? 'connected' : tmdbState.error));
 refresh();
 setInterval(refresh, REFRESH_MS).unref();
