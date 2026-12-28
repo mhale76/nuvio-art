@@ -52,7 +52,7 @@ window.htvPic = function (u, logoId, esc) {
     { id: 'lime', label: 'Lime', hex: '#C6F24E', dark: '#4F6B00' }
   ];
 
-  const S = { channels: [], now: Date.now(), loaded: false, error: '', group: store.get('group', ''),
+  const S = { channels: [], all: [], sub: '', now: Date.now(), loaded: false, error: '', group: store.get('group', ''),
     favs: store.get('favs', []), last: store.get('last', ''), play: null };
   let cid = store.get('cid', '');
   if (!cid) { cid = Math.random().toString(36).slice(2, 12); store.set('cid', cid); }
@@ -88,12 +88,19 @@ window.htvPic = function (u, logoId, esc) {
   async function loadChannels() {
     try {
       const j = await api('/api/channels');
-      S.channels = j.channels; S.now = j.now; S.loaded = true; S.error = '';
+      S.all = j.channels; applyHide(); S.now = j.now; S.loaded = true; S.error = '';
     } catch (e) { S.error = 'The channel list could not be loaded. Is the Home TV app running on the NAS?'; }
   }
-  const byId = (id) => S.channels.find((c) => c.id === id);
+  // Event channels with nothing on them are left out of every list unless Settings says to show them.
+  // S.all is everything, S.channels is what the lists use.
+  const hideEmpty = () => store.get('hideempty', '1') !== '0';
+  function applyHide() { S.channels = hideEmpty() ? S.all.filter((c) => !c.empty) : S.all; }
+  const byId = (id) => S.all.find((c) => c.id === id);
   const groups = () => [...new Set(S.channels.map((c) => c.group).filter(Boolean))];
-  const shown = () => (S.group ? S.channels.filter((c) => c.group === S.group) : S.channels);
+  // the competitions inside a group (Live Sport), and the one picked, if it is still there
+  const subsOf = (g) => (g ? [...new Set(S.channels.filter((c) => c.group === g && c.sub).map((c) => c.sub))] : []);
+  const curSub = () => (S.sub && subsOf(S.group).includes(S.sub) ? S.sub : '');
+  const shown = () => { const sub = curSub(); return S.group ? S.channels.filter((c) => c.group === S.group && (!sub || c.sub === sub)) : S.channels; };
   const isFav = (id) => S.favs.includes(id);
   function toggleFav(id) {
     S.favs = isFav(id) ? S.favs.filter((x) => x !== id) : S.favs.concat(id);
@@ -103,12 +110,25 @@ window.htvPic = function (u, logoId, esc) {
   // ---------- shared pieces ----------
   function chips() {
     const all = '<button class="chip' + (S.group ? '' : ' on') + '" data-group="">All</button>';
-    return '<div class="chips">' + all + groups().map((g) =>
+    let h = '<div class="chips">' + all + groups().map((g) =>
       '<button class="chip' + (S.group === g ? ' on' : '') + '" data-group="' + esc(g) + '">' + esc(g) + '</button>').join('') + '</div>';
+    const subs = subsOf(S.group), sub = curSub();
+    if (subs.length > 1) h += '<div class="subs" role="group" aria-label="Competitions">' + '<button class="chip' + (sub ? '' : ' on') + '" data-sub="" aria-pressed="' + !sub + '">All</button>' +
+      subs.map((x) => '<button class="chip' + (sub === x ? ' on' : '') + '" data-sub="' + esc(x) + '" aria-pressed="' + (sub === x) + '">' + esc(x) + '</button>').join('') + '</div>';
+    // how many empty event channels this view has, and the way to show or hide them
+    const pool = S.all.filter((c) => (!S.group || c.group === S.group) && (!sub || c.sub === sub)), empties = pool.filter((c) => c.empty).length;
+    if (empties) {
+      const ev = S.group && pool.every((c) => c.sub);     // an events group: count what is on
+      h += '<div class="hidline">' + (hideEmpty()
+        ? '<span>' + (ev ? (pool.length - empties) + ' with events' : empties + ' empty event channel' + (empties === 1 ? '' : 's') + ' hidden') + '</span><button data-empties="0">Show all' + (ev ? ' ' + pool.length : '') + '</button>'
+        : '<span>' + (ev ? pool.length + ' channels' : empties + ' empty event channel' + (empties === 1 ? '' : 's') + ' shown') + '</span><button data-empties="1">Hide ' + (ev ? empties + ' empty' : 'them') + '</button>') + '</div>';
+    }
+    return h;
   }
   // The row of groups keeps its sideways place when the page is redrawn (choosing a group, Earlier
   // and Later, the minute refresh). It goes back to the start when a button on the menu bar is pressed.
-  function putChips() { const el = view.querySelector('.chips:not(.dseasons)'); if (el && S.chipX) el.scrollLeft = S.chipX; }
+  function putChips() { const el = view.querySelector('.chips:not(.dseasons)'); if (el && S.chipX) el.scrollLeft = S.chipX;
+    const sb = view.querySelector('.subs'); if (sb && S.subX) sb.scrollLeft = S.subX; }
   function row(c) {
     const p = c.now;
     return '<a class="row" href="#/watch/' + c.id + '"><span class="num">' + esc(c.num == null ? '' : c.num) + '</span>' +
@@ -825,7 +845,10 @@ window.htvPic = function (u, logoId, esc) {
       [['discover', 'Discover'], ['classic', 'Channel list']].map((t) => '<button data-hs="' + t[0] + '" aria-pressed="' + (homeStyle() === t[0]) + '" class="' + (homeStyle() === t[0] ? 'on' : '') + '">' + t[1] + '</button>').join('') + '</div>' +
       '<div class="mu" style="font-size:13px;margin:16px 0 8px">Big screen layout</div><div class="seg" role="group" aria-label="Big screen layout">' +
       [['auto', 'Auto'], ['on', 'On'], ['off', 'Off']].map((t) => '<button data-tvm="' + t[0] + '" aria-pressed="' + (tvMode() === t[0]) + '" class="' + (tvMode() === t[0] ? 'on' : '') + '">' + t[1] + '</button>').join('') + '</div>' +
-      '<div class="mu" style="font-size:12px;margin-top:8px">Auto uses the big screen layout on TVs only. On opens it on this device, for use with a remote or the arrow keys.</div></div>' +
+      '<div class="mu" style="font-size:12px;margin-top:8px">Auto uses the big screen layout on TVs only. On opens it on this device, for use with a remote or the arrow keys.</div>' +
+      '<div class="mu" style="font-size:13px;margin:16px 0 8px">Empty event channels</div><div class="seg" role="group" aria-label="Empty event channels">' +
+      [['1', 'Hide'], ['0', 'Show']].map((t) => '<button data-he="' + t[0] + '" aria-pressed="' + ((hideEmpty() ? '1' : '0') === t[0]) + '" class="' + ((hideEmpty() ? '1' : '0') === t[0] ? 'on' : '') + '">' + t[1] + '</button>').join('') + '</div>' +
+      '<div class="mu" style="font-size:12px;margin-top:8px">Live Sport channels with no event on them, going by their name.</div></div>' +
       '<div class="sec"><h2>About</h2></div><div class="card" id="about"><div class="kv"><span>Home TV</span><span class="mu">checking</span></div></div></div>';
     view.innerHTML = h;
     try {
@@ -870,7 +893,7 @@ window.htvPic = function (u, logoId, esc) {
       ev.preventDefault(); return;
     }
     if (W.opts && !ev.target.closest('#opts,[data-more]')) setOpts(false);   // a tap anywhere else closes the options
-    const t = ev.target.closest('[data-back],[data-leave],[data-prev],[data-more],[data-fit],[data-sleep],[data-lock],[data-dfav],[data-season],[data-ep],[data-list],[data-listclose],[data-tune],[data-lg],[data-group],[data-shift],[data-ch],[data-close],[data-retry],[data-stopwait],[data-tap],[data-fav],[data-full],[data-hs],[data-tvm],[data-day],[data-th],[data-accent],[data-ask],[data-verdict],[data-askclose],[data-paste],[data-savelink]');
+    const t = ev.target.closest('[data-back],[data-leave],[data-prev],[data-more],[data-fit],[data-sleep],[data-lock],[data-dfav],[data-season],[data-ep],[data-list],[data-listclose],[data-tune],[data-lg],[data-group],[data-sub],[data-empties],[data-he],[data-shift],[data-ch],[data-close],[data-retry],[data-stopwait],[data-tap],[data-fav],[data-full],[data-hs],[data-tvm],[data-day],[data-th],[data-accent],[data-ask],[data-verdict],[data-askclose],[data-paste],[data-savelink]');
     if (!t) return;
     const d = t.dataset;
     if ('back' in d) { if (history.length > 1) history.back(); else location.hash = '#/guide'; }
@@ -891,7 +914,10 @@ window.htvPic = function (u, logoId, esc) {
     else if ('listclose' in d) setList(false);
     else if ('tune' in d) { setList(false); go(d.tune); }
     else if ('lg' in d) { W.group = d.lg; renderList(); }
-    else if ('group' in d) { S.group = d.group; store.set('group', S.group); route(); }
+    else if ('group' in d) { S.group = d.group; store.set('group', S.group); S.sub = ''; S.subX = 0; route(); }
+    else if ('sub' in d) { S.sub = d.sub; route(); }
+    else if ('empties' in d) { store.set('hideempty', d.empties); applyHide(); route(); }
+    else if ('he' in d) { store.set('hideempty', d.he); applyHide(); settings(); }
     else if ('shift' in d) { G.start = +d.shift ? Math.max(G.start + d.shift * 3600000, G.from ? Math.floor(G.from / 1800000) * 1800000 : 0) : 0; guide(); }
     else if ('day' in d) { const day = +d.day; G.start = day === dayStart(Date.now()) ? 0 : Math.max(day + (G.start - dayStart(G.start)), G.from ? Math.floor(G.from / 1800000) * 1800000 : 0); guide(); }
     else if ('ch' in d) pick(d.ch, +d.s);
@@ -924,6 +950,7 @@ window.htvPic = function (u, logoId, esc) {
   view.addEventListener('scroll', (ev) => {
     const el = ev.target;
     if (el.classList && el.classList.contains('chips') && !el.classList.contains('dseasons')) S.chipX = el.scrollLeft;
+    else if (el.classList && el.classList.contains('subs')) S.subX = el.scrollLeft;
     else if (el.dataset && el.dataset.nrow) { H.x[el.dataset.nrow] = el.scrollLeft; H.moved = Date.now(); }
     else if (el === view && S.page === 'home' && view.querySelector('.nhp')) { H.y = view.scrollTop; H.moved = Date.now(); }
   }, true);
@@ -980,7 +1007,7 @@ window.htvPic = function (u, logoId, esc) {
   const MENU = [{ id: 'home', label: 'Home' }, { id: 'live', label: 'Live TV' }, { id: 'guide', label: 'Guide' }, { id: 'search', label: 'Search' }];
   const PPM = 8, GW = 1500, ROWH = 88, GHOURS = 12;   // the guide: px per minute, width of the visible part, row height, hours loaded
   const PLAY = '<svg aria-hidden="true" viewBox="0 0 24 24" fill="currentColor"><path d="M7 4l13 8-13 8z"/></svg>';
-  const T = { page: 'home', home: null, chans: [], byId: new Map(), off: 0, group: null, y: 0, play: null, backEl: null, zap: [], stripT: 0, depth: 0,
+  const T = { page: 'home', home: null, chans: [], all: [], sub: '', byId: new Map(), off: 0, group: null, y: 0, play: null, backEl: null, zap: [], stripT: 0, depth: 0,
     g: { group: null, rows: null, start: 0, end: 0, total: 0, gs: 0, gy: 0, at: 0, busy: null, error: false },
     q: { s: '', res: null, seq: 0, timer: 0 } };
 
@@ -1045,14 +1072,31 @@ window.htvPic = function (u, logoId, esc) {
     s += row('catch', 'Catch up', h.catchup.map((x, i) => card({ key: 'catch:' + x.url, data: 'data-open="' + esc(x.url) + '"', img: x.img, tag: x.name, title: x.t, sub: 'Opens ' + x.name }, i + 2)));
     scroll.innerHTML = s;
   }
+  // Empty event channels are left out unless asked for (the same switch as the phone pages). T.all is
+  // everything, T.chans is what the pages list. Inside a group that has competitions, one can be picked.
+  const tvHide = () => ls.get('hideempty', '1') !== '0';
+  function tvApplyHide() { T.chans = tvHide() ? T.all.filter((c) => !c.empty) : T.all; }
+  const tvSubs = (g) => (g ? [...new Set(T.chans.filter((c) => c.group === g && c.sub).map((c) => c.sub))] : []);
+  const tvSub = (g) => (T.sub && tvSubs(g).includes(T.sub) ? T.sub : '');
+  const tvIn = (c, g) => { const sub = tvSub(g); return (!g || c.group === g) && (!sub || c.sub === sub); };
+  // the second line under the groups: competitions, then the way to show or hide the empty ones
+  function subRow(g) {
+    const subs = tvSubs(g), sub = tvSub(g), pool = T.all.filter((c) => (!g || c.group === g) && (!sub || c.sub === sub)), empties = pool.filter((c) => c.empty).length;
+    let h = '';
+    if (subs.length > 1) h += '<button class="f tvchip tvcomp' + (sub ? '' : ' on') + '" data-k="sub:" data-sub="">All</button>' +
+      subs.map((x) => '<button class="f tvchip tvcomp' + (sub === x ? ' on' : '') + '" data-k="sub:' + esc(x) + '" data-sub="' + esc(x) + '">' + esc(x) + '</button>').join('');
+    if (empties) h += '<button class="f tvchip tvtog" data-k="empties" data-empties="' + (tvHide() ? '0' : '1') + '">' +
+      (tvHide() ? 'Show all ' + pool.length + ' (' + empties + ' empty)' : 'Hide ' + empties + ' empty') + '</button>';
+    return h ? '<div class="tvchiprow tvsubrow">' + h + '</div>' : '';
+  }
   function live() {
     const groups = [...new Set(T.chans.map((c) => c.group).filter(Boolean))];
     if (T.group === null) T.group = groups[0] || '';
-    const list = T.group ? T.chans.filter((c) => c.group === T.group) : T.chans;
+    const list = T.chans.filter((c) => tvIn(c, T.group));
     T.liveList = list.map((c) => c.id);
     scroll.innerHTML = '<div class="tvpage"><h1>Live TV</h1><div class="tvchiprow">' +
       groups.map((g) => '<button class="f tvchip' + (T.group === g ? ' on' : '') + '" data-k="group:' + esc(g) + '" data-group="' + esc(g) + '">' + esc(g) + '</button>').join('') +
-      '<button class="f tvchip' + (T.group ? '' : ' on') + '" data-k="group:" data-group="">All channels</button></div>' +
+      '<button class="f tvchip' + (T.group ? '' : ' on') + '" data-k="group:" data-group="">All channels</button></div>' + subRow(T.group) +
       '<div class="tvgrid">' + list.map((c, i) => chCard(c, i, 'live')).join('') + '</div></div>';
   }
   // ----- the guide: one group at a time, twelve hours from the last half hour
@@ -1067,7 +1111,7 @@ window.htvPic = function (u, logoId, esc) {
     try {
       const j = await api('/api/guide?start=' + start + '&hours=' + GHOURS + '&group=' + encodeURIComponent(group));
       const by = new Map(j.channels.map((x) => [x.id, x.progs]));
-      G.rows = T.chans.filter((c) => c.group === group).map((c) => ({ c, progs: by.get(c.id) || [] }));
+      G.rows = T.all.filter((c) => c.group === group).map((c) => ({ c, progs: by.get(c.id) || [] }));   // the whole group; guideRows() picks what is drawn
       G.start = j.start; G.end = j.end; G.total = Math.round((j.end - j.start) / 60000 * PPM); G.error = false;
       if (G.group !== group) { G.gs = 0; G.gy = 0; G.at = now(); }
     } catch (e) { if (G.group !== group) G.rows = []; G.error = true; }
@@ -1079,6 +1123,7 @@ window.htvPic = function (u, logoId, esc) {
       const r = scroll.querySelector('.tvgrow'); const t = r && guideAt(r); if (t) focus(t);
     }
   }
+  const guideRows = () => { const G = T.g, hide = tvHide(); return (G.rows || []).filter((r) => tvIn(r.c, G.group) && !(hide && r.c.empty)); };
   // the programme in a row that covers the time being looked at
   function guideAt(r) {
     const at = T.g.at, ps = [...r.querySelectorAll('.tvgp')];
@@ -1087,7 +1132,7 @@ window.htvPic = function (u, logoId, esc) {
   function guide() {
     const groups = groupsOf(), G = T.g, group = groups.includes(T.group) ? T.group : groups[0] || '';
     let h = '<div class="tvpage tvgpage"><div class="tvghead"><h1>Guide</h1><div class="tvginfo" id="tvginfo"></div></div><div class="tvchiprow">' +
-      groups.map((g) => '<button class="f tvchip' + (group === g ? ' on' : '') + '" data-k="group:' + esc(g) + '" data-group="' + esc(g) + '">' + esc(g) + '</button>').join('') + '</div>';
+      groups.map((g) => '<button class="f tvchip' + (group === g ? ' on' : '') + '" data-k="group:' + esc(g) + '" data-group="' + esc(g) + '">' + esc(g) + '</button>').join('') + '</div>' + subRow(group);
     if (G.group !== group || !G.rows) {
       scroll.innerHTML = h + '<p class="tvmu">' + (T.chans.length ? 'Loading the guide' : 'Loading') + '</p></div>';
       if (T.chans.length) loadGuide(group);
@@ -1097,7 +1142,7 @@ window.htvPic = function (u, logoId, esc) {
     const t0 = G.start, x = (t) => Math.round((t - t0) / 60000 * PPM), n = now();
     let ticks = '';
     for (let t = t0; t < G.end; t += 1800000) ticks += '<span class="tvgtick" style="left:' + x(t) + 'px">' + hm(t) + '</span>';
-    const rows = G.rows.map((r) => '<div class="tvgrow"><button class="f tvgch" data-k="gch:' + esc(r.c.id) + '" data-play="' + esc(r.c.id) + '"><b>' + esc(r.c.num == null ? '' : r.c.num) + '</b><span>' + esc(r.c.name) + '</span></button>' +
+    const rows = guideRows().map((r) => '<div class="tvgrow"><button class="f tvgch" data-k="gch:' + esc(r.c.id) + '" data-play="' + esc(r.c.id) + '"><b>' + esc(r.c.num == null ? '' : r.c.num) + '</b><span>' + esc(r.c.name) + '</span></button>' +
       '<div class="tvgline"><div class="tvgx" style="width:' + G.total + 'px">' + r.progs.map((p) => {
         const l = x(Math.max(p.s, t0)), w = Math.max(24, x(Math.min(p.e, G.end)) - l - 4);
         return '<button class="f tvgp" data-k="gp:' + esc(r.c.id) + ':' + p.s + '" data-more="' + esc(r.c.id) + '" data-s="' + p.s + '" data-e="' + p.e + '" data-x="' + l + '" data-w="' + w + '"' + (p.s <= n && p.e > n ? ' data-live' : '') +
@@ -1152,7 +1197,7 @@ window.htvPic = function (u, logoId, esc) {
       return t || null;
     }
     const r2 = dir === 'up' ? row.previousElementSibling : row.nextElementSibling;
-    if (!r2) return dir === 'up' ? scroll.querySelector('.tvchip.on') || undefined : null;
+    if (!r2) return dir === 'up' ? [...scroll.querySelectorAll('.tvchip.on')].pop() || undefined : null;   // the line of chips nearest the grid
     return isP ? guideAt(r2) : r2.querySelector('.tvgch');
   }
 
@@ -1317,7 +1362,7 @@ window.htvPic = function (u, logoId, esc) {
   }
   async function play(id, from, again) {
     const c = T.byId.get(id); if (!c) return;
-    if (!again && !T.play) { if (panel.hidden) push(); T.backEl = from; T.backKey = from && from.dataset.k; T.zap = from && from.closest('.tvgbody') && T.g.rows ? T.g.rows.map((r) => r.c.id) : from && from.closest('.tvgrid') && T.page === 'live' ? T.liveList : T.chans.map((x) => x.id); }
+    if (!again && !T.play) { if (panel.hidden) push(); T.backEl = from; T.backKey = from && from.dataset.k; T.zap = from && from.closest('.tvgbody') && T.g.rows ? guideRows().map((r) => r.c.id) : from && from.closest('.tvgrid') && T.page === 'live' ? T.liveList : T.chans.map((x) => x.id); }
     stopPlay();
     const me = T.play = { id, session: '', hls: null, timer: 0 };
     panel.hidden = true; panel.innerHTML = ''; player.hidden = false;
@@ -1376,7 +1421,7 @@ window.htvPic = function (u, logoId, esc) {
   });
   stage.addEventListener('click', (ev) => {
     if (T.play && !ev.target.closest('[data-play]')) { const c = T.byId.get(T.play.id); if (c) strip(c); return; }
-    const t = ev.target.closest('[data-page],[data-play],[data-more],[data-open],[data-group],[data-close],[data-exit]');
+    const t = ev.target.closest('[data-page],[data-play],[data-more],[data-open],[data-group],[data-sub],[data-empties],[data-close],[data-exit]');
     if (!t) return;
     const d = t.dataset;
     if ('exit' in d) {   // two presses, so it cannot happen by accident. Settings > Big screen layout brings it back
@@ -1392,7 +1437,9 @@ window.htvPic = function (u, logoId, esc) {
     else if ('play' in d) play(d.play, panel.hidden ? t : T.backEl);
     else if ('more' in d) more(d.more, +d.s, t);
     else if ('open' in d) window.open(d.open, '_blank', 'noopener');
-    else if ('group' in d) { T.group = d.group; draw(false); const g = [...scroll.querySelectorAll('.tvchip')].find((e) => e.dataset.group === T.group); if (g) focus(g); }
+    else if ('sub' in d) { T.sub = d.sub; T.g.gy = 0; draw(false); const g = [...scroll.querySelectorAll('.tvcomp')].find((e) => e.dataset.sub === T.sub); if (g) focus(g); }
+    else if ('empties' in d) { ls.set('hideempty', d.empties); tvApplyHide(); T.g.gy = 0; draw(false); const g = scroll.querySelector('.tvtog') || scroll.querySelector('.tvchip.on'); if (g) focus(g); }
+    else if ('group' in d) { T.sub = ''; T.group = d.group; draw(false); const g = [...scroll.querySelectorAll('.tvchip')].find((e) => e.dataset.group === T.group); if (g) focus(g); }
     else if ('close' in d) back();
   });
   window.addEventListener('pagehide', stopPlay);
@@ -1402,8 +1449,8 @@ window.htvPic = function (u, logoId, esc) {
     try {
       const [h, c] = await Promise.all([api('/api/tv/home'), api('/api/channels')]);
       T.off = h.now - Date.now(); T.home = h; T.error = false;
-      T.chans = c.channels;
-      T.byId = new Map(T.chans.map((x) => [x.id, x]));
+      T.all = c.channels; tvApplyHide();
+      T.byId = new Map(T.all.map((x) => [x.id, x]));
     } catch (e) { T.error = true; }
     if (first || (panel.hidden && !T.play && T.page !== 'search')) draw(!first);   // a redraw would take the keyboard away from the search box
   }

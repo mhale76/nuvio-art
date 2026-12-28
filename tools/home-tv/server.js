@@ -64,7 +64,7 @@ const os = require('os');
 const crypto = require('crypto');
 const { spawn } = require('child_process');
 
-const VERSION = '0.18.3';
+const VERSION = '0.19.0';
 const DISPATCHARR = (process.env.DISPATCHARR_URL || 'http://192.168.1.29:9191').replace(/\/$/, '');
 const PORT = parseInt(process.env.PORT || '8412', 10);
 const REFRESH_MS = parseInt(process.env.REFRESH_MINUTES || '30', 10) * 60000;
@@ -156,7 +156,7 @@ function parseM3U(text) {
       const id = m ? m[1].toLowerCase() : crypto.createHash('sha1').update(line).digest('hex').slice(0, 16);
       out.push({ id, url: line, name: cur.attrs['tvg-name'] || cur.name,
         num: parseFloat(cur.attrs['tvg-chno']) || null, tvg: cur.attrs['tvg-id'] || '',
-        group: groupName(cur.attrs['group-title'] || ''), logo: cur.attrs['tvg-logo'] || '' });
+        group: groupName(cur.attrs['group-title'] || ''), raw: cur.attrs['group-title'] || '', logo: cur.attrs['tvg-logo'] || '' });
       cur = null;
     }
   }
@@ -285,8 +285,9 @@ async function refresh() {
       const inP = got.get(c.id);
       if (!inP.includes(live)) continue;
       const event = typeof c.num === 'number' && c.num >= LIVE_RANGE[0] && c.num <= LIVE_RANGE[1];
-      if (inP.length === 1 || event) c.group = LIVE_GROUP;
+      if (inP.length === 1 || event) { c.group = LIVE_GROUP; c.sub = subName(c.raw); c.empty = emptySlot(c.name); }
     }
+    for (const c of channels) if (c.group === 'Live Sport' && c.sub === undefined) { c.sub = subName(c.raw); c.empty = emptySlot(c.name); }   // folded by its name alone
     if (PROFILES.length > 1) { const n = (c) => (typeof c.num === 'number' ? c.num : 1e9); channels.sort((a, b) => n(a) - n(b)); }
     if (!channels.length) throw new Error('playlist came back empty');
     const g = parseEPG(epg);
@@ -318,6 +319,22 @@ async function refresh() {
 // Group names as this app shows them. The provider's event channels arrive in groups named after
 // whatever is on ("Live: Motorsport"): here they are one group, "Live Sport". Dispatcharr and TiviMate keep their own names.
 function groupName(g) { return /^Live\s*:/i.test(g) ? 'Live Sport' : g; }
+// Inside Live Sport: the competition, from the provider's group name ("UK| EPL PREMIER LEAGUE PPV" -> "EPL").
+const KEEP_CAPS = new Set(['EPL', 'UEFA', 'NFL', 'NBA', 'NHL', 'MLB', 'UFC', 'WWE', 'MXGP', 'F1', 'US', 'UK']);
+function subName(raw) {
+  const us = /^US\s*[|:]/i.test(raw);
+  let g = String(raw || '').replace(/^[A-Za-z]{2,3}\s*[|:]\s*/, '').replace(/^Live\s*:\s*/i, '').replace(/\bPPV\b/gi, ' ').replace(/\s+/g, ' ').trim();
+  if (/\bEPL\b/i.test(g)) return 'EPL';
+  if (/^(live )?football$/i.test(g)) return 'Football';
+  if (/^events?$/i.test(g)) return us ? 'US events' : 'Events';
+  return g.split(' ').map((w) => (KEEP_CAPS.has(w.toUpperCase()) ? w.toUpperCase() : w.charAt(0).toUpperCase() + w.slice(1).toLowerCase())).join(' ');
+}
+// An event channel with nothing on it, going by its name: "NO EVENT", a slot name that stops at its
+// separator ("Live Football 18:", "UEFA | 37 -"), a numbered placeholder ("| Event 19"), or a "#### ... ####" heading.
+function emptySlot(name) {
+  const n = String(name || '').trim();
+  return /\bNO EVENT\b/i.test(n) || /[:\-\u2013|]\s*$/.test(n) || /\|\s*Event\s*\d+\s*$/i.test(n) || /^#+.*#+$/.test(n);
+}
 function progsFor(ch) { return state.guide.get(ch.tvg) || []; }
 
 function nowNext(ch, now) {
@@ -1529,7 +1546,7 @@ async function handle(req, res) {
   if (p === '/api/channels') {
     return json(res, 200, { now, channels: state.channels.map((c) => {
       const nn = nowNext(c, now);
-      return { id: c.id, num: c.num, name: c.name, group: c.group, logo: !!c.logo, img: artFor(nn.cur),
+      return { id: c.id, num: c.num, name: c.name, group: c.group, sub: c.sub || '', empty: !!c.empty, logo: !!c.logo, img: artFor(nn.cur),
         now: brief(nn.cur), next: brief(nn.next) };
     }) });
   }

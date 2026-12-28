@@ -312,6 +312,18 @@ are in both profiles keep their own groups. In this app only. Settings, all with
 defaults: `LIVE_PROFILE` (`Live`), `LIVE_GROUP` (`Live Sport`; empty leaves the
 groups as Dispatcharr names them), `LIVE_RANGE` (`1000-1999`).
 
+Changed in 0.19.0: inside Live Sport. Each event channel carries its competition
+(`sub`, from the provider's group name: "UK| EPL PREMIER LEAGUE PPV" is "EPL")
+and whether it is an empty slot (`empty`, going by its name: "NO EVENT", a name
+that stops at its separator such as "Live Football 18:", a numbered placeholder
+such as "| Event 19", or a "#### ... ####" heading). Empty ones are left out of
+every list unless asked for: a line under the groups ("243 with events, Show
+all"), and Settings > Layout > Empty event channels. Kept per device
+(`hometv.hideempty`). With Live Sport chosen, a second row picks one
+competition. Phone Home list, Guide, Search and the player's channel list, and
+the TV page's Live TV, Guide and Search. A team channel with no fixture in its
+name cannot be told from one with a match on, so those always show.
+
 Not built yet: sound track choice, subtitles, reminders.
 
 ## Files

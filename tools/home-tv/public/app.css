@@ -48,6 +48,12 @@ main { flex: 1; min-height: 0; overflow-y: auto; outline: none; }
 .chips::-webkit-scrollbar { display: none; }
 .chip { flex-shrink: 0; height: 44px; padding: 0 16px; border-radius: 22px; background: var(--card); font-size: 13px; font-weight: 500; white-space: nowrap; }
 .chip.on { background: var(--tx); color: var(--bg); }
+.subs { display: flex; gap: 8px; overflow-x: auto; margin: 6px -20px 0; padding: 0 20px 4px; scrollbar-width: none; }
+.subs::-webkit-scrollbar { display: none; }
+.subs .chip { height: 36px; padding: 0 14px; border-radius: 18px; }
+.subs .chip.on { background: var(--acc); color: var(--on-acc, #0C0F14); font-weight: 600; }
+.hidline { display: flex; align-items: center; gap: 10px; margin-top: 6px; font-size: 13px; color: var(--mu); min-height: 44px; }
+.hidline button { height: 44px; padding: 0 4px; font-size: 13px; font-weight: 600; color: var(--acc-tx); text-decoration: underline; text-underline-offset: 3px; }
 .msg { margin: 24px 0; padding: 16px; border-radius: 14px; background: var(--card); }
 
 /* progress */
@@ -448,6 +454,11 @@ html.tv .app { display: none; }
 .tvchiprow { display: flex; flex-wrap: wrap; gap: 14px; margin-bottom: 30px; padding-right: 80px; }
 .tvchip { height: 52px; padding: 0 22px; border-radius: 26px; background: #252D3A; font-size: 22px; white-space: nowrap; }
 .tvchip.on { background: var(--acc); color: #0C0F14; font-weight: 600; }
+.tvsubrow { margin-top: -14px; }
+.tvgpage .tvsubrow { margin-top: -6px; }
+.tvcomp { height: 46px; font-size: 20px; background: transparent; box-shadow: inset 0 0 0 2px #3A4556; }
+.tvcomp.on { background: #F2F4F7; color: #0C0F14; box-shadow: none; }
+.tvtog { height: 46px; font-size: 20px; background: transparent; color: var(--acc); text-decoration: underline; text-underline-offset: 4px; margin-left: 8px; }
 .tvgrid { display: flex; flex-wrap: wrap; gap: 28px 20px; padding-right: 60px; }
 
 /* the guide: a channel column, then twelve hours of programmes that slide under it */
