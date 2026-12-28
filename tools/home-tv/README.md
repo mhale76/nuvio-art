@@ -324,6 +324,14 @@ competition. Phone Home list, Guide, Search and the player's channel list, and
 the TV page's Live TV, Guide and Search. A team channel with no fixture in its
 name cannot be told from one with a match on, so those always show.
 
+Changed in 0.20.0: Pop out. On a computer or tablet the player has a Pop out
+button (beside Full screen on wide screens, on the picture at tablet width; P on
+the keyboard). It puts the picture in the browser's small always-on-top window
+(picture-in-picture), so it stays in view over other apps. The stream carries on
+with the tab in the background. The small window's previous and next buttons,
+and the keyboard's media keys, change channel within the group. Shown only where
+the browser can do it; not on narrow phones.
+
 Not built yet: sound track choice, subtitles, reminders.
 
 ## Files

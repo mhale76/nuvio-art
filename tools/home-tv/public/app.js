@@ -40,6 +40,7 @@ window.htvPic = function (u, logoId, esc) {
     list: '<svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 6h16M4 12h10M4 18h13"/></svg>',
     full: '<svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg>',
     prev: '<svg aria-hidden="true" viewBox="0 0 24 24"><path d="M6 8h12l-3-3M18 16H6l3 3"/></svg>',
+    pip: '<svg aria-hidden="true" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2"/><rect x="12" y="12" width="6" height="4" rx="0.5" fill="currentColor"/></svg>',
     more: '<svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/></svg>',
     lock: '<svg aria-hidden="true" viewBox="0 0 24 24"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 018 0v3"/></svg>'
   };
@@ -426,6 +427,34 @@ window.htvPic = function (u, logoId, esc) {
     b.hidden = !c;
     if (c) b.setAttribute('aria-label', 'Last channel: ' + c.name);
   }
+  // Pop out: the picture in a small window that stays on top of other apps (the browser's picture-in-picture).
+  // The stream carries on while this tab is in the background. Shown only where the browser can do it.
+  const pipOk = () => !!document.pictureInPictureEnabled && typeof HTMLVideoElement !== 'undefined' && 'requestPictureInPicture' in HTMLVideoElement.prototype;
+  const inPip = () => !!document.pictureInPictureElement;
+  function togglePip() {
+    const v = document.getElementById('v'); if (!v || !pipOk()) return;
+    if (inPip()) document.exitPictureInPicture().catch(() => {});
+    else v.requestPictureInPicture().catch(() => { toastPip(); });   // refused while nothing has loaded yet
+  }
+  function toastPip() { const b = document.getElementById('pipbtn'); if (!b) return; b.classList.add('nope'); setTimeout(() => b.classList.remove('nope'), 600); }
+  function showPip() {
+    const on = inPip();
+    document.querySelectorAll('[data-pip]').forEach((b) => {
+      b.hidden = !pipOk(); b.setAttribute('aria-pressed', on);
+      b.setAttribute('aria-label', on ? 'Back to this page' : 'Pop out: a small window over other apps'); b.title = on ? 'Back to this page' : 'Pop out: a small window that stays on top';
+      const l = b.querySelector('.lbl'); if (l) l.textContent = on ? 'Back to page' : 'Pop out';
+    });
+    const st = document.getElementById('stage'); if (st) st.classList.toggle('popped', on);
+  }
+  // What the small window and the keyboard's media keys show and do: the programme, and channel down and up.
+  function mediaInfo(c) {
+    if (!('mediaSession' in navigator) || typeof MediaMetadata === 'undefined') return;
+    try {
+      navigator.mediaSession.metadata = new MediaMetadata({ title: c.now ? c.now.t : c.name, artist: chLabel(c), album: 'Home TV' });
+      navigator.mediaSession.setActionHandler('previoustrack', () => zap(-1));
+      navigator.mediaSession.setActionHandler('nexttrack', () => zap(1));
+    } catch (e) { /* not supported here */ }
+  }
   // The server decides when a paused or out-of-sight stream is let go, because a locked phone
   // cannot be trusted to keep time. This tells it which state we are in.
   function report() {
@@ -531,6 +560,7 @@ window.htvPic = function (u, logoId, esc) {
       '<button class="rb wide" data-list aria-label="Channels">' + ICON.list + '<span class="lbl">Channels</span></button><span style="flex:1"></span>' +
       '<button class="rb" data-prev id="prevbtn" hidden aria-label="Last channel">' + ICON.prev + '</button>' +
       '<button class="rb" data-more aria-label="More options" aria-expanded="false">' + ICON.more + '</button>' +
+      '<button class="rb" data-pip id="pipbtn" hidden aria-pressed="false">' + ICON.pip + '</button>' +
       '<button class="rb" data-full aria-label="Full screen">' + ICON.full + '</button></div>' +
       '<div class="opts" id="opts" hidden></div>' +
       '<div class="banner" id="banner"></div><div class="scrim" id="scrim" data-listclose hidden></div>' +
@@ -540,6 +570,9 @@ window.htvPic = function (u, logoId, esc) {
     const st = document.getElementById('stage'), v = document.getElementById('v');
     W.open = false; W.group = ''; W.opts = false; W.locked = false;
     applyFit();
+    v.addEventListener('enterpictureinpicture', () => { showPip(); report(); });
+    v.addEventListener('leavepictureinpicture', () => { showPip(); report(); });
+    showPip();
     // A mouse moving over the picture shows the controls. A tap on the picture toggles them:
     // it shows them, and a second tap puts them away at once instead of waiting four seconds.
     st.addEventListener('pointermove', (ev) => { if (ev.pointerType !== 'touch') poke(); }, { passive: true });
@@ -602,6 +635,7 @@ window.htvPic = function (u, logoId, esc) {
     showPrev();
     if (!W.group) W.group = c.group;
     document.getElementById('minilabel').textContent = (c.num == null ? '' : c.num + ' ') + c.name;
+    mediaInfo(c);
     const play = S.play = { id, session: '', hls: null, timer: 0, retryT: 0, waiting: !!again, st: '', stopped: null };
     if (!again) over.textContent = 'Starting ' + c.name;   // while waiting, the waiting message stays up between tries
     pauseInfo(false);
@@ -615,7 +649,7 @@ window.htvPic = function (u, logoId, esc) {
       over.innerHTML = '<b>' + esc(title) + '</b><span style="font-size:13px">' + esc(detail) + '</span><button class="btn plain" data-stopwait>Stop waiting</button>';
       const next = () => {
         if (S.play !== play) return;
-        if (document.hidden) { play.retryT = setTimeout(next, 5000); return; }   // nobody is looking: do not take a connection
+        if (document.hidden && !inPip()) { play.retryT = setTimeout(next, 5000); return; }   // nobody is looking: do not take a connection
         tune(id, true);
       };
       play.retryT = setTimeout(next, Math.max(5, secs || 10) * 1000);
@@ -676,6 +710,7 @@ window.htvPic = function (u, logoId, esc) {
       if (cur.d) h += '<p>' + esc(cur.d) + '</p>';
     }
     h += '<div class="acts"><button class="btn plain star' + (isFav(c.id) ? ' on' : '') + '" data-fav="' + c.id + '">' + ICON.star + (isFav(c.id) ? 'Favourite' : 'Add favourite') + '</button>' +
+      (pipOk() ? '<button class="btn plain" data-pip aria-pressed="' + inPip() + '" title="A small window that stays on top of other apps">' + ICON.pip + '<span class="lbl">' + (inPip() ? 'Back to page' : 'Pop out') + '</span></button>' : '') +
       '<button class="btn plain" data-full>' + ICON.full + 'Full screen</button></div>';
     if (next.length) h += '<div class="sec"><h2>Up next on this channel</h2></div>' + next.map((p) =>
       '<a class="next" href="#/prog/' + c.id + '/' + p.s + '"><span class="num">' + hm(p.s) + '</span><span>' + esc(p.t) + '</span><span class="mu" style="font-size:12px">' + Math.round((p.e - p.s) / 60000) + ' min</span></a>').join('');
@@ -893,7 +928,7 @@ window.htvPic = function (u, logoId, esc) {
       ev.preventDefault(); return;
     }
     if (W.opts && !ev.target.closest('#opts,[data-more]')) setOpts(false);   // a tap anywhere else closes the options
-    const t = ev.target.closest('[data-back],[data-leave],[data-prev],[data-more],[data-fit],[data-sleep],[data-lock],[data-dfav],[data-season],[data-ep],[data-list],[data-listclose],[data-tune],[data-lg],[data-group],[data-sub],[data-empties],[data-he],[data-shift],[data-ch],[data-close],[data-retry],[data-stopwait],[data-tap],[data-fav],[data-full],[data-hs],[data-tvm],[data-day],[data-th],[data-accent],[data-ask],[data-verdict],[data-askclose],[data-paste],[data-savelink]');
+    const t = ev.target.closest('[data-back],[data-leave],[data-prev],[data-more],[data-fit],[data-sleep],[data-lock],[data-dfav],[data-season],[data-ep],[data-list],[data-listclose],[data-tune],[data-lg],[data-group],[data-sub],[data-empties],[data-he],[data-shift],[data-ch],[data-close],[data-retry],[data-stopwait],[data-tap],[data-fav],[data-pip],[data-full],[data-hs],[data-tvm],[data-day],[data-th],[data-accent],[data-ask],[data-verdict],[data-askclose],[data-paste],[data-savelink]');
     if (!t) return;
     const d = t.dataset;
     if ('back' in d) { if (history.length > 1) history.back(); else location.hash = '#/guide'; }
@@ -926,6 +961,7 @@ window.htvPic = function (u, logoId, esc) {
     else if ('retry' in d) { const id = (S.play && S.play.id) || W.lastId; if (id) tune(id); }
     else if ('tap' in d) { const v = document.getElementById('v'); v.play().then(() => { document.getElementById('over').hidden = true; }).catch(() => {}); }
     else if ('fav' in d) { toggleFav(d.fav); const c = byId(d.fav); if (c) info(c); }
+    else if ('pip' in d) togglePip();
     else if ('full' in d) { const st = document.getElementById('stage'); const v = document.getElementById('v'); if (inFull()) document.exitFullscreen(); else if (st.requestFullscreen) st.requestFullscreen().catch(() => {}); else if (v.webkitEnterFullscreen) v.webkitEnterFullscreen(); }
     else if ('ask' in d) { D.ask = { ask: d.ask, name: d.wname, url: d.wurl, ep: d.wep === '1' }; D.said = ''; drawAsk(); }   // the link itself still opens
     else if ('verdict' in d) { const a = D.ask; if (a) sendLink({ url: a.url, name: a.name, scope: a.ep ? 'episode' : 'programme', ok: d.verdict === '1' },
@@ -942,6 +978,7 @@ window.htvPic = function (u, logoId, esc) {
   window.addEventListener('keydown', (ev) => {
     if (W.mode !== 'full' || W.locked || ev.target.closest('input')) return;
     if (ev.key === 'c' || ev.key === 'C') setList(!W.open);
+    else if (ev.key === 'p' || ev.key === 'P') togglePip();
     else if (ev.key === 'Escape' && W.open && !inFull()) setList(false);
     else if (ev.key === 'PageUp') zap(-1);
     else if (ev.key === 'PageDown') zap(1);
