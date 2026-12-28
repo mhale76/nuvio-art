@@ -270,6 +270,20 @@ it (`CHECK_GUESSES`, off). Channel 4's terms of use do not allow automated tools
 on its services. A guess is offered as "Best guess" and Right place or Wrong
 decides. Guesses confirmed before this stay as they are.
 
+Added in 0.17.0: **exact iPlayer episode links for BBC channels.** For a
+programme on a BBC channel the app asks iPlayer's own schedule for that channel
+and day (`BBC_SCHEDULE_URL`, default `https://ibl.api.bbci.co.uk/ibl/v1`,
+`/channels/<id>/schedule/<date>`), finds the slot that starts within five
+minutes and has a title that agrees, and offers "This episode" with the
+episode's iPlayer address. Where the slot belongs to a series it also gives the
+programme's "all episodes" page. Works for programmes on now, coming up, and
+shown in the days kept. One request per channel and day, kept an hour for
+today and a day for past days. The feed is not documented by the BBC for
+outside use. Mark's decision, 28 Dec 2026: personal use at home, and the link
+only opens the iPlayer app. `BBC_EPISODES=0` turns it off.
+`/api/programme?...&debug=1` shows `bbcSchedule` (channel id, day, status,
+slots, matched).
+
 Not built yet: sound track choice, subtitles, reminders.
 
 ## Files

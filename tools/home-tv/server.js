@@ -64,7 +64,7 @@ const os = require('os');
 const crypto = require('crypto');
 const { spawn } = require('child_process');
 
-const VERSION = '0.16.1';
+const VERSION = '0.17.0';
 const DISPATCHARR = (process.env.DISPATCHARR_URL || 'http://192.168.1.29:9191').replace(/\/$/, '');
 const PORT = parseInt(process.env.PORT || '8412', 10);
 const REFRESH_MS = parseInt(process.env.REFRESH_MINUTES || '30', 10) * 60000;
@@ -104,6 +104,11 @@ const TMDB_TTL_MS = 7 * 86400000;
 const TRACKS_FILE = process.env.TRACKS_FILE || '/data/tracks.json';
 const WIKIDATA = process.env.WIKIDATA_URL || 'https://www.wikidata.org/wiki/Special:EntityData/';
 const BBC_PROG = process.env.BBC_PROGRAMMES_URL || 'https://www.bbc.co.uk/programmes/';
+// iPlayer's own schedule, by channel and day: it names the episode in each slot, which gives the exact
+// iPlayer address for a programme on a BBC channel. Not documented by the BBC for outside use. Mark's
+// decision, 28 Dec 2026: personal use at home, and the link only opens the iPlayer app. BBC_EPISODES=0 turns it off.
+const BBC_SCHED = (process.env.BBC_SCHEDULE_URL || 'https://ibl.api.bbci.co.uk/ibl/v1').replace(/\/$/, '');
+const BBC_EPISODES = process.env.BBC_EPISODES !== '0';
 const WIKIDATA_API = process.env.WIKIDATA_API || 'https://www.wikidata.org/w/api.php';
 
 const state = { channels: [], byId: new Map(), guide: new Map(), programmes: 0,
@@ -663,6 +668,72 @@ async function bbcEpisodes(pid) {
   if (bbcEps.size > 200) bbcEps.delete(bbcEps.keys().next().value);
   return list;
 }
+// ---------- BBC: the episode in a slot, from iPlayer's schedule ----------
+// Our channel name to iPlayer's channel ids. The first id that answers is used.
+const BBC_CH = [
+  [/^BBC One\b.*\bWales/i, ['bbc_one_wales']], [/^BBC One\b.*\bScot/i, ['bbc_one_scotland']], [/^BBC One\b.*\b(NI|Northern)/i, ['bbc_one_northern_ireland']],
+  [/^BBC One\b/i, ['bbc_one_london', 'bbc_one_hd']],
+  [/^BBC Two\b.*\bWales/i, ['bbc_two_wales']], [/^BBC Two\b.*\b(NI|Northern)/i, ['bbc_two_northern_ireland']],
+  [/^BBC Two\b/i, ['bbc_two_england', 'bbc_two_hd']],
+  [/^BBC Three\b/i, ['bbc_three']], [/^BBC Four\b/i, ['bbc_four']], [/^CBBC\b/i, ['cbbc']], [/^CBeebies\b/i, ['cbeebies']],
+  [/^BBC News\b/i, ['bbc_news24', 'bbc_news_channel_hd']], [/^BBC Parliament\b/i, ['bbc_parliament']],
+  [/^BBC Scotland\b/i, ['bbc_scotland']], [/^BBC Alba\b/i, ['bbc_alba']]
+];
+const bbcDays = new Map();   // "<channel id>|<day>" -> { at, list, status }
+const dayOfUk = (t) => { const d = new Date(t), z = (n) => String(n).padStart(2, '0'); return d.getFullYear() + '-' + z(d.getMonth() + 1) + '-' + z(d.getDate()); };
+// One channel's schedule for one day. The shape of the answer is not relied on: every entry with a
+// start time and an episode id is taken, wherever it sits. A past day is kept a day, today an hour.
+async function bbcDay(id, day) {
+  const key = id + '|' + day, hit = bbcDays.get(key), now = Date.now();
+  if (hit && now - hit.at < (hit.status !== 'ok' ? 30 * 60000 : day < dayOfUk(now) ? 24 * 3600000 : 3600000)) return hit;
+  const out = { at: now, list: [], status: 'ok' };
+  try {
+    const j = await getJson(BBC_SCHED + '/channels/' + id + '/schedule/' + day);
+    if (!j) out.status = 'not found';
+    const walk = (o, depth) => {
+      if (!o || typeof o !== 'object' || depth > 8) return;
+      if (Array.isArray(o)) { for (const x of o) walk(x, depth + 1); return; }
+      const st = Date.parse(o.scheduled_start || o.start_time || ''), ep = o.episode;
+      if (st && ep && typeof ep === 'object' && /^[a-z0-9]{8,12}$/.test(ep.id || '')) {
+        out.list.push({ s: st, pid: ep.id, title: String(ep.title || ''), sub: String(ep.subtitle || ''), tleo: /^[a-z0-9]{8,12}$/.test(ep.tleo_id || '') ? ep.tleo_id : '' });
+        return;
+      }
+      for (const k of Object.keys(o)) walk(o[k], depth + 1);
+    };
+    walk(j, 0);
+  } catch (err) { out.status = 'failed: ' + String(err.message || err).slice(0, 40); }
+  bbcDays.set(key, out);
+  if (bbcDays.size > 80) bbcDays.delete(bbcDays.keys().next().value);
+  return out;
+}
+// The slot for a guide programme: same channel, start within five minutes, and a title that agrees
+// (a regional programme in that slot has a different title and gives no answer).
+async function bbcSlot(chName, pr, dbg) {
+  const row = BBC_CH.find((x) => x[0].test(chName || ''));
+  if (!BBC_EPISODES || !row) return null;
+  const want = norm(pr.t), wantW = new Set(want.split(' '));
+  const agrees = (t) => {
+    const got = norm(t);
+    if (!got || !want) return false;
+    if (got === want || got.includes(want) || want.includes(got)) return true;
+    const w = got.split(' '), same = w.filter((x) => wantW.has(x)).length;
+    return same >= 2 && same / Math.max(w.length, wantW.size) >= 0.6;
+  };
+  let seen = null;
+  for (const id of row[1]) {
+    for (const day of [dayOfUk(pr.s), dayOfUk(pr.s - 86400000)]) {   // a programme after midnight can sit in the day before's schedule
+      const d = await bbcDay(id, day);
+      if (!seen || d.status === 'ok') seen = { channel: id, day, status: d.status, slots: d.list.length };
+      const hit = d.list.find((x) => Math.abs(x.s - pr.s) <= 5 * 60000 && agrees(x.title));
+      if (hit) { if (dbg) dbg.bbcSchedule = Object.assign(seen, { channel: id, day, matched: true }); return hit; }
+      if (d.status !== 'ok') break;        // this id does not answer: try the next id, not the day before
+    }
+    if (seen && seen.status === 'ok' && seen.slots) break;   // this id answers: the slot is simply not there
+  }
+  if (dbg) dbg.bbcSchedule = Object.assign(seen || {}, { matched: false });
+  return null;
+}
+
 // Which of those is the one in the guide: by episode title, or by the description, which the
 // guide takes from the broadcaster and so usually matches the BBC's own summary.
 const words = (t) => norm(String(t || '').replace(/\[[A-Z,]+\]/g, ' ')).split(' ').filter((w) => w.length > 2);
@@ -838,6 +909,19 @@ async function waysFor(t, pr, names, epName, dbg, epNo) {
       const ep = matchEpisode(epList, pr, epName);
       if (dbg) Object.assign(dbg.bbc, { episodesOnIplayer: epList.length, withSummary: epList.filter((x) => x.syn).length, guideHasEpisodeTitle: !!(pr.st || epName), guideDescriptionWords: words(pr.d).length, matched: !!ep });
       if (ep && !eps.some((x) => x.id === 'iplayer')) eps.push({ id: 'iplayer', name: 'BBC iPlayer', by: 'bbc', url: 'https://www.bbc.co.uk/iplayer/episode/' + ep.pid + '/' + slug(t.title + ' ' + ep.title) });
+    }
+  }
+
+  // A programme on a BBC channel: iPlayer's schedule names the episode in that slot, so the link is exact.
+  // It replaces a match made by title or description, and gives the programme's own page where nothing else did.
+  const bbcBtn = all.find((x) => x.name === 'BBC iPlayer');
+  if (bbcBtn && pr.s) {
+    const slot = await bbcSlot(names[0], pr, dbg);
+    if (slot) {
+      const e = { id: 'iplayer', name: 'BBC iPlayer', by: 'bbc', url: 'https://www.bbc.co.uk/iplayer/episode/' + slot.pid + '/' + slug((slot.title + ' ' + slot.sub).trim()) };
+      const i = eps.findIndex((x) => x.id === 'iplayer');
+      if (i >= 0) eps[i] = e; else eps.push(e);
+      if (slot.tleo && slot.tleo !== slot.pid) offer(bbcBtn, 'https://www.bbc.co.uk/iplayer/episodes/' + slot.tleo + '/' + slug(slot.title), 'service', 'all episodes');
     }
   }
 
