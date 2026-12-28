@@ -355,6 +355,16 @@ connection" for ten seconds. Now, when the app has let a stream go in the last
 nine seconds and is refused, it asks again after two seconds, twice at most,
 before saying the connections are busy.
 
+Changed in 0.22.0: the big screen page fills the screen, and has a text size.
+The stage is no longer a fixed 1920 by 1080: it is as wide as the screen and
+takes the screen's shape, so a browser's own bar no longer leaves empty strips at
+the sides. Text size (Normal, Large, Extra large) is a zoom of 1, 1.25 or 1.5: the
+stage is 1920, 1536 or 1280 wide on the same screen. A TV starts on Large. The
+menu has a Settings page: Text size, Full screen, Empty event channels, Phone
+layout (moved from the menu bar). Full screen asks the browser to hide its own
+bar: tried once on the first key press on a TV, and from Settings. Kept per
+device (`hometv.tvtext`, `hometv.tvfs`).
+
 Not built yet: sound track choice, subtitles, reminders.
 
 ## Files

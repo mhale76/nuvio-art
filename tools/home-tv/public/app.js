@@ -1048,10 +1048,10 @@ window.htvPic = function (u, logoId, esc) {
     return j;
   }
   const TINTS = ['#2B3A67', '#3A2B5E', '#1F4A45', '#5A2E2E', '#4A3F1F', '#233B5C', '#3B2447', '#24384F'];
-  const MENU = [{ id: 'home', label: 'Home' }, { id: 'live', label: 'Live TV' }, { id: 'guide', label: 'Guide' }, { id: 'search', label: 'Search' }];
-  const PPM = 8, GW = 1500, ROWH = 88, GHOURS = 12;   // the guide: px per minute, width of the visible part, row height, hours loaded
+  const MENU = [{ id: 'home', label: 'Home' }, { id: 'live', label: 'Live TV' }, { id: 'guide', label: 'Guide' }, { id: 'search', label: 'Search' }, { id: 'settings', label: 'Settings' }];
+  const PPM = 8, ROWH = 88, GHOURS = 12;   // the guide: px per minute, row height, hours loaded. Its visible width is gw()
   const PLAY = '<svg aria-hidden="true" viewBox="0 0 24 24" fill="currentColor"><path d="M7 4l13 8-13 8z"/></svg>';
-  const T = { page: 'home', home: null, chans: [], all: [], sub: '', byId: new Map(), off: 0, group: null, y: 0, play: null, backEl: null, zap: [], stripT: 0, depth: 0,
+  const T = { W: 1920, H: 1080, page: 'home', home: null, chans: [], all: [], sub: '', byId: new Map(), off: 0, group: null, y: 0, play: null, backEl: null, zap: [], stripT: 0, depth: 0,
     g: { group: null, rows: null, start: 0, end: 0, total: 0, gs: 0, gy: 0, at: 0, busy: null, error: false },
     q: { s: '', res: null, seq: 0, timer: 0 } };
 
@@ -1063,8 +1063,36 @@ window.htvPic = function (u, logoId, esc) {
   document.body.appendChild(root);
   const stage = document.getElementById('tvstage'), menu = document.getElementById('tvmenu'), scroll = document.getElementById('tvscroll'),
     panel = document.getElementById('tvpanel'), player = document.getElementById('tvplayer'), video = document.getElementById('tvv');
-  function fit() { stage.style.transform = 'translate(-50%, -50%) scale(' + Math.min(window.innerWidth / 1920, window.innerHeight / 1080) + ')'; }
-  window.addEventListener('resize', fit); fit();
+  // The stage is as wide as the screen and takes the screen's shape, so nothing is left empty at the sides
+  // when a browser's own bar eats some height. Text size is a zoom: a narrower stage on the same screen
+  // makes everything on it bigger. A real TV starts on Large.
+  const ISTV = /Android TV|GoogleTV|Google TV|SHIELD|BRAVIA|\bAFT[A-Z0-9]{1,6}\b|Smart-?TV|SMART-TV|Tizen|Web0S|webOS|HbbTV|CrKey|\bTV\b/.test(navigator.userAgent);
+  const SIZES = [['normal', 'Normal', 1], ['large', 'Large', 1.25], ['larger', 'Extra large', 1.5]];
+  const textSize = () => { const v = ls.get('tvtext', ''); return SIZES.some((z) => z[0] === v) ? v : (ISTV ? 'large' : 'normal'); };
+  const gw = () => T.W - 420;      // the guide's visible timeline: the stage less its margins and the channel column
+  function fit() {
+    const vw = window.innerWidth || 1920, vh = window.innerHeight || 1080, z = SIZES.find((x) => x[0] === textSize())[2];
+    const W = Math.round(1920 / z), H = Math.round(Math.max(W * 0.42, Math.min(W * 0.75, W * vh / vw)));   // between 2.4:1 and 4:3
+    const changed = W !== T.W || H !== T.H;
+    T.W = W; T.H = H;
+    stage.style.width = W + 'px'; stage.style.height = H + 'px';
+    stage.style.setProperty('--tw', W + 'px'); stage.style.setProperty('--th', H + 'px');
+    stage.style.transform = 'translate(-50%, -50%) scale(' + Math.min(vw / W, vh / H) + ')';
+    return changed;
+  }
+  window.addEventListener('resize', () => { if (fit() && T.chans.length && !T.play) draw(true); }); fit();
+  // Full screen hides a browser's own bar where the browser allows it. Tried once, on the first press of a key
+  // (a browser only allows it from a press). Settings can switch it on and off.
+  const fsOn = () => ls.get('tvfs', ISTV ? 'on' : 'off') === 'on';
+  const inFs = () => !!(document.fullscreenElement || document.webkitFullscreenElement);
+  let fsTried = false;
+  function goFull() {
+    const el = document.documentElement, rq = el.requestFullscreen || el.webkitRequestFullscreen;
+    if (!rq || inFs()) return;
+    try { const p = rq.call(el); if (p && p.catch) p.catch(() => {}); } catch (e) { /* not allowed here */ }
+  }
+  function leaveFull() { const x = document.exitFullscreen || document.webkitExitFullscreen; if (x && inFs()) { try { const p = x.call(document); if (p && p.catch) p.catch(() => {}); } catch (e) { /* nothing to leave */ } } }
+  ['fullscreenchange', 'webkitfullscreenchange'].forEach((n) => document.addEventListener(n, () => { fit(); if (T.page === 'settings' && !T.play) draw(true); }));
 
   // ----- pieces
   const now = () => Date.now() + T.off;
@@ -1088,7 +1116,7 @@ window.htvPic = function (u, logoId, esc) {
     menu.className = 'tvmenu' + (T.page === 'home' && T.y === 0 ? ' seethru' : '');
     menu.innerHTML = '<span class="tvlogo">Home TV</span>' + MENU.map((m) =>
       '<button class="f tvmi' + (T.page === m.id ? ' on' : '') + '" data-k="menu:' + m.id + '" data-page="' + m.id + '"' + (T.page === m.id ? ' aria-current="page"' : '') + '>' + m.label + '</button>').join('') +
-      '<span class="tvright"><button class="f tvmi tvexit" data-k="menu:exit" data-exit>Phone layout</button><span class="tvclock" id="tvclock">' + hm(now()) + '</span></span>';
+      '<span class="tvright"><span class="tvclock" id="tvclock">' + hm(now()) + '</span></span>';   // Phone layout now lives in Settings
   }
   function home() {
     const h = T.home;
@@ -1200,7 +1228,7 @@ window.htvPic = function (u, logoId, esc) {
     const body = scroll.querySelector('.tvgbody');
     let top = 0;
     for (let e = body; e && e !== scroll; e = e.offsetParent) top += e.offsetTop;
-    body.style.height = Math.max(ROWH * 3, Math.floor((1080 - top - 24) / ROWH) * ROWH) + 'px';
+    body.style.height = Math.max(ROWH * 2, Math.floor((T.H - top - 8) / ROWH) * ROWH) + 'px';
   }
   function revealGuide(el) {
     const g = document.getElementById('tvguide'), G = T.g;
@@ -1209,6 +1237,7 @@ window.htvPic = function (u, logoId, esc) {
     if (el.classList.contains('tvgp')) {
       const x = +el.dataset.x, w = +el.dataset.w;
       let gs = G.gs;
+      const GW = gw();
       if (x < gs) gs = x; else if (x + w > gs + GW) gs = w > GW ? x : x + w - GW;
       G.gs = Math.max(0, Math.min(gs, Math.max(0, G.total - GW)));
       g.style.setProperty('--gs', G.gs + 'px');
@@ -1279,10 +1308,21 @@ window.htvPic = function (u, logoId, esc) {
     }, 350);
   });
 
+  // ----- settings: a few choices, each a row of buttons. OK on one sets it
+  function settings() {
+    const row = (label, note, name, cur, opts) => '<div class="tvset"><h2>' + label + '</h2>' + (note ? '<p class="tvmu">' + note + '</p>' : '') + '<div class="tvchiprow">' +
+      opts.map((o) => '<button class="f tvchip' + (cur === o[0] ? ' on' : '') + '" data-k="set:' + name + ':' + o[0] + '" data-set="' + name + '" data-v="' + o[0] + '" aria-pressed="' + (cur === o[0]) + '">' + o[1] + '</button>').join('') + '</div></div>';
+    const canFs = !!(document.documentElement.requestFullscreen || document.documentElement.webkitRequestFullscreen);
+    scroll.innerHTML = '<div class="tvpage tvsetpage"><h1>Settings</h1>' +
+      row('Text size', 'Makes everything on the big screen bigger or smaller.', 'tvtext', textSize(), SIZES.map((z) => [z[0], z[1]])) +
+      row('Full screen', canFs ? (inFs() ? 'On now: the browser\u2019s own bar is hidden.' : 'Hides the browser\u2019s own bar, where the browser allows it. Press OK on On to try it now.') : 'This browser does not offer full screen to web pages.', 'tvfs', fsOn() ? 'on' : 'off', [['on', 'On'], ['off', 'Off']]) +
+      row('Empty event channels', 'Live Sport channels with no event on them.', 'hideempty', tvHide() ? '1' : '0', [['1', 'Hide'], ['0', 'Show']]) +
+      '<div class="tvset"><h2>Phone layout</h2><p class="tvmu">Leaves the big screen layout on this device. Settings on the phone layout brings it back.</p><div class="tvchiprow"><button class="f tvchip" data-k="set:exit" data-exit>Phone layout</button></div></div></div>';
+  }
   function draw(keep) {
     const k = keep && document.activeElement && document.activeElement.dataset ? document.activeElement.dataset.k : '';
     if (!keep) T.y = 0;
-    ({ live, guide, search }[T.page] || home)();
+    ({ live, guide, search, settings }[T.page] || home)();
     drawMenu();
     scroll.style.transform = 'translateY(' + -T.y + 'px)';
     if (!panel.hidden || T.play) return;
@@ -1307,7 +1347,7 @@ window.htvPic = function (u, logoId, esc) {
     for (let n = block; n && n !== scroll; n = n.offsetParent) top += n.offsetTop;
     const bottom = top + block.offsetHeight;
     let y = T.y;
-    if (bottom > y + 1050) y = bottom - 1050;
+    if (bottom > y + T.H - 30) y = bottom - (T.H - 30);
     if (top < y + 110) y = Math.max(0, top - 110);
     if (top < 200) y = 0;
     T.y = y; scroll.style.transform = 'translateY(' + -y + 'px)';
@@ -1445,6 +1485,7 @@ window.htvPic = function (u, logoId, esc) {
   const BACK = ['Escape', 'Backspace', 'GoBack', 'BrowserBack'];
   window.addEventListener('keydown', (ev) => {
     const k = ev.key;
+    if (!fsTried && fsOn()) { fsTried = true; goFull(); }
     if (T.play) {
       if (BACK.includes(k)) { ev.preventDefault(); back(); }
       else if (k === 'ArrowUp' || k === 'ChannelUp' || k === 'PageUp') { ev.preventDefault(); zap(1); }
@@ -1465,12 +1506,19 @@ window.htvPic = function (u, logoId, esc) {
   });
   stage.addEventListener('click', (ev) => {
     if (T.play && !ev.target.closest('[data-play]')) { const c = T.byId.get(T.play.id); if (c) strip(c); return; }
-    const t = ev.target.closest('[data-page],[data-play],[data-more],[data-open],[data-group],[data-sub],[data-empties],[data-close],[data-exit]');
+    const t = ev.target.closest('[data-page],[data-play],[data-more],[data-open],[data-group],[data-sub],[data-empties],[data-set],[data-close],[data-exit]');
     if (!t) return;
     const d = t.dataset;
     if ('exit' in d) {   // two presses, so it cannot happen by accident. Settings > Big screen layout brings it back
       if (t.dataset.sure) { ls.set('tvmode', 'off'); location.href = '/'; }
       else { t.dataset.sure = '1'; t.textContent = 'Press OK again for the phone layout'; t.addEventListener('blur', () => { delete t.dataset.sure; t.textContent = 'Phone layout'; }, { once: true }); }
+    }
+    else if ('set' in d) {
+      ls.set(d.set, d.v);
+      if (d.set === 'tvtext') { fit(); T.g.rows = null; }                       // the guide is laid out again at the new size
+      else if (d.set === 'tvfs') { if (d.v === 'on') goFull(); else leaveFull(); }
+      else if (d.set === 'hideempty') { tvApplyHide(); T.g.gy = 0; }
+      draw(true);
     }
     else if ('page' in d) {
       if (d.page === T.page) return;
