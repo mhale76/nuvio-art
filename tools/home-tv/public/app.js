@@ -676,6 +676,7 @@ window.htvPic = function (u, logoId, esc) {
     try { j = await api('/api/play/' + id + '?c=' + cid); } catch (e) {
       if (e.message === 'busy') return wait(e.why === 'tv' ? 'A TV has just taken the connection' : 'Waiting for a free connection',
         e.why === 'app' ? 'Too many channels are playing through Home TV. This starts by itself when one stops.' : 'The TVs come first. This starts by itself when a connection is free.', e.retry);
+      if (e.why === 'setup') return fail('The player is still starting up', e.detail || 'Try again in a minute.');
       return fail('This channel did not start', 'The stream may be down. ' + (e.detail || ''));
     }
     if (S.play !== play) { navigator.sendBeacon('/api/stop?s=' + j.session + '&c=' + cid); return; }
@@ -1412,7 +1413,7 @@ window.htvPic = function (u, logoId, esc) {
       if (e.message === 'busy') {
         msg(e.why === 'app' ? 'Too many channels are playing through Home TV. This starts by itself when one stops.' : 'No free connection. The TVs come first. This starts by itself when one is free.');
         me.timer = setTimeout(() => { if (T.play === me) play(id, null, true); }, Math.max(5, e.retry || 10) * 1000);
-      } else msg('This channel did not start. The stream may be down. Press Back.');
+      } else msg(e.why === 'setup' ? 'Home TV was restarted a moment ago and the player is still being set up. Press Back and try again in a minute.' : 'This channel did not start. The stream may be down. Press Back.');
       return;
     }
     if (T.play !== me) { navigator.sendBeacon('/api/stop?s=' + j.session + '&c=' + cid); return; }

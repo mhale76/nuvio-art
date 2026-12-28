@@ -332,6 +332,15 @@ with the tab in the background. The small window's previous and next buttons,
 and the keyboard's media keys, change channel within the group. Shown only where
 the browser can do it; not on narrow phones.
 
+Changed in 0.20.1: starting without waiting for ffmpeg. The start command now
+installs ffmpeg in the background and keeps the packages on the pool
+(`/data/apk`, linked as apk's cache), so a later start puts it back without the
+internet. The app answers as soon as its four files are fetched (20 second limit
+each, then the last-good copy is used). Until ffmpeg is back, `/health` says
+`player: setting up` and a channel asked for gets "the player is still being set
+up", without taking a connection. `/data/start-ffmpeg.log` shows what the last
+start did and how long it took.
+
 Not built yet: sound track choice, subtitles, reminders.
 
 ## Files
@@ -384,10 +393,13 @@ services:
       - sh
       - -c
       - >
-        apk add --no-cache ffmpeg >/dev/null 2>&1;
-        mkdir -p /app/public /data/last-good/public; ok=1;
+        mkdir -p /app/public /data/last-good/public /data/apk;
+        ln -sfn /data/apk /etc/apk/cache;
+        (date; apk add --no-network ffmpeg || { apk update; apk add ffmpeg; } || apk add --no-cache ffmpeg;
+        date; apk cache clean; echo finished) > /data/start-ffmpeg.log 2>&1 &
+        ok=1;
         for f in server.js public/index.html public/app.css public/app.js; do
-        wget -qO /app/$$f $$SRC/$$f || ok=0; done;
+        wget -q -T 20 -O /app/$$f $$SRC/$$f || ok=0; done;
         if [ $$ok = 1 ]; then cp -r /app/. /data/last-good/;
         else cp -r /data/last-good/. /app/; fi;
         exec node /app/server.js

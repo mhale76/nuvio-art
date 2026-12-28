@@ -62,9 +62,9 @@ const fs = require('fs');
 const path = require('path');
 const os = require('os');
 const crypto = require('crypto');
-const { spawn } = require('child_process');
+const { spawn, spawnSync } = require('child_process');
 
-const VERSION = '0.20.0';
+const VERSION = '0.20.1';
 const DISPATCHARR = (process.env.DISPATCHARR_URL || 'http://192.168.1.29:9191').replace(/\/$/, '');
 const PORT = parseInt(process.env.PORT || '8412', 10);
 const REFRESH_MS = parseInt(process.env.REFRESH_MINUTES || '30', 10) * 60000;
@@ -1321,6 +1321,18 @@ function openUpstream(address, sess, hops) {
   });
 }
 
+// After a restart the app answers before ffmpeg has been put back (it is installed in the background).
+// Until it is there nothing can play, and no connection is taken to find that out.
+const ff = { ok: false, at: 0 };
+function ffmpegReady() {
+  if (ff.ok) return true;
+  if (Date.now() - ff.at < 3000) return false;
+  ff.at = Date.now();
+  try { ff.ok = spawnSync(FFMPEG, ['-version'], { stdio: 'ignore', timeout: 5000 }).status === 0; } catch (e) { ff.ok = false; }
+  if (ff.ok) log('ffmpeg is ready');
+  return ff.ok;
+}
+
 function startSession(ch) {
   const sid = crypto.randomBytes(8).toString('hex');
   const dir = path.join(WORK, sid);
@@ -1333,6 +1345,7 @@ function startSession(ch) {
   while (ownTries.length > 50) ownTries.shift();
   log('starting', ch.id, sid);
   sess.ready = (async () => {
+    if (!ffmpegReady()) return { error: 'unavailable', why: 'setup', detail: 'Home TV was restarted a moment ago and the player is still being set up. Try again in a minute.' };
     const r = await openUpstream(ch.url, sess);
     if (sessions.get(ch.id) !== sess) { if (r.up) r.up.destroy(); return { error: 'unavailable', detail: 'stopped before it started' }; }
     if (r.error) return r;
@@ -1529,7 +1542,7 @@ async function handle(req, res) {
     const ahead = state.horizon ? Math.round((state.horizon - now) / 360000) / 10 : null;
     return json(res, state.channels.length ? 200 : 503, { version: VERSION, channels: state.channels.length, profiles: PROFILES.length ? PROFILES : 'all',
       programmes: state.programmes, guide_hours_ahead: ahead, refreshed_at: state.refreshedAt,
-      playing: sessions.size, error: state.error,
+      playing: sessions.size, player: ffmpegReady() ? 'ready' : 'setting up', error: state.error,
       history_days: HISTORY_DAYS, history_programmes: past.count, guide_from: state.from || null,
       tmdb: !TMDB_KEY ? 'key not set' : tmdbState.ok ? 'connected' : tmdbState.error || 'not checked yet',
       links_kept: Object.keys(links.titles).length, links_checked_by_you: Object.values(links.titles).reduce((n, r) => n + Object.values(r.s).filter((x) => x.src === 'you').length + Object.values(r.e).reduce((m, e) => m + Object.values(e).filter((x) => x.src === 'you').length, 0), 0),
