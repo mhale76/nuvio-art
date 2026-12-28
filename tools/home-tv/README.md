@@ -296,6 +296,10 @@ including ones that are in no profile and so never reach the TVs. `/health`
 shows `profiles`. A profile name Dispatcharr does not know fails the refresh and
 the last good line-up stays.
 
+Changed in 0.18.1: any group whose name starts "Live:" (the provider's event
+channels, for example "Live: Motorsport") is shown as one group, "Live Sport".
+In this app only.
+
 Not built yet: sound track choice, subtitles, reminders.
 
 ## Files

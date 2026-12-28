@@ -64,7 +64,7 @@ const os = require('os');
 const crypto = require('crypto');
 const { spawn } = require('child_process');
 
-const VERSION = '0.18.0';
+const VERSION = '0.18.1';
 const DISPATCHARR = (process.env.DISPATCHARR_URL || 'http://192.168.1.29:9191').replace(/\/$/, '');
 const PORT = parseInt(process.env.PORT || '8412', 10);
 const REFRESH_MS = parseInt(process.env.REFRESH_MINUTES || '30', 10) * 60000;
@@ -151,7 +151,7 @@ function parseM3U(text) {
       const id = m ? m[1].toLowerCase() : crypto.createHash('sha1').update(line).digest('hex').slice(0, 16);
       out.push({ id, url: line, name: cur.attrs['tvg-name'] || cur.name,
         num: parseFloat(cur.attrs['tvg-chno']) || null, tvg: cur.attrs['tvg-id'] || '',
-        group: cur.attrs['group-title'] || '', logo: cur.attrs['tvg-logo'] || '' });
+        group: groupName(cur.attrs['group-title'] || ''), logo: cur.attrs['tvg-logo'] || '' });
       cur = null;
     }
   }
@@ -303,6 +303,9 @@ async function refresh() {
   }
 }
 
+// Group names as this app shows them. The provider's event channels arrive in groups named after
+// whatever is on ("Live: Motorsport"): here they are one group, "Live Sport". Dispatcharr and TiviMate keep their own names.
+function groupName(g) { return /^Live\s*:/i.test(g) ? 'Live Sport' : g; }
 function progsFor(ch) { return state.guide.get(ch.tvg) || []; }
 
 function nowNext(ch, now) {
