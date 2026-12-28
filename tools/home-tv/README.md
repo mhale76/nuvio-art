@@ -288,6 +288,14 @@ Changed in 0.17.1: the check of a guessed programme page is back on by default
 (Mark's decision, 28 Dec 2026). `CHECK_GUESSES=0` turns it off. 5's pages are
 still never opened.
 
+Added in 0.18.0: `CHANNEL_PROFILES`, the Dispatcharr channel profiles that make
+up the line-up, by name and in order (for example `Lounge,Live`). The app reads
+`/output/m3u/<name>` for each, counts a channel once and keeps number order.
+Empty (the default) reads `/output/m3u`, which is every channel Dispatcharr has,
+including ones that are in no profile and so never reach the TVs. `/health`
+shows `profiles`. A profile name Dispatcharr does not know fails the refresh and
+the last good line-up stays.
+
 Not built yet: sound track choice, subtitles, reminders.
 
 ## Files

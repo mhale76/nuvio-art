@@ -64,10 +64,13 @@ const os = require('os');
 const crypto = require('crypto');
 const { spawn } = require('child_process');
 
-const VERSION = '0.17.1';
+const VERSION = '0.18.0';
 const DISPATCHARR = (process.env.DISPATCHARR_URL || 'http://192.168.1.29:9191').replace(/\/$/, '');
 const PORT = parseInt(process.env.PORT || '8412', 10);
 const REFRESH_MS = parseInt(process.env.REFRESH_MINUTES || '30', 10) * 60000;
+// Which Dispatcharr channel profiles make up the line-up, by name, in order: "Lounge,Live". Empty means
+// every channel Dispatcharr has, which includes ones the TVs never see because they are in no profile.
+const PROFILES = (process.env.CHANNEL_PROFILES || '').split(',').map((x) => x.trim()).filter(Boolean);
 const MAX_SESSIONS = parseInt(process.env.MAX_SESSIONS || '3', 10);
 const WORK = process.env.WORK_DIR || path.join(os.tmpdir(), 'home-tv');
 const FFMPEG = process.env.FFMPEG || 'ffmpeg';
@@ -264,11 +267,15 @@ setInterval(() => { if (state.channels.length) { archive(Date.now()); if (Date.n
 
 async function refresh() {
   try {
-    const [m3u, epg] = await Promise.all([
-      fetch(DISPATCHARR + '/output/m3u').then((r) => { if (!r.ok) throw new Error('playlist ' + r.status); return r.text(); }),
+    const lists = PROFILES.length ? PROFILES.map((n) => '/output/m3u/' + encodeURIComponent(n)) : ['/output/m3u'];
+    const [m3us, epg] = await Promise.all([
+      Promise.all(lists.map((u) => fetch(DISPATCHARR + u).then((r) => { if (!r.ok) throw new Error('playlist ' + u + ' ' + r.status); return r.text(); }))),
       fetch(DISPATCHARR + '/output/epg').then((r) => { if (!r.ok) throw new Error('guide ' + r.status); return r.text(); })
     ]);
-    const channels = parseM3U(m3u);
+    // one line-up from the profiles asked for: a channel in two of them counts once, and the whole is in number order
+    const channels = [], got = new Set();
+    for (const text of m3us) for (const c of parseM3U(text)) if (!got.has(c.id)) { got.add(c.id); channels.push(c); }
+    if (PROFILES.length > 1) { const n = (c) => (typeof c.num === 'number' ? c.num : 1e9); channels.sort((a, b) => n(a) - n(b)); }
     if (!channels.length) throw new Error('playlist came back empty');
     const g = parseEPG(epg);
     archive(Date.now());      // from the guide about to be replaced
@@ -1483,7 +1490,7 @@ async function handle(req, res) {
 
   if (p === '/health') {
     const ahead = state.horizon ? Math.round((state.horizon - now) / 360000) / 10 : null;
-    return json(res, state.channels.length ? 200 : 503, { version: VERSION, channels: state.channels.length,
+    return json(res, state.channels.length ? 200 : 503, { version: VERSION, channels: state.channels.length, profiles: PROFILES.length ? PROFILES : 'all',
       programmes: state.programmes, guide_hours_ahead: ahead, refreshed_at: state.refreshedAt,
       playing: sessions.size, error: state.error,
       history_days: HISTORY_DAYS, history_programmes: past.count, guide_from: state.from || null,
