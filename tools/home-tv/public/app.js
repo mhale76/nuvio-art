@@ -225,7 +225,8 @@ window.htvPic = function (u, logoId, esc) {
     const q = document.getElementById('q'), hits = document.getElementById('hits');
     const hit = (x, now) => '<a class="showrow" href="#/prog/' + x.ch + '/' + x.s + '"><span class="mid"><b>' + esc(x.t) + '</b><span>' +
       (x.on ? 'Until ' + hm(x.e) : (x.past ? 'Shown ' : '') + dayLabel(x.s) + ', ' + hm(x.s)) + ' &middot; ' + esc((x.num == null ? '' : x.num + ' ') + x.name) +
-      (x.n > 1 ? ' &middot; ' + (x.n - 1) + ' more showing' + (x.n > 2 ? 's' : '') : '') + '</span></span>' + (x.on ? '<span class="live">On now</span>' : '') + '</a>';
+      (x.n > 1 ? ' &middot; ' + (x.n - 1) + ' more showing' + (x.n > 2 ? 's' : '') : '') +
+      (!x.past && x.gone ? ' &middot; shown ' + (x.gone === 1 ? 'once' : x.gone + ' times') + ' this week' : '') + '</span></span>' + (x.on ? '<span class="live">On now</span>' : '') + '</a>';
     const run = () => {
       const text = Q.s = q.value.trim(), low = text.toLowerCase();
       clearTimeout(Q.timer);

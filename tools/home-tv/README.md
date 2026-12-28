@@ -257,7 +257,9 @@ Added in 0.16.0: **seven days back.**
   Their sheet leads with Catch up.
 - A programme already shown: no Watch live, its links sit under "Catch up".
   Every details page lists "Shown this week" for the same title.
-- Search finds programmes that were only shown in the past, marked "Shown".
+- Search still leads with what is coming: the next showing and how many more.
+  0.16.1 adds how often the title was shown this week. Programmes only shown
+  in the past come after, marked "Shown".
 - Home (phone and TV): a "Shown this week" row. Evening programmes on channels
   whose broadcaster has a catch-up app, newest first, one card per title.
 - `/api/guide` gives `from` and `to`. `/api/channel/<id>?s=` gives one programme
