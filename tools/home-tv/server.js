@@ -64,7 +64,7 @@ const os = require('os');
 const crypto = require('crypto');
 const { spawn, spawnSync } = require('child_process');
 
-const VERSION = '0.22.0';
+const VERSION = '0.23.0';
 const DISPATCHARR = (process.env.DISPATCHARR_URL || 'http://192.168.1.29:9191').replace(/\/$/, '');
 const PORT = parseInt(process.env.PORT || '8412', 10);
 const REFRESH_MS = parseInt(process.env.REFRESH_MINUTES || '30', 10) * 60000;
@@ -1259,7 +1259,9 @@ function parseTracks(text) {
     const m = /^\s*Stream #0:\d+(?:\[[^\]]*\])?(?:\((\w+)\))?: (Video|Audio|Subtitle): ([\w-]+)(.*)$/.exec(line);
     if (!m) continue;
     const lang = m[1] || '', codec = m[3], rest = m[4];
-    if (m[2] === 'Video' && !out.video) out.video = { codec, size: (/(\d{3,4}x\d{3,4})/.exec(rest) || [])[1] || '' };
+    if (m[2] === 'Video' && !out.video) out.video = { codec, size: (/(\d{3,4}x\d{3,4})/.exec(rest) || [])[1] || '',
+      fps: +((/([\d.]+) fps/.exec(rest) || [])[1] || 0) || 0, bits: /p10(le|be)?\b|Main 10/.test(rest) ? 10 : 8,
+      hdr: /arib-std-b67/.test(rest) ? 'HLG' : /smpte2084/.test(rest) ? 'HDR10' : /bt2020/.test(rest) ? 'wide colour' : '' };
     else if (m[2] === 'Audio') out.audio.push({ lang, codec, ch: (/(mono|stereo|5\.1|7\.1|\d+ channels)/.exec(rest) || [])[1] || '',
       note: /visual impaired|descriptions/.test(rest) ? 'audio description' : /hearing impaired/.test(rest) ? 'hearing impaired' : '' });
     else if (m[2] === 'Subtitle') out.subs.push({ lang, codec });
@@ -1340,6 +1342,25 @@ function ffmpegReady() {
   try { ff.ok = spawnSync(FFMPEG, ['-version'], { stdio: 'ignore', timeout: 5000 }).status === 0; } catch (e) { ff.ok = false; }
   if (ff.ok) log('ffmpeg is ready');
   return ff.ok;
+}
+
+// Update from the app itself. The container fetches the code at each start, so stopping the app is the update:
+// Docker starts it again at once. The check asks the same place the start command fetches from.
+const SOURCE_URL = (process.env.SOURCE_URL || 'https://raw.githubusercontent.com/mhale76/nuvio-art/home-tv-stage1/tools/home-tv').replace(/\/+$/, '');
+const BOOT = Date.now();
+const upd = { at: 0, latest: '', error: '' };
+const newer = (a, b) => { const x = String(a).split('.').map(Number), y = String(b).split('.').map(Number); for (let i = 0; i < 3; i++) { if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) > (y[i] || 0); } return false; };
+async function latestVersion() {
+  if (Date.now() - upd.at < 60000) return upd;
+  upd.at = Date.now();
+  try {
+    const r = await fetch(SOURCE_URL + '/server.js', { signal: AbortSignal.timeout(10000), headers: { 'User-Agent': 'HomeTV/' + VERSION } });
+    if (!r.ok) throw new Error('answered ' + r.status);
+    const m = /const VERSION = '([\d.]+)'/.exec(await r.text());
+    if (!m) throw new Error('no version found');
+    upd.latest = m[1]; upd.error = '';
+  } catch (e) { upd.error = e.name === 'TimeoutError' ? 'no answer' : String(e.message || e); }
+  return upd;
 }
 
 function startSession(ch) {
@@ -1551,7 +1572,7 @@ async function handle(req, res) {
     const ahead = state.horizon ? Math.round((state.horizon - now) / 360000) / 10 : null;
     return json(res, state.channels.length ? 200 : 503, { version: VERSION, channels: state.channels.length, profiles: PROFILES.length ? PROFILES : 'all',
       programmes: state.programmes, guide_hours_ahead: ahead, refreshed_at: state.refreshedAt,
-      playing: sessions.size, player: ffmpegReady() ? 'ready' : 'setting up', error: state.error,
+      playing: sessions.size, player: ffmpegReady() ? 'ready' : 'setting up', boot: BOOT, error: state.error,
       history_days: HISTORY_DAYS, history_programmes: past.count, guide_from: state.from || null,
       tmdb: !TMDB_KEY ? 'key not set' : tmdbState.ok ? 'connected' : tmdbState.error || 'not checked yet',
       links_kept: Object.keys(links.titles).length, links_checked_by_you: Object.values(links.titles).reduce((n, r) => n + Object.values(r.s).filter((x) => x.src === 'you').length + Object.values(r.e).reduce((m, e) => m + Object.values(e).filter((x) => x.src === 'you').length, 0), 0),
@@ -1591,6 +1612,19 @@ async function handle(req, res) {
     return json(res, 200, { now, id: c.id, num: c.num, name: c.name, group: c.group, logo: !!c.logo, progs: list, prog: (want && progsFor(c).find((x) => x.s === want)) || null });
   }
 
+  if (p === '/api/update' && req.method === 'GET') {
+    const u = await latestVersion();
+    return json(res, 200, { version: VERSION, latest: u.latest || null, newer: !!u.latest && newer(u.latest, VERSION), playing: sessions.size, boot: BOOT, error: u.error || '' });
+  }
+  if (p === '/api/update' && req.method === 'POST') {
+    // only from Home TV's own pages: another website cannot set this header
+    if (req.headers['x-home-tv'] !== 'update') return json(res, 403, { error: 'not from Home TV' });
+    if (sessions.size && url.searchParams.get('force') !== '1') return json(res, 409, { error: 'playing', playing: sessions.size });
+    log('restarting to update, asked from', req.socket.remoteAddress);
+    json(res, 200, { ok: true, boot: BOOT });
+    setTimeout(shutdown, 400);
+    return;
+  }
   if (p === '/api/link' && req.method === 'POST') {
     let raw = '';
     for await (const chunk of req) { raw += chunk; if (raw.length > 4000) return json(res, 413, { error: 'too long' }); }
@@ -1776,9 +1810,10 @@ setInterval(refresh, REFRESH_MS).unref();
 http.createServer((req, res) => {
   handle(req, res).catch((err) => { log('error', req.url, err); if (!res.headersSent) json(res, 500, { error: 'server error' }); });
 }).listen(PORT, () => log('Home TV', VERSION, 'on port', PORT, 'reading', DISPATCHARR));
-for (const sig of ['SIGTERM', 'SIGINT']) process.on(sig, () => {
+function shutdown() {
   for (const s of [...sessions.values()]) endSession(s, 'shutdown');
   if (links.dirty) try { fs.writeFileSync(LINKS_FILE, JSON.stringify({ v: 1, titles: links.titles })); } catch (e) { /* best effort */ }
   if (state.channels.length) { archive(Date.now()); saveHistory(); }
   process.exit(0);
-});
+}
+for (const sig of ['SIGTERM', 'SIGINT']) process.on(sig, shutdown);

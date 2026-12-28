@@ -365,6 +365,17 @@ layout (moved from the menu bar). Full screen asks the browser to hide its own
 bar: tried once on the first key press on a TV, and from Settings. Kept per
 device (`hometv.tvtext`, `hometv.tvfs`).
 
+Changed in 0.23.0: update from the app. Settings (phone and TV) has an Update
+part: "Check for update" asks GitHub which version is there (`GET /api/update`,
+the same address the start command fetches from, `SOURCE_URL` to change it), and
+"Update now" restarts the app (`POST /api/update`), which makes the container
+fetch the code again. It refuses while someone is watching unless told to go
+ahead, and only takes the request from Home TV's own pages (a header another
+website cannot send). The page waits for the app to come back, then loads itself
+again. Anyone who can open Home TV can press it. Also: the notes on what each
+channel carries now include frame rate, bit depth and the kind of HDR, and on
+the TV page Up goes to the row above even when it has scrolled out of sight.
+
 Not built yet: sound track choice, subtitles, reminders.
 
 ## Files

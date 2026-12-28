@@ -874,6 +874,48 @@ window.htvPic = function (u, logoId, esc) {
   }
 
   // ---------- settings ----------
+  // Update: Home TV fetches its latest code each time it starts, so an update is a restart. Asked for here.
+  const U = { st: 'idle', latest: '', ver: '', err: '' };
+  function updHtml() {
+    const b = (act, label, main) => '<button class="btn' + (main ? '' : ' plain') + '" data-upd="' + act + '">' + label + '</button>';
+    const line = { idle: 'Home TV fetches its latest version when it restarts. A restart takes about 10 seconds.', checking: 'Checking\u2026',
+      latest: 'This is the latest version' + (U.ver ? ' (' + esc(U.ver) + ')' : '') + '.', ready: 'Version ' + esc(U.latest) + ' is ready. This one is ' + esc(U.ver) + '.',
+      playing: 'Someone is watching through Home TV. An update stops it for about 10 seconds.', restarting: 'Restarting. This takes about 10 seconds\u2026',
+      slow: 'Still restarting. If this page does not come back in a few minutes, restart home-tv on the NAS.', failed: 'That did not work' + (U.err ? ': ' + esc(U.err) : '') + '.' }[U.st];
+    const btns = { idle: b('check', 'Check for update', true), latest: b('go', 'Restart anyway'), ready: b('go', 'Update now', true),
+      playing: b('force', 'Update anyway', true) + b('cancel', 'Not now'), failed: b('check', 'Try again', true) }[U.st] || '';
+    return '<div class="updline" role="status">' + line + '</div>' + (btns ? '<div class="wbtns" style="margin-top:12px">' + btns + '</div>' : '');
+  }
+  function drawUpd() { const el = document.getElementById('updcard'); if (el) el.innerHTML = updHtml(); }
+  async function updCheck() {
+    U.st = 'checking'; drawUpd();
+    try {
+      const j = await api('/api/update');
+      U.ver = j.version; U.latest = j.latest || ''; U.err = j.error || '';
+      U.st = j.error && !j.latest ? 'failed' : j.newer ? 'ready' : 'latest';
+    } catch (e) { U.st = 'failed'; U.err = 'no answer from Home TV'; }
+    drawUpd();
+  }
+  async function updGo(force) {
+    let boot = 0;
+    try {
+      const r = await fetch('/api/update' + (force ? '?force=1' : ''), { method: 'POST', headers: { 'X-Home-TV': 'update' } });
+      const j = await r.json().catch(() => ({}));
+      if (r.status === 409) { U.st = 'playing'; drawUpd(); return; }
+      if (!r.ok) throw new Error(j.error || 'refused');
+      boot = j.boot;
+    } catch (e) { U.st = 'failed'; U.err = String(e.message || e); drawUpd(); return; }
+    U.st = 'restarting'; drawUpd();
+    const t0 = Date.now();
+    const again = async () => {
+      let j = null;
+      try { j = await fetch('/health', { cache: 'no-store' }).then((r) => r.json()); } catch (e) { /* not back yet */ }
+      if (j && j.boot && j.boot !== boot) { location.reload(); return; }
+      if (Date.now() - t0 > 90000 && U.st !== 'slow') { U.st = 'slow'; drawUpd(); }
+      setTimeout(again, 2000);
+    };
+    setTimeout(again, 2500);
+  }
   async function settings() {
     const theme = store.get('theme', 'auto'), accent = store.get('accent', 'amber');
     const a = ACCENTS.find((x) => x.id === accent) || ACCENTS[0];
@@ -891,7 +933,8 @@ window.htvPic = function (u, logoId, esc) {
       '<div class="mu" style="font-size:13px;margin:16px 0 8px">Empty event channels</div><div class="seg" role="group" aria-label="Empty event channels">' +
       [['1', 'Hide'], ['0', 'Show']].map((t) => '<button data-he="' + t[0] + '" aria-pressed="' + ((hideEmpty() ? '1' : '0') === t[0]) + '" class="' + ((hideEmpty() ? '1' : '0') === t[0] ? 'on' : '') + '">' + t[1] + '</button>').join('') + '</div>' +
       '<div class="mu" style="font-size:12px;margin-top:8px">Live Sport channels with no event on them, going by their name.</div></div>' +
-      '<div class="sec"><h2>About</h2></div><div class="card" id="about"><div class="kv"><span>Home TV</span><span class="mu">checking</span></div></div></div>';
+      '<div class="sec"><h2>About</h2></div><div class="card" id="about"><div class="kv"><span>Home TV</span><span class="mu">checking</span></div></div>' +
+      '<div class="sec"><h2>Update</h2></div><div class="card" id="updcard">' + updHtml() + '</div></div>';
     view.innerHTML = h;
     try {
       const j = await fetch('/health').then((r) => r.json());
@@ -935,7 +978,7 @@ window.htvPic = function (u, logoId, esc) {
       ev.preventDefault(); return;
     }
     if (W.opts && !ev.target.closest('#opts,[data-more]')) setOpts(false);   // a tap anywhere else closes the options
-    const t = ev.target.closest('[data-back],[data-leave],[data-prev],[data-more],[data-fit],[data-sleep],[data-lock],[data-dfav],[data-season],[data-ep],[data-list],[data-listclose],[data-tune],[data-lg],[data-group],[data-sub],[data-empties],[data-he],[data-shift],[data-ch],[data-close],[data-retry],[data-stopwait],[data-tap],[data-fav],[data-pip],[data-full],[data-hs],[data-tvm],[data-day],[data-th],[data-accent],[data-ask],[data-verdict],[data-askclose],[data-paste],[data-savelink]');
+    const t = ev.target.closest('[data-back],[data-leave],[data-prev],[data-more],[data-fit],[data-sleep],[data-lock],[data-dfav],[data-season],[data-ep],[data-list],[data-listclose],[data-tune],[data-lg],[data-group],[data-sub],[data-empties],[data-he],[data-shift],[data-ch],[data-close],[data-retry],[data-stopwait],[data-tap],[data-fav],[data-pip],[data-upd],[data-full],[data-hs],[data-tvm],[data-day],[data-th],[data-accent],[data-ask],[data-verdict],[data-askclose],[data-paste],[data-savelink]');
     if (!t) return;
     const d = t.dataset;
     if ('back' in d) { if (history.length > 1) history.back(); else location.hash = '#/guide'; }
@@ -969,6 +1012,7 @@ window.htvPic = function (u, logoId, esc) {
     else if ('tap' in d) { const v = document.getElementById('v'); v.play().then(() => { document.getElementById('over').hidden = true; }).catch(() => {}); }
     else if ('fav' in d) { toggleFav(d.fav); const c = byId(d.fav); if (c) info(c); }
     else if ('pip' in d) togglePip();
+    else if ('upd' in d) { if (d.upd === 'check') updCheck(); else if (d.upd === 'cancel') { U.st = 'idle'; drawUpd(); } else updGo(d.upd === 'force'); }
     else if ('full' in d) { const st = document.getElementById('stage'); const v = document.getElementById('v'); if (inFull()) document.exitFullscreen(); else if (st.requestFullscreen) st.requestFullscreen().catch(() => {}); else if (v.webkitEnterFullscreen) v.webkitEnterFullscreen(); }
     else if ('ask' in d) { D.ask = { ask: d.ask, name: d.wname, url: d.wurl, ep: d.wep === '1' }; D.said = ''; drawAsk(); }   // the link itself still opens
     else if ('verdict' in d) { const a = D.ask; if (a) sendLink({ url: a.url, name: a.name, scope: a.ep ? 'episode' : 'programme', ok: d.verdict === '1' },
@@ -1052,6 +1096,7 @@ window.htvPic = function (u, logoId, esc) {
   const PPM = 8, ROWH = 88, GHOURS = 12;   // the guide: px per minute, row height, hours loaded. Its visible width is gw()
   const PLAY = '<svg aria-hidden="true" viewBox="0 0 24 24" fill="currentColor"><path d="M7 4l13 8-13 8z"/></svg>';
   const T = { W: 1920, H: 1080, page: 'home', home: null, chans: [], all: [], sub: '', byId: new Map(), off: 0, group: null, y: 0, play: null, backEl: null, zap: [], stripT: 0, depth: 0,
+    u: { st: 'idle', latest: '', ver: '', err: '' },
     g: { group: null, rows: null, start: 0, end: 0, total: 0, gs: 0, gy: 0, at: 0, busy: null, error: false },
     q: { s: '', res: null, seq: 0, timer: 0 } };
 
@@ -1308,6 +1353,36 @@ window.htvPic = function (u, logoId, esc) {
     }, 350);
   });
 
+  // ----- update: a restart of the app on the NAS, which fetches the latest code. Then this page loads itself again
+  function tvUpdDraw() { if (T.page === 'settings' && !T.play) { const was = document.activeElement && document.activeElement.dataset ? document.activeElement.dataset.k || '' : ''; draw(true); if (/^set:upd/.test(was) || !scroll.contains(document.activeElement)) { const e = scroll.querySelector('[data-k="set:upd"]'); if (e) focus(e); } } }
+  async function tvUpdate(act) {
+    const u = T.u;
+    if (act === 'cancel') { u.st = 'idle'; tvUpdDraw(); return; }
+    if (act === 'check') {
+      u.st = 'checking'; tvUpdDraw();
+      try { const j = await api('/api/update'); u.ver = j.version; u.latest = j.latest || ''; u.err = j.error || ''; u.st = j.error && !j.latest ? 'failed' : j.newer ? 'ready' : 'latest'; }
+      catch (e) { u.st = 'failed'; u.err = 'no answer from Home TV'; }
+      tvUpdDraw(); return;
+    }
+    let boot = 0;
+    try {
+      const r = await fetch('/api/update' + (act === 'force' ? '?force=1' : ''), { method: 'POST', headers: { 'X-Home-TV': 'update' } });
+      const j = await r.json().catch(() => ({}));
+      if (r.status === 409) { u.st = 'playing'; tvUpdDraw(); return; }
+      if (!r.ok) throw new Error(j.error || 'refused');
+      boot = j.boot;
+    } catch (e) { u.st = 'failed'; u.err = String(e.message || e); tvUpdDraw(); return; }
+    u.st = 'restarting'; tvUpdDraw();
+    const t0 = Date.now();
+    const again = async () => {
+      let j = null;
+      try { j = await fetch('/health', { cache: 'no-store' }).then((r) => r.json()); } catch (e) { /* not back yet */ }
+      if (j && j.boot && j.boot !== boot) { location.reload(); return; }
+      if (Date.now() - t0 > 90000 && u.st !== 'slow') { u.st = 'slow'; tvUpdDraw(); }
+      setTimeout(again, 2000);
+    };
+    setTimeout(again, 2500);
+  }
   // ----- settings: a few choices, each a row of buttons. OK on one sets it
   function settings() {
     const row = (label, note, name, cur, opts) => '<div class="tvset"><h2>' + label + '</h2>' + (note ? '<p class="tvmu">' + note + '</p>' : '') + '<div class="tvchiprow">' +
@@ -1317,6 +1392,13 @@ window.htvPic = function (u, logoId, esc) {
       row('Text size', 'Makes everything on the big screen bigger or smaller.', 'tvtext', textSize(), SIZES.map((z) => [z[0], z[1]])) +
       row('Full screen', canFs ? (inFs() ? 'On now: the browser\u2019s own bar is hidden.' : 'Hides the browser\u2019s own bar, where the browser allows it. Press OK on On to try it now.') : 'This browser does not offer full screen to web pages.', 'tvfs', fsOn() ? 'on' : 'off', [['on', 'On'], ['off', 'Off']]) +
       row('Empty event channels', 'Live Sport channels with no event on them.', 'hideempty', tvHide() ? '1' : '0', [['1', 'Hide'], ['0', 'Show']]) +
+      '<div class="tvset"><h2>Update</h2><p class="tvmu" role="status">' + ({ idle: 'Home TV fetches its latest version when it restarts. A restart takes about 10 seconds.', checking: 'Checking\u2026',
+        latest: 'This is the latest version' + (T.u.ver ? ' (' + esc(T.u.ver) + ')' : '') + '.', ready: 'Version ' + esc(T.u.latest) + ' is ready. This one is ' + esc(T.u.ver) + '.',
+        playing: 'Someone is watching through Home TV. An update stops it for about 10 seconds.', restarting: 'Restarting. This takes about 10 seconds\u2026',
+        slow: 'Still restarting. If this does not come back in a few minutes, restart home-tv on the NAS.', failed: 'That did not work' + (T.u.err ? ': ' + esc(T.u.err) : '') + '.' }[T.u.st]) + '</p><div class="tvchiprow">' +
+        ({ idle: [['check', 'Check for update']], latest: [['go', 'Restart anyway']], ready: [['go', 'Update now']], playing: [['force', 'Update anyway'], ['cancel', 'Not now']], failed: [['check', 'Try again']],
+          checking: [['', 'Checking\u2026']], restarting: [['', 'Restarting\u2026']], slow: [['', 'Restarting\u2026']] }[T.u.st])   // a waiting state keeps a button, so the remote's focus has somewhere to stay
+          .map((o, i) => '<button class="f tvchip' + (i === 0 && o[0] && T.u.st !== 'latest' ? ' on' : '') + '" data-k="set:upd' + (i || '') + '"' + (o[0] ? ' data-upd="' + o[0] + '"' : ' aria-disabled="true"') + '>' + o[1] + '</button>').join('') + '</div></div>' +
       '<div class="tvset"><h2>Phone layout</h2><p class="tvmu">Leaves the big screen layout on this device. Settings on the phone layout brings it back.</p><div class="tvchiprow"><button class="f tvchip" data-k="set:exit" data-exit>Phone layout</button></div></div></div>';
   }
   function draw(keep) {
@@ -1378,6 +1460,9 @@ window.htvPic = function (u, logoId, esc) {
         if (d <= Math.min(a.height, b.height) * 0.5) continue;               // not above or below
         c.push({ e, d, dx: ax < b.left ? b.left - ax : ax > b.right ? ax - b.right : 0 });
       }
+      // Going up the page, the row above wins over the menu even when it has been scrolled out of sight
+      // (the menu stays put, so it can be nearer on the screen than the row that is really next).
+      if (dir === 'up' && scroll.contains(cur)) { const inPage = c.filter((x) => scroll.contains(x.e)); if (inPage.length) { c.length = 0; c.push(...inPage); } }
       const near = Math.min(...c.map((x) => x.d));
       for (const x of c) if (x.d <= near + 40 * (a.height / Math.max(1, cur.offsetHeight)) && x.dx < score) { score = x.dx; best = x.e; }
     }
@@ -1506,13 +1591,14 @@ window.htvPic = function (u, logoId, esc) {
   });
   stage.addEventListener('click', (ev) => {
     if (T.play && !ev.target.closest('[data-play]')) { const c = T.byId.get(T.play.id); if (c) strip(c); return; }
-    const t = ev.target.closest('[data-page],[data-play],[data-more],[data-open],[data-group],[data-sub],[data-empties],[data-set],[data-close],[data-exit]');
+    const t = ev.target.closest('[data-page],[data-play],[data-more],[data-open],[data-group],[data-sub],[data-empties],[data-set],[data-upd],[data-close],[data-exit]');
     if (!t) return;
     const d = t.dataset;
     if ('exit' in d) {   // two presses, so it cannot happen by accident. Settings > Big screen layout brings it back
       if (t.dataset.sure) { ls.set('tvmode', 'off'); location.href = '/'; }
       else { t.dataset.sure = '1'; t.textContent = 'Press OK again for the phone layout'; t.addEventListener('blur', () => { delete t.dataset.sure; t.textContent = 'Phone layout'; }, { once: true }); }
     }
+    else if ('upd' in d) tvUpdate(d.upd);
     else if ('set' in d) {
       ls.set(d.set, d.v);
       if (d.set === 'tvtext') { fit(); T.g.rows = null; }                       // the guide is laid out again at the new size
