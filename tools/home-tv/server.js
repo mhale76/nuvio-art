@@ -64,7 +64,7 @@ const os = require('os');
 const crypto = require('crypto');
 const { spawn } = require('child_process');
 
-const VERSION = '0.18.1';
+const VERSION = '0.18.2';
 const DISPATCHARR = (process.env.DISPATCHARR_URL || 'http://192.168.1.29:9191').replace(/\/$/, '');
 const PORT = parseInt(process.env.PORT || '8412', 10);
 const REFRESH_MS = parseInt(process.env.REFRESH_MINUTES || '30', 10) * 60000;
@@ -931,9 +931,14 @@ async function waysFor(t, pr, names, epName, dbg, epNo) {
     const slot = await bbcSlot(names[0], pr, dbg);
     if (slot) {
       const e = { id: 'iplayer', name: 'BBC iPlayer', by: 'bbc', url: 'https://www.bbc.co.uk/iplayer/episode/' + slot.pid + '/' + slug((slot.title + ' ' + slot.sub).trim()) };
-      const i = eps.findIndex((x) => x.id === 'iplayer');
-      if (i >= 0) eps[i] = e; else eps.push(e);
-      if (slot.tleo && slot.tleo !== slot.pid) offer(bbcBtn, 'https://www.bbc.co.uk/iplayer/episodes/' + slot.tleo + '/' + slug(slot.title), 'service', 'all episodes');
+      if (t && t.kind !== 'tv') {
+        // a film has no episodes: the page in that slot is the film's own page, and it goes first
+        bbcBtn.cands.unshift({ url: e.url, src: 'service', note: 'its own page' });
+      } else {
+        const i = eps.findIndex((x) => x.id === 'iplayer');
+        if (i >= 0) eps[i] = e; else eps.push(e);
+        if (slot.tleo && slot.tleo !== slot.pid) offer(bbcBtn, 'https://www.bbc.co.uk/iplayer/episodes/' + slot.tleo + '/' + slug(slot.title), 'service', 'all episodes');
+      }
     }
   }
 

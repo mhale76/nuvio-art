@@ -300,6 +300,10 @@ Changed in 0.18.1: any group whose name starts "Live:" (the provider's event
 channels, for example "Live: Motorsport") is shown as one group, "Live Sport".
 In this app only.
 
+Changed in 0.18.2: a film on a BBC channel. iPlayer's schedule gives the film's
+page for that slot, and the BBC iPlayer button now opens it ("its own page").
+Before, the page was found and then not used, because a film has no episodes.
+
 Not built yet: sound track choice, subtitles, reminders.
 
 ## Files
