@@ -740,6 +740,9 @@ window.htvPic = function (u, logoId, esc) {
     renderDetail();
   }
   // Under the buttons: a question after a tap ("was that the right place?"), and a box to paste a link into.
+  // Where a link lands, in a couple of words: shown first on its button.
+  const goes = (note, episodic) => ({ 'its own page': episodic ? 'Programme page' : 'Film page', 'all episodes': 'All episodes', search: 'Search',
+    'via TMDB': 'Via TMDB', 'open and search': 'Open and search' }[note] || (note ? note.charAt(0).toUpperCase() + note.slice(1) : ''));
   function askBar() {
     const w = D.j && D.j.ways; if (!w) return '';
     let h = '';
@@ -747,7 +750,9 @@ window.htvPic = function (u, logoId, esc) {
       const a = D.ask;
       h += '<div class="wbar" role="group" aria-label="About the link you opened">' + (a.ask === 'remove'
         ? '<span>' + esc(a.name) + ': a link you added.</span><span class="wbtns"><button class="btn plain" data-verdict="0">Remove it</button><button class="btn plain" data-askclose>Keep it</button></span>'
-        : '<span>Did ' + esc(a.name) + ' open the right ' + (a.ep ? 'episode' : 'programme') + '?</span><span class="wbtns"><button class="btn" data-verdict="1">Right place</button><button class="btn plain" data-verdict="0">Wrong</button><button class="btn plain" data-askclose aria-label="Not now">Not now</button></span>') + '</div>';
+        : '<span>' + (a.ep ? 'Did ' + esc(a.name) + ' open the right episode?'
+            : 'Did ' + esc(a.name) + ' open ' + esc(D.j.tmdb ? D.j.tmdb.title : D.j.prog.t) + '?' + (w.episodic ? '<small>This link goes to the programme, not to one episode, so any episode counts.</small>' : '')) +
+          '</span><span class="wbtns"><button class="btn" data-verdict="1">Right place</button><button class="btn plain" data-verdict="0">Wrong</button><button class="btn plain" data-askclose aria-label="Not now">Not now</button></span>') + '</div>';
     }
     if (D.said) h += '<div class="wsaid" role="status">' + esc(D.said) + '</div>';
     h += D.paste
@@ -800,6 +805,7 @@ window.htvPic = function (u, logoId, esc) {
     if (p.e > now) h += '<a class="btn dwatch" href="#/watch/' + c.id + '">' + (on ? ICON.play + 'Watch live' : 'Go to channel') + '</a>';   // nothing to watch live once it has been shown
     const epLine = [epCode(j.ep) || p.ep, p.st].filter(Boolean).join(': ');
     if (epLine) h += '<div class="dep">' + esc(epLine) + '</div>';
+    else if (t && t.kind === 'tv') h += '<div class="dep mu">The guide does not say which episode this is.</div>';
     if (p.d) h += '<p class="dsyn">' + esc(p.d) + '</p>';
     if (t && t.overview && t.overview !== p.d) h += (p.d ? '<h2 class="dh">About the ' + (t.kind === 'tv' ? 'series' : 'film') + '</h2>' : '') + '<p class="dsyn' + (p.d ? ' mu' : '') + '">' + esc(t.overview) + '</p>';
     if (t && t.by.length) h += '<div class="mu dby">' + (t.kind === 'tv' ? 'Created by ' : 'Directed by ') + esc(t.by.join(' and ')) + '</div>';
@@ -812,7 +818,7 @@ window.htvPic = function (u, logoId, esc) {
         w.list.map((x) => '<a class="way' + (x.mark ? ' ' + x.mark : '') + '" href="' + esc(x.url) + '" target="_blank" rel="noopener"' +
           (x.ask ? ' data-ask="' + x.ask + '" data-wname="' + esc(x.name) + '" data-wurl="' + esc(x.url) + '" data-wep="' + (x.ep ? 1 : 0) + '"' : '') + '>' +
           (x.logo ? '<img class="wlogo" src="' + esc(img(x.logo, 'w92')) + '" alt="" loading="lazy">' : '<span class="wlogo" aria-hidden="true">' + esc(x.name[0]) + '</span>') +
-          '<span class="wt"><b>' + esc(x.name) + '</b><span>' + (x.mark === 'you' ? (x.ep ? 'This episode, checked by you' : 'Checked by you') : x.mark === 'guess' ? 'Best guess' : esc(x.kind) + (x.note ? ', ' + esc(x.note) : '')) + '</span></span></a>').join('') +
+          '<span class="wt"><b>' + esc(x.name) + '</b><span>' + (x.mark === 'you' ? (x.ep ? 'This episode, checked by you' : 'Checked by you') : x.mark === 'guess' ? 'Best guess' : x.ep ? esc(x.kind) : (goes(x.note, w.episodic) ? esc(goes(x.note, w.episodic)) + ' &middot; ' : '') + esc(x.kind)) + '</span></span></a>').join('') +
         (w.more && w.link ? '<a class="way" href="' + esc(w.link) + '" target="_blank" rel="noopener"><span class="wlogo" aria-hidden="true">&pound;</span><span class="wt"><b>Rent or buy</b><span>Options on TMDB</span></span></a>' : '') + '</div>' +
         (w.list.length || w.nuvio ? '' : '<div class="mu" style="font-size:12px;margin-top:8px">No links for this yet.</div>') +
         '<div id="wask">' + askBar() + '</div>';

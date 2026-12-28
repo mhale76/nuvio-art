@@ -341,6 +341,12 @@ each, then the last-good copy is used). Until ffmpeg is back, `/health` says
 up", without taking a connection. `/data/start-ffmpeg.log` shows what the last
 start did and how long it took.
 
+Changed in 0.21.0: clearer link checks. Each button under "Watch other episodes"
+or "Catch up" now starts with where it lands (Programme page, All episodes, This
+episode, Film page, Search). The question after a tap names the programme and
+says that any episode counts when the link is to the programme. A series page
+says so when the guide gives no episode for that showing.
+
 Not built yet: sound track choice, subtitles, reminders.
 
 ## Files
