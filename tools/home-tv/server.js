@@ -64,7 +64,7 @@ const os = require('os');
 const crypto = require('crypto');
 const { spawn } = require('child_process');
 
-const VERSION = '0.17.0';
+const VERSION = '0.17.1';
 const DISPATCHARR = (process.env.DISPATCHARR_URL || 'http://192.168.1.29:9191').replace(/\/$/, '');
 const PORT = parseInt(process.env.PORT || '8412', 10);
 const REFRESH_MS = parseInt(process.env.REFRESH_MINUTES || '30', 10) * 60000;
@@ -97,9 +97,11 @@ const TMDB_IMG = process.env.TMDB_IMG || 'https://image.tmdb.org/t/p/';
 const CACHE_FILE = process.env.CACHE_FILE || '/data/tmdb-cache.json';
 const LINKS_FILE = process.env.LINKS_FILE || '/data/links.json';   // our own store of links, kept for good
 const CHECK_VIA = process.env.CHECK_VIA || '';   // tests only: fetch guessed pages through this address
-// Whether the NAS opens a guessed programme page to confirm it. Off: Channel 4's terms of use do not allow
-// automated tools on its services, and 5's pages gave wrong answers. A guess is offered as a best guess instead.
-const CHECK_GUESSES = process.env.CHECK_GUESSES === '1' || !!CHECK_VIA;
+// Whether the NAS opens a guessed programme page, once per title, to confirm it. On. It was switched off in
+// 0.16.0 because Channel 4's terms of use do not allow automated tools on its services; Mark's decision,
+// 28 Dec 2026, was to switch it back on: personal use at home, one page per title. CHECK_GUESSES=0 turns it off.
+// 5's pages are never opened: the check gave wrong answers there, so a 5 guess stays a best guess.
+const CHECK_GUESSES = process.env.CHECK_GUESSES !== '0';
 const TMDB_TTL_MS = 7 * 86400000;
 const TRACKS_FILE = process.env.TRACKS_FILE || '/data/tracks.json';
 const WIKIDATA = process.env.WIKIDATA_URL || 'https://www.wikidata.org/wiki/Special:EntityData/';

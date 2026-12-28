@@ -284,6 +284,10 @@ only opens the iPlayer app. `BBC_EPISODES=0` turns it off.
 `/api/programme?...&debug=1` shows `bbcSchedule` (channel id, day, status,
 slots, matched).
 
+Changed in 0.17.1: the check of a guessed programme page is back on by default
+(Mark's decision, 28 Dec 2026). `CHECK_GUESSES=0` turns it off. 5's pages are
+still never opened.
+
 Not built yet: sound track choice, subtitles, reminders.
 
 ## Files
