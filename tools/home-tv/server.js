@@ -64,7 +64,7 @@ const os = require('os');
 const crypto = require('crypto');
 const { spawn, spawnSync } = require('child_process');
 
-const VERSION = '0.21.0';
+const VERSION = '0.21.1';
 const DISPATCHARR = (process.env.DISPATCHARR_URL || 'http://192.168.1.29:9191').replace(/\/$/, '');
 const PORT = parseInt(process.env.PORT || '8412', 10);
 const REFRESH_MS = parseInt(process.env.REFRESH_MINUTES || '30', 10) * 60000;
@@ -1275,7 +1275,13 @@ setInterval(() => {
   fs.writeFile(TRACKS_FILE, JSON.stringify([...tracks]), (err) => { if (err) log('track notes not saved:', err.code || err.message); });
 }, 30000).unref();
 
+// When this app lets go of a stream, Dispatcharr takes a few seconds to count the connection as free.
+// A channel asked for inside that time is refused once, then gets a second and third go straight away:
+// that is what a change of channel is when a TV holds the other connection.
+let letGoAt = 0;
+const SOON_MS = 9000, AGAIN_MS = 2000;
 function endSession(sess, why) {
+  if (sess.rq && why !== 'no free connection') letGoAt = Date.now();
   if (sessions.get(sess.ch) === sess) sessions.delete(sess.ch);
   for (const c of sess.viewers.keys()) ended.set(c, { why, at: Date.now(), ch: sess.ch });
   sess.viewers.clear();
@@ -1284,6 +1290,9 @@ function endSession(sess, why) {
   fs.rm(sess.dir, { recursive: true, force: true }, () => {});
   log('stopped', sess.ch, why);
 }
+
+// The same, for a try that never got a connection: it must not count as giving one up.
+function endSessionQuiet(sess) { const at = letGoAt; endSession(sess, 'no free connection'); letGoAt = at; }
 
 function dropViewer(sess, client, why) {
   if (!sess.viewers.delete(client)) return;
@@ -1661,7 +1670,21 @@ async function handle(req, res) {
       sess = startSession(c);
     }
     sess.viewers.set(client, { seen: now, state: 'ok', since: now });
-    const r = await sess.ready;
+    let r = await sess.ready;
+    // refused for want of a connection just after we gave one up: it is about to come free
+    for (let go = 0; go < 2 && r.error === 'busy' && r.why === 'limit' && Date.now() - letGoAt < SOON_MS; go++) {
+      if (sessions.get(c.id) === sess) endSessionQuiet(sess);
+      await new Promise((ok) => setTimeout(ok, AGAIN_MS));
+      if (res.destroyed || sessions.has(c.id)) break;      // the viewer has gone, or someone else started it meanwhile
+      log('asking again for', c.id, 'after a channel change');
+      sess = startSession(c);
+      sess.viewers.set(client, { seen: Date.now(), state: 'ok', since: Date.now() });
+      r = await sess.ready;
+    }
+    ended.delete(client);     // the refused tries above are not the end of this viewer's stream
+    if (sessions.has(c.id) && sessions.get(c.id) !== sess) {   // started by another viewer while we waited: join it
+      sess = sessions.get(c.id); sess.viewers.set(client, { seen: Date.now(), state: 'ok', since: Date.now() }); r = await sess.ready;
+    }
     if (r.error) {
       if (sessions.get(c.id) === sess) endSession(sess, r.error === 'busy' ? 'no free connection' : 'did not start');
       ended.delete(client);

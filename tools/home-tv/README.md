@@ -347,6 +347,14 @@ episode, Film page, Search). The question after a tap names the programme and
 says that any episode counts when the link is to the programme. A series page
 says so when the guide gives no episode for that showing.
 
+Changed in 0.21.1: changing channel when a TV holds the other connection.
+Dispatcharr takes about three seconds to count a connection as free after the
+app lets it go, and gives up on a new request after about two and a half. So a
+change of channel was refused and the page showed "Waiting for a free
+connection" for ten seconds. Now, when the app has let a stream go in the last
+nine seconds and is refused, it asks again after two seconds, twice at most,
+before saying the connections are busy.
+
 Not built yet: sound track choice, subtitles, reminders.
 
 ## Files
