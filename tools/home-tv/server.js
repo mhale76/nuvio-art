@@ -64,13 +64,18 @@ const os = require('os');
 const crypto = require('crypto');
 const { spawn } = require('child_process');
 
-const VERSION = '0.18.2';
+const VERSION = '0.18.3';
 const DISPATCHARR = (process.env.DISPATCHARR_URL || 'http://192.168.1.29:9191').replace(/\/$/, '');
 const PORT = parseInt(process.env.PORT || '8412', 10);
 const REFRESH_MS = parseInt(process.env.REFRESH_MINUTES || '30', 10) * 60000;
 // Which Dispatcharr channel profiles make up the line-up, by name, in order: "Lounge,Live". Empty means
 // every channel Dispatcharr has, which includes ones the TVs never see because they are in no profile.
 const PROFILES = (process.env.CHANNEL_PROFILES || '').split(',').map((x) => x.trim()).filter(Boolean);
+// The Live profile holds the event channels. In this app they show as one group. A channel counts when it is in that
+// profile and in no other, or when its number is in the event range (those can sit in a second profile as well).
+const LIVE_PROFILE = (process.env.LIVE_PROFILE || 'Live').trim().toLowerCase();
+const LIVE_GROUP = (process.env.LIVE_GROUP === undefined ? 'Live Sport' : process.env.LIVE_GROUP).trim();   // empty: groups stay as they are
+const LIVE_RANGE = (process.env.LIVE_RANGE || '1000-1999').split('-').map(Number);
 const MAX_SESSIONS = parseInt(process.env.MAX_SESSIONS || '3', 10);
 const WORK = process.env.WORK_DIR || path.join(os.tmpdir(), 'home-tv');
 const FFMPEG = process.env.FFMPEG || 'ffmpeg';
@@ -273,8 +278,15 @@ async function refresh() {
       fetch(DISPATCHARR + '/output/epg').then((r) => { if (!r.ok) throw new Error('guide ' + r.status); return r.text(); })
     ]);
     // one line-up from the profiles asked for: a channel in two of them counts once, and the whole is in number order
-    const channels = [], got = new Set();
-    for (const text of m3us) for (const c of parseM3U(text)) if (!got.has(c.id)) { got.add(c.id); channels.push(c); }
+    const channels = [], got = new Map();      // channel id -> which of the profiles it is in
+    m3us.forEach((text, i) => { for (const c of parseM3U(text)) { if (!got.has(c.id)) { got.set(c.id, []); channels.push(c); } got.get(c.id).push(i); } });
+    const live = PROFILES.findIndex((n) => n.toLowerCase() === LIVE_PROFILE);
+    if (live >= 0 && LIVE_GROUP) for (const c of channels) {
+      const inP = got.get(c.id);
+      if (!inP.includes(live)) continue;
+      const event = typeof c.num === 'number' && c.num >= LIVE_RANGE[0] && c.num <= LIVE_RANGE[1];
+      if (inP.length === 1 || event) c.group = LIVE_GROUP;
+    }
     if (PROFILES.length > 1) { const n = (c) => (typeof c.num === 'number' ? c.num : 1e9); channels.sort((a, b) => n(a) - n(b)); }
     if (!channels.length) throw new Error('playlist came back empty');
     const g = parseEPG(epg);

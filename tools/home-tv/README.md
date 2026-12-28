@@ -304,6 +304,14 @@ Changed in 0.18.2: a film on a BBC channel. iPlayer's schedule gives the film's
 page for that slot, and the BBC iPlayer button now opens it ("its own page").
 Before, the page was found and then not used, because a film has no episodes.
 
+Changed in 0.18.3: the Live profile is one group, "Live Sport". With
+`CHANNEL_PROFILES` set, a channel takes that group when it is in the profile
+named `Live` and in no other, or when it is in `Live` and numbered 1000 to 1999
+(the event channels, which can sit in a second profile too). Plex channels that
+are in both profiles keep their own groups. In this app only. Settings, all with
+defaults: `LIVE_PROFILE` (`Live`), `LIVE_GROUP` (`Live Sport`; empty leaves the
+groups as Dispatcharr names them), `LIVE_RANGE` (`1000-1999`).
+
 Not built yet: sound track choice, subtitles, reminders.
 
 ## Files
