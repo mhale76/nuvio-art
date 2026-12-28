@@ -246,6 +246,28 @@ other, with two or more words that carry meaning. Misses kept under the old
 rule are asked again. A film with no match now says "Watch any time", not
 "Watch other episodes".
 
+Added in 0.16.0: **seven days back.**
+
+- The feed from Dispatcharr only carries today onwards, so the app keeps its own
+  record of programmes as they finish, in `HISTORY_FILE` (`/data/history.json`),
+  for `HISTORY_DAYS` days (default 7, 0 turns it off). It starts from the day it
+  is switched on. Saved every 15 minutes and when the app stops.
+- Guide (phone): a row of days, back and forward. Earlier keeps going back to
+  the start of the history. Programmes already shown are dimmed and still open.
+  Their sheet leads with Catch up.
+- A programme already shown: no Watch live, its links sit under "Catch up".
+  Every details page lists "Shown this week" for the same title.
+- Search finds programmes that were only shown in the past, marked "Shown".
+- Home (phone and TV): a "Shown this week" row. Evening programmes on channels
+  whose broadcaster has a catch-up app, newest first, one card per title.
+- `/api/guide` gives `from` and `to`. `/api/channel/<id>?s=` gives one programme
+  at any time. `/health` has `history_days`, `history_programmes`, `guide_from`.
+
+Changed in 0.16.0: the NAS no longer opens a guessed programme page to confirm
+it (`CHECK_GUESSES`, off). Channel 4's terms of use do not allow automated tools
+on its services. A guess is offered as "Best guess" and Right place or Wrong
+decides. Guesses confirmed before this stay as they are.
+
 Not built yet: sound track choice, subtitles, reminders.
 
 ## Files

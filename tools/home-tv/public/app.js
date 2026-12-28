@@ -176,6 +176,8 @@ window.htvPic = function (u, logoId, esc) {
       h += nrow('now', 'On now', j.onNow.map((c, i) => ncard({ href: '#/watch/' + c.id, img: c.img, logo: c.logo ? c.id : '', label: chLabel(c), bar: pct(c, now).toFixed(0), title: c.t, sub: 'Until ' + hm(c.e) }, i)));
       h += nrow('films', 'Films on TV, today and tomorrow', j.films.map((f, i) => ncard({ href: '#/prog/' + f.ch + '/' + f.s, img: f.wide ? j.img + 'w780' + f.wide : f.img, logo: f.logo ? f.ch : '', tag: f.on ? 'On now' : '',
         title: f.t, sub: (f.on ? 'Until ' + hm(f.e) : whenText(f.s)) + ' \u00b7 ' + chLabel(f) }, i + 5)));
+      h += nrow('missed', 'Shown this week', (j.missed || []).map((m, i) => ncard({ href: '#/prog/' + m.ch + '/' + m.s, img: m.img, logo: m.logo ? m.ch : '', tag: m.svc,
+        title: m.t, sub: dayLabel(m.s) + ', ' + hm(m.s) + ' \u00b7 ' + chLabel(m) }, i + 4)));
       h += nrow('catch', 'Catch up', j.catchup.map((x, i) => ncard({ href: x.url, ext: true, img: x.img, tag: x.name, title: x.t, sub: 'Opens ' + x.name }, i + 2)));
     }
     h += '</div>';
@@ -222,7 +224,7 @@ window.htvPic = function (u, logoId, esc) {
       '<input class="find" id="q" type="search" autocomplete="off"><div id="hits"></div></div>';
     const q = document.getElementById('q'), hits = document.getElementById('hits');
     const hit = (x, now) => '<a class="showrow" href="#/prog/' + x.ch + '/' + x.s + '"><span class="mid"><b>' + esc(x.t) + '</b><span>' +
-      (x.on ? 'Until ' + hm(x.e) : dayLabel(x.s) + ', ' + hm(x.s)) + ' &middot; ' + esc((x.num == null ? '' : x.num + ' ') + x.name) +
+      (x.on ? 'Until ' + hm(x.e) : (x.past ? 'Shown ' : '') + dayLabel(x.s) + ', ' + hm(x.s)) + ' &middot; ' + esc((x.num == null ? '' : x.num + ' ') + x.name) +
       (x.n > 1 ? ' &middot; ' + (x.n - 1) + ' more showing' + (x.n > 2 ? 's' : '') : '') + '</span></span>' + (x.on ? '<span class="live">On now</span>' : '') + '</a>';
     const run = () => {
       const text = Q.s = q.value.trim(), low = text.toLowerCase();
@@ -247,14 +249,15 @@ window.htvPic = function (u, logoId, esc) {
   }
 
   // ---------- guide ----------
-  const G = { start: 0, hours: 6, pxm: 3.4, pick: null };
+  const G = { start: 0, hours: 6, pxm: 3.4, pick: null, from: 0 };
+  const dayStart = (t) => { const d = new Date(t); return new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime(); };
   async function guide() {
     const wide = window.innerWidth >= 900;
     const chw = wide ? 160 : 84;
     if (!G.start) G.start = Math.floor(Date.now() / 1800000) * 1800000;
     view.innerHTML = '<div class="gpage"><div class="ghead"><div class="top"><h1>Guide</h1>' +
       '<div style="display:flex;gap:8px"><button class="chip" data-shift="-3">Earlier</button><button class="chip" data-shift="0">Now</button><button class="chip" data-shift="3">Later</button></div></div>' +
-      chips() + '</div><div class="grid" id="grid"><div class="msg mu" style="margin:20px">Loading guide</div></div><div id="sheet"></div></div>';
+      chips() + '<div class="gdays" id="gdays"></div></div><div class="grid" id="grid"><div class="msg mu" style="margin:20px">Loading guide</div></div><div id="sheet"></div></div>';
     putChips();
     let j;
     try { j = await api('/api/guide?start=' + G.start + '&hours=' + G.hours); } catch (e) {
@@ -263,6 +266,20 @@ window.htvPic = function (u, logoId, esc) {
     if (!location.hash.startsWith('#/guide')) return;
     const progs = new Map(j.channels.map((c) => [c.id, c.progs]));
     const now = Date.now(), width = G.hours * 60 * G.pxm;
+    // the days the guide holds, back and forward, as on a TV guide
+    G.from = j.from || 0;
+    const days = document.getElementById('gdays');
+    if (days && j.from && j.to) {
+      const sel = dayStart(G.start), today = dayStart(now);
+      let dh = '';
+      for (let d = dayStart(j.from), n = 0; d <= j.to && n < 21; d = dayStart(d + 30 * 3600000), n++) {
+        dh += '<button class="gday' + (d === sel ? ' on' : '') + '" data-day="' + d + '" aria-pressed="' + (d === sel) + '">' +
+          (d === today ? 'Today' : new Date(d).toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric' })) + '</button>';
+      }
+      days.innerHTML = dh;
+      const on = days.querySelector('.gday.on');
+      if (on) days.scrollLeft = on.offsetLeft - (days.clientWidth - on.offsetWidth) / 2;
+    }
     const x = (t) => chw + ((t - G.start) / 60000) * G.pxm;
     let h = '<div class="gin" style="width:' + (chw + width) + 'px;--chw:' + chw + 'px"><div class="ruler">';
     for (let t = G.start; t < j.end; t += 1800000) h += '<span style="left:' + x(t) + 'px">' + hm(t) + '</span>';
@@ -272,7 +289,7 @@ window.htvPic = function (u, logoId, esc) {
       for (const p of progs.get(c.id) || []) {
         const l = Math.max(x(p.s), chw), r = Math.min(x(p.e), chw + width);
         if (r - l < 6) continue;
-        h += '<button class="pg' + (p.s <= now && p.e > now ? ' on' : '') + '" style="left:' + (l + 2) + 'px;width:' + (r - l - 4) + 'px" data-ch="' + c.id + '" data-s="' + p.s + '"><b>' + esc(p.t) + '</b><span>' + hm(p.s) + '</span></button>';
+        h += '<button class="pg' + (p.s <= now && p.e > now ? ' on' : p.e <= now ? ' pgpast' : '') + '" style="left:' + (l + 2) + 'px;width:' + (r - l - 4) + 'px" data-ch="' + c.id + '" data-s="' + p.s + '"><b>' + esc(p.t) + '</b><span>' + hm(p.s) + '</span></button>';
       }
       h += '</div>';
     }
@@ -288,16 +305,16 @@ window.htvPic = function (u, logoId, esc) {
     const c = byId(chId), sheet = document.getElementById('sheet');
     if (!c || !sheet) return;
     let p = null;
-    try { const j = await api('/api/channel/' + chId); p = j.progs.find((q) => q.s === s) || null; } catch (e) { /* brief only */ }
-    const now = Date.now(), on = p && p.s <= now && p.e > now;
+    try { const j = await api('/api/channel/' + chId + '?s=' + s); p = j.prog || j.progs.find((q) => q.s === s) || null; } catch (e) { /* brief only */ }
+    const now = Date.now(), on = p && p.s <= now && p.e > now, gone = p && p.e <= now;
     const title = p ? p.t : 'Programme';
     sheet.innerHTML = '<div class="sheet">' + (on ? '<span class="live">On now</span> ' : '') +
-      '<span class="mu" style="font-size:12px">' + esc((c.num == null ? '' : c.num + ' ') + c.name) + (p ? ', ' + hm(p.s) + ' to ' + hm(p.e) : '') + '</span>' +
+      '<span class="mu" style="font-size:12px">' + (gone ? 'Shown ' + dayLabel(p.s) + ' on ' : '') + esc((c.num == null ? '' : c.num + ' ') + c.name) + (p ? ', ' + hm(p.s) + ' to ' + hm(p.e) : '') + '</span>' +
       '<div class="t">' + esc(title) + '</div>' +
       (p && (p.st || p.ep) ? '<div class="mu" style="font-size:12px">' + esc([p.ep, p.st].filter(Boolean).join(' ')) + '</div>' : '') +
       (p && p.d ? '<p>' + esc(p.d) + '</p>' : '') +
-      '<div class="acts"><a class="btn" href="#/watch/' + c.id + '">' + (on ? 'Watch' : 'Go to channel') + '</a>' +
-      (p ? '<a class="btn plain" href="#/prog/' + c.id + '/' + p.s + '">More details</a>' : '') +
+      '<div class="acts">' + (gone ? '<a class="btn" href="#/prog/' + c.id + '/' + p.s + '">Catch up</a><a class="btn plain" href="#/watch/' + c.id + '">Go to channel</a>'
+        : '<a class="btn" href="#/watch/' + c.id + '">' + (on ? 'Watch' : 'Go to channel') + '</a>' + (p ? '<a class="btn plain" href="#/prog/' + c.id + '/' + p.s + '">More details</a>' : '')) +
       '<button class="btn plain icon" data-close aria-label="Close details">&times;</button></div></div>';
     lift(sheet.offsetHeight);
   }
@@ -649,7 +666,7 @@ window.htvPic = function (u, logoId, esc) {
   const dayLabel = (t) => {
     const d = new Date(t), n = new Date(); const day = (x) => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime();
     const diff = Math.round((day(d) - day(n)) / 86400000);
-    return diff === 0 ? 'Today' : diff === 1 ? 'Tomorrow' : d.toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' });
+    return diff === 0 ? 'Today' : diff === 1 ? 'Tomorrow' : diff === -1 ? 'Yesterday' : d.toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' });
   };
   const epCode = (e) => (e ? 'Series ' + e.s + ', episode ' + e.e : '');
   const parseEp = (ep) => { const m = /S\s*(\d+)\s*[ ,.:-]*\s*E(?:p)?\s*(\d+)/i.exec(ep || ''); return m ? { s: +m[1], e: +m[2] } : null; };
@@ -723,7 +740,7 @@ window.htvPic = function (u, logoId, esc) {
     h += '<div class="card dnow">' + (on ? '<span class="live">On now</span> <span class="mu">' + esc((c.num == null ? '' : c.num + ' ') + c.name) + ', ' + minsLeft(p, now) + ' min left</span>' +
         '<div class="span" style="margin-top:8px"><span>' + hm(p.s) + '</span><span class="bar"><i style="width:' + pct(p, now).toFixed(0) + '%"></i></span><span>' + hm(p.e) + '</span></div>'
       : '<b>' + dayLabel(p.s) + ', ' + hm(p.s) + ' to ' + hm(p.e) + '</b><div class="mu" style="font-size:12px;margin-top:2px">' + esc((c.num == null ? '' : c.num + ' ') + c.name) + (p.e <= now ? ', already shown' : '') + '</div>') + '</div>';
-    h += '<a class="btn dwatch" href="#/watch/' + c.id + '">' + (on ? ICON.play + 'Watch live' : 'Go to channel') + '</a>';
+    if (p.e > now) h += '<a class="btn dwatch" href="#/watch/' + c.id + '">' + (on ? ICON.play + 'Watch live' : 'Go to channel') + '</a>';   // nothing to watch live once it has been shown
     const epLine = [epCode(j.ep) || p.ep, p.st].filter(Boolean).join(': ');
     if (epLine) h += '<div class="dep">' + esc(epLine) + '</div>';
     if (p.d) h += '<p class="dsyn">' + esc(p.d) + '</p>';
@@ -733,7 +750,7 @@ window.htvPic = function (u, logoId, esc) {
     // A direct link carries what it is, so a tap can be followed by "was that the right place?".
     const w = j.ways;
     if (w) {
-      h += '<h2 class="dh">' + ((t ? t.kind === 'movie' : /movie|film/i.test(p.c || '')) ? 'Watch any time' : 'Watch other episodes') + '</h2><div class="ways">' +
+      h += '<h2 class="dh">' + (p.e <= now ? 'Catch up' : (t ? t.kind === 'movie' : /movie|film/i.test(p.c || '')) ? 'Watch any time' : 'Watch other episodes') + '</h2><div class="ways">' +
         (w.nuvio ? '<a class="way" href="' + esc(w.nuvio) + '"><span class="wlogo nv" aria-hidden="true">N</span><span class="wt"><b>Nuvio</b><span>Opens it in the app</span></span></a>' : '') +
         w.list.map((x) => '<a class="way' + (x.mark ? ' ' + x.mark : '') + '" href="' + esc(x.url) + '" target="_blank" rel="noopener"' +
           (x.ask ? ' data-ask="' + x.ask + '" data-wname="' + esc(x.name) + '" data-wurl="' + esc(x.url) + '" data-wep="' + (x.ep ? 1 : 0) + '"' : '') + '>' +
@@ -759,6 +776,10 @@ window.htvPic = function (u, logoId, esc) {
       '<a class="showrow" href="#/prog/' + x.ch + '/' + x.s + '"><span class="mid"><b>' + dayLabel(x.s) + ', ' + hm(x.s) + '</b><span>' +
       esc((x.num == null ? '' : x.num + ' ') + x.name) + (x.ep || x.st ? ' &middot; ' + esc([x.ep, x.st].filter(Boolean).join(' ')) : '') + '</span></span>' +
       (x.s <= now ? '<span class="live">On now</span>' : '') + '</a>').join('') + '</div>';
+    const gone = (j.shown || []).slice(0, 8);
+    if (gone.length) side += '<h2 class="dh">Shown this week</h2><div class="shows">' + gone.map((x) =>
+      '<a class="showrow" href="#/prog/' + x.ch + '/' + x.s + '"><span class="mid"><b>' + dayLabel(x.s) + ', ' + hm(x.s) + '</b><span>' +
+      esc((x.num == null ? '' : x.num + ' ') + x.name) + (x.ep || x.st ? ' &middot; ' + esc([x.ep, x.st].filter(Boolean).join(' ')) : '') + '</span></span></a>').join('') + '</div>';
     if (side) h += '<div class="dside">' + side + '</div>';
     h += '<div class="credit">' + (t ? 'Details and artwork come from TMDB, and where-to-watch details from JustWatch. This app uses the TMDB API but is not endorsed or certified by TMDB.' +
         (w && w.credit ? ' Links into each service come from the Streaming Availability API by Movie of the Night.' : '')
@@ -848,7 +869,7 @@ window.htvPic = function (u, logoId, esc) {
       ev.preventDefault(); return;
     }
     if (W.opts && !ev.target.closest('#opts,[data-more]')) setOpts(false);   // a tap anywhere else closes the options
-    const t = ev.target.closest('[data-back],[data-leave],[data-prev],[data-more],[data-fit],[data-sleep],[data-lock],[data-dfav],[data-season],[data-ep],[data-list],[data-listclose],[data-tune],[data-lg],[data-group],[data-shift],[data-ch],[data-close],[data-retry],[data-stopwait],[data-tap],[data-fav],[data-full],[data-hs],[data-tvm],[data-th],[data-accent],[data-ask],[data-verdict],[data-askclose],[data-paste],[data-savelink]');
+    const t = ev.target.closest('[data-back],[data-leave],[data-prev],[data-more],[data-fit],[data-sleep],[data-lock],[data-dfav],[data-season],[data-ep],[data-list],[data-listclose],[data-tune],[data-lg],[data-group],[data-shift],[data-ch],[data-close],[data-retry],[data-stopwait],[data-tap],[data-fav],[data-full],[data-hs],[data-tvm],[data-day],[data-th],[data-accent],[data-ask],[data-verdict],[data-askclose],[data-paste],[data-savelink]');
     if (!t) return;
     const d = t.dataset;
     if ('back' in d) { if (history.length > 1) history.back(); else location.hash = '#/guide'; }
@@ -870,7 +891,8 @@ window.htvPic = function (u, logoId, esc) {
     else if ('tune' in d) { setList(false); go(d.tune); }
     else if ('lg' in d) { W.group = d.lg; renderList(); }
     else if ('group' in d) { S.group = d.group; store.set('group', S.group); route(); }
-    else if ('shift' in d) { G.start = +d.shift ? G.start + d.shift * 3600000 : 0; guide(); }
+    else if ('shift' in d) { G.start = +d.shift ? Math.max(G.start + d.shift * 3600000, G.from ? Math.floor(G.from / 1800000) * 1800000 : 0) : 0; guide(); }
+    else if ('day' in d) { const day = +d.day; G.start = day === dayStart(Date.now()) ? 0 : Math.max(day + (G.start - dayStart(G.start)), G.from ? Math.floor(G.from / 1800000) * 1800000 : 0); guide(); }
     else if ('ch' in d) pick(d.ch, +d.s);
     else if ('close' in d) { document.getElementById('sheet').innerHTML = ''; lift(0); }
     else if ('stopwait' in d) { stopPlay(); if (/^#\/watch\//.test(location.hash)) location.hash = W.from || '#/home'; }
@@ -980,7 +1002,7 @@ window.htvPic = function (u, logoId, esc) {
   function when(s) {
     const d = new Date(s), t = new Date(now()), day = (x) => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime();
     const n = Math.round((day(d) - day(t)) / 86400000);
-    return (n === 0 ? 'Today' : n === 1 ? 'Tomorrow' : d.toLocaleDateString('en-GB', { weekday: 'long' })) + ' ' + hm(s);
+    return (n === 0 ? 'Today' : n === 1 ? 'Tomorrow' : n === -1 ? 'Yesterday' : d.toLocaleDateString('en-GB', { weekday: 'long' })) + ' ' + hm(s);
   }
   // One card. o: key, data (attributes), img, tint, tag, label, bar (per cent), title, sub.
   const card = (o, i) => '<button class="f tvcard" data-k="' + esc(o.key) + '" ' + o.data + '><span class="tvart" style="background:' + TINTS[i % TINTS.length] + '">' + pic(o.img, o.logo) +
@@ -1017,6 +1039,8 @@ window.htvPic = function (u, logoId, esc) {
     s += row('recent', 'Carry on watching', recent.map((c, i) => chCard(c, i + 3, 'recent')));
     s += row('films', 'Films on TV, today and tomorrow', h.films.map((f, i) => card({ key: 'film:' + f.ch + ':' + f.s, data: 'data-more="' + esc(f.ch) + '" data-s="' + f.s + '"', img: f.wide ? h.img + 'w780' + f.wide : f.img, logo: f.logo ? f.ch : '',
       tag: f.on ? 'On now' : '', title: f.t, sub: (f.on ? 'Until ' + hm(f.e) : when(f.s)) + ' \u00b7 ' + chName(f) }, i + 5)));
+    s += row('missed', 'Shown this week', (h.missed || []).map((m, i) => card({ key: 'missed:' + m.ch + ':' + m.s, data: 'data-more="' + esc(m.ch) + '" data-s="' + m.s + '"', img: m.img, logo: m.logo ? m.ch : '',
+      tag: m.svc, title: m.t, sub: when(m.s) + ' \u00b7 ' + chName(m) }, i + 4)));
     s += row('catch', 'Catch up', h.catchup.map((x, i) => card({ key: 'catch:' + x.url, data: 'data-open="' + esc(x.url) + '"', img: x.img, tag: x.name, title: x.t, sub: 'Opens ' + x.name }, i + 2)));
     scroll.innerHTML = s;
   }
@@ -1267,7 +1291,7 @@ window.htvPic = function (u, logoId, esc) {
     const link = (x) => '<a class="f tvbtn" href="' + esc(x.url) + '" target="_blank" rel="noopener"><span>' + esc(x.name) + '<small>' + esc(x.ep ? 'This episode' : x.mark === 'guess' ? 'Best guess' : x.mark === 'you' ? 'Checked by you' : x.kind) + '</small></span></a>';
     panel.innerHTML = '<div class="tvpbox"><div class="tvpart">' + pic(art) + '</div><div class="tvpmain">' +
       '<h2>' + esc((t && t.title) || p.t) + '</h2>' + (meta.length ? '<div class="tvmeta">' + esc(meta.join(' \u00b7 ')) + '</div>' : '') +
-      '<div class="tvpwhen">' + esc((on ? 'On now until ' + hm(p.e) : when(p.s)) + ' on ' + chName(j.channel)) + '</div>' +
+      '<div class="tvpwhen">' + esc((on ? 'On now until ' + hm(p.e) : (p.e <= now() ? 'Shown ' : '') + when(p.s)) + ' on ' + chName(j.channel)) + '</div>' +
       '<p>' + esc((t && t.overview) || p.d || 'No description in the guide.') + '</p>' +
       '<div class="tvbtns">' + (on ? '<button class="f tvbtn main" data-play="' + esc(j.channel.id) + '">' + PLAY + 'Watch live</button>' : '') +
       (w.nuvio ? '<a class="f tvbtn' + (on ? '' : ' main') + '" href="' + esc(w.nuvio) + '"><span>Nuvio<small>Opens it in the app</small></span></a>' : '') +

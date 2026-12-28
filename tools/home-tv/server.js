@@ -64,7 +64,7 @@ const os = require('os');
 const crypto = require('crypto');
 const { spawn } = require('child_process');
 
-const VERSION = '0.15.1';
+const VERSION = '0.16.0';
 const DISPATCHARR = (process.env.DISPATCHARR_URL || 'http://192.168.1.29:9191').replace(/\/$/, '');
 const PORT = parseInt(process.env.PORT || '8412', 10);
 const REFRESH_MS = parseInt(process.env.REFRESH_MINUTES || '30', 10) * 60000;
@@ -80,7 +80,12 @@ const UA = 'HomeTV/' + VERSION;   // how Dispatcharr sees this app, so its own s
 const D_USER = (process.env.DISPATCHARR_USER || '').trim();
 const D_PASS = process.env.DISPATCHARR_PASS || '';
 const START_TIMEOUT_MS = 20000;
-const KEEP_PAST_MS = 6 * 3600000;
+// Programmes already shown are kept for this many days, so the guide can go back and a missed
+// programme can be opened for its catch-up links. The feed itself only carries today onwards, so
+// the app keeps its own record in HISTORY_FILE. 0 turns it off (six hours are still kept).
+const HISTORY_DAYS = Math.max(0, Math.min(30, parseInt(process.env.HISTORY_DAYS || '7', 10) || 0));
+const HISTORY_FILE = process.env.HISTORY_FILE || '/data/history.json';
+const KEEP_PAST_MS = HISTORY_DAYS ? HISTORY_DAYS * 86400000 : 6 * 3600000;
 const TMDB_KEY = (process.env.TMDB_KEY || '').trim();
 const STREAM_KEY = (process.env.STREAM_KEY || '').trim();
 const STREAM_RAPID = /^[0-9a-f]{8,}msh[0-9a-f]+p\d[0-9a-f]+jsn[0-9a-f]+$/i.test(STREAM_KEY);
@@ -92,6 +97,9 @@ const TMDB_IMG = process.env.TMDB_IMG || 'https://image.tmdb.org/t/p/';
 const CACHE_FILE = process.env.CACHE_FILE || '/data/tmdb-cache.json';
 const LINKS_FILE = process.env.LINKS_FILE || '/data/links.json';   // our own store of links, kept for good
 const CHECK_VIA = process.env.CHECK_VIA || '';   // tests only: fetch guessed pages through this address
+// Whether the NAS opens a guessed programme page to confirm it. Off: Channel 4's terms of use do not allow
+// automated tools on its services, and 5's pages gave wrong answers. A guess is offered as a best guess instead.
+const CHECK_GUESSES = process.env.CHECK_GUESSES === '1' || !!CHECK_VIA;
 const TMDB_TTL_MS = 7 * 86400000;
 const TRACKS_FILE = process.env.TRACKS_FILE || '/data/tracks.json';
 const WIKIDATA = process.env.WIKIDATA_URL || 'https://www.wikidata.org/wiki/Special:EntityData/';
@@ -195,6 +203,58 @@ function parseEPG(xml) {
   return { guide, count, horizon };
 }
 
+// ---------- programmes already shown ----------
+const past = { guide: new Map(), count: 0, dirty: false, savedAt: 0 };
+function loadHistory() {
+  if (!HISTORY_DAYS) return;
+  try {
+    const j = JSON.parse(fs.readFileSync(HISTORY_FILE, 'utf8')), cutoff = Date.now() - KEEP_PAST_MS;
+    for (const [k, list] of Object.entries(j.guide || {})) {
+      const keep = (Array.isArray(list) ? list : []).filter((p) => p && p.s > 0 && p.e > cutoff && typeof p.t === 'string');
+      if (keep.length) { past.guide.set(k, keep); past.count += keep.length; }
+    }
+    log('history loaded:', past.count, 'programmes');
+  } catch (e) { /* none yet */ }
+}
+// Copy what has finished out of the guide in memory, so the next refresh (which brings a feed
+// without it) does not lose it.
+function archive(now) {
+  if (!HISTORY_DAYS) return;
+  const cutoff = now - KEEP_PAST_MS;
+  let count = 0;
+  const next = new Map();
+  for (const [k, list] of state.guide) {
+    const fin = list.filter((p) => p.e <= now && p.e > cutoff);
+    if (fin.length) { next.set(k, fin); count += fin.length; }
+  }
+  for (const [k, list] of past.guide) {   // a channel that has left the line-up keeps its history until it ages out
+    if (next.has(k) || state.guide.has(k)) continue;
+    const fin = list.filter((p) => p.e > cutoff);
+    if (fin.length) { next.set(k, fin); count += fin.length; }
+  }
+  const last = (m) => { let e = 0; for (const l of m.values()) if (l[l.length - 1].e > e) e = l[l.length - 1].e; return e; };
+  if (count !== past.count || last(next) !== last(past.guide)) past.dirty = true;
+  past.guide = next; past.count = count;
+}
+// Put the kept programmes in front of what the feed brought. The feed wins wherever the two overlap.
+function mergePast(guide) {
+  for (const [k, old] of past.guide) {
+    const fresh = guide.get(k) || [], first = fresh.length ? fresh[0].s : Infinity;
+    const keep = old.filter((p) => p.s < first && p.e <= first + 60000);
+    if (keep.length) guide.set(k, keep.concat(fresh));
+  }
+}
+function saveHistory() {
+  if (!HISTORY_DAYS || !past.dirty) return;
+  past.dirty = false; past.savedAt = Date.now();
+  try {
+    const tmp = HISTORY_FILE + '.tmp';
+    fs.writeFileSync(tmp, JSON.stringify({ v: 1, at: past.savedAt, guide: Object.fromEntries(past.guide) }));
+    fs.renameSync(tmp, HISTORY_FILE);
+  } catch (e) { log('history not saved:', e.message); }
+}
+setInterval(() => { if (state.channels.length) { archive(Date.now()); if (Date.now() - past.savedAt > 15 * 60000) saveHistory(); } }, 10 * 60000).unref();
+
 async function refresh() {
   try {
     const [m3u, epg] = await Promise.all([
@@ -204,6 +264,8 @@ async function refresh() {
     const channels = parseM3U(m3u);
     if (!channels.length) throw new Error('playlist came back empty');
     const g = parseEPG(epg);
+    archive(Date.now());      // from the guide about to be replaced
+    mergePast(g.guide);
     state.channels = channels;
     state.byId = new Map(channels.map((c) => [c.id, c]));
     state.guide = g.guide; state.programmes = g.count; state.horizon = g.horizon || null;
@@ -217,6 +279,9 @@ async function refresh() {
       }
     }
     state.refreshedAt = Date.now(); state.error = null;
+    archive(state.refreshedAt);
+    let from = Infinity; for (const l of state.guide.values()) if (l.length && l[0].s < from) from = l[0].s;
+    state.from = isFinite(from) ? from : null;
     log('refreshed:', channels.length, 'channels,', g.count, 'programmes');
   } catch (err) {
     state.error = String(err.message || err);   // keep serving the last good copy
@@ -793,7 +858,7 @@ async function waysFor(t, pr, names, epName, dbg, epNo) {
     if (!cands.some((c) => c.src !== 'title') && GUESS[sid]) cands.push({ url: GUESS[sid](title), src: 'title', note: '' });
     cands = cands.map((c) => {
       if (c.src !== 'title') return c;
-      if (NO_CHECK.test(c.url)) return { url: c.url, src: 'title', note: 'best guess' };
+      if (!CHECK_GUESSES || NO_CHECK.test(c.url)) return { url: c.url, src: 'title', note: 'best guess' };
       const v = rec && rec.chk[c.url];
       if (v === 'ok') return { url: c.url, src: 'checked', note: 'its own page' };
       if (v === 'fail') return null;
@@ -916,7 +981,30 @@ async function tvHome(now) {
   }
   catchup.sort((a, b) => b.at - a.at);
   tvCache.at = now;
-  tvCache.body = { now, img: TMDB_IMG, spot, onNow, films, catchup: catchup.slice(0, 20) };
+  // Shown in the days kept, on a channel whose broadcaster has a catch-up app: evening programmes, newest first,
+  // one card per title, at most five per channel. Each opens its details, where the links are.
+  const missed = [];
+  if (HISTORY_DAYS) {
+    const all = [], seenT = new Set(), perCh = new Map();
+    for (const c of state.channels) {
+      const b = BROADCASTERS.find((x) => x[0].test(c.name));
+      if (!b) continue;
+      for (const p of progsFor(c)) {
+        if (p.e > now) break;
+        if (new Date(p.s).getHours() < 18 || p.e - p.s < 25 * 60000 || /\b(news|weather|newsnight)\b/i.test(p.t)) continue;
+        all.push({ c, p, svc: b[1] });
+      }
+    }
+    all.sort((a, b) => b.p.s - a.p.s || num(a.c) - num(b.c));
+    for (const x of all) {
+      const k = norm(x.p.t), n = perCh.get(x.c.id) || 0;
+      if (seenT.has(k) || n >= 5) continue;
+      seenT.add(k); perCh.set(x.c.id, n + 1);
+      missed.push({ ch: x.c.id, num: x.c.num, name: x.c.name, logo: !!x.c.logo, s: x.p.s, e: x.p.e, t: cleanTitle(x.p.t), img: artFor(x.p), svc: x.svc });
+      if (missed.length >= 24) break;
+    }
+  }
+  tvCache.body = { now, img: TMDB_IMG, spot, onNow, films, missed, catchup: catchup.slice(0, 20) };
   return tvCache.body;
 }
 
@@ -1312,6 +1400,7 @@ async function handle(req, res) {
     return json(res, state.channels.length ? 200 : 503, { version: VERSION, channels: state.channels.length,
       programmes: state.programmes, guide_hours_ahead: ahead, refreshed_at: state.refreshedAt,
       playing: sessions.size, error: state.error,
+      history_days: HISTORY_DAYS, history_programmes: past.count, guide_from: state.from || null,
       tmdb: !TMDB_KEY ? 'key not set' : tmdbState.ok ? 'connected' : tmdbState.error || 'not checked yet',
       links_kept: Object.keys(links.titles).length, links_checked_by_you: Object.values(links.titles).reduce((n, r) => n + Object.values(r.s).filter((x) => x.src === 'you').length + Object.values(r.e).reduce((m, e) => m + Object.values(e).filter((x) => x.src === 'you').length, 0), 0),
       links_marked_wrong: Object.values(links.titles).reduce((n, r) => n + Object.keys(r.bad).length, 0),
@@ -1337,7 +1426,7 @@ async function handle(req, res) {
     const hours = Math.min(parseFloat(url.searchParams.get('hours')) || 6, 24);
     const end = start + hours * 3600000;
     const grp = url.searchParams.get('group');   // the TV guide asks for one group at a time
-    return json(res, 200, { start, end, channels: state.channels.filter((c) => grp === null || c.group === grp).map((c) => ({ id: c.id,
+    return json(res, 200, { start, end, from: state.from || null, to: state.horizon || null, channels: state.channels.filter((c) => grp === null || c.group === grp).map((c) => ({ id: c.id,
       progs: progsFor(c).filter((x) => x.e > start && x.s < end).map(brief) })) });
   }
 
@@ -1346,7 +1435,8 @@ async function handle(req, res) {
     const c = state.byId.get(m[1]);
     if (!c) return json(res, 404, { error: 'unknown channel' });
     const list = progsFor(c).filter((x) => x.e > now && x.s < now + 24 * 3600000);
-    return json(res, 200, { now, id: c.id, num: c.num, name: c.name, group: c.group, logo: !!c.logo, progs: list });
+    const want = parseInt(url.searchParams.get('s'), 10);   // one programme at any time, for the Guide's sheet (past, or more than a day ahead)
+    return json(res, 200, { now, id: c.id, num: c.num, name: c.name, group: c.group, logo: !!c.logo, progs: list, prog: (want && progsFor(c).find((x) => x.s === want)) || null });
   }
 
   if (p === '/api/link' && req.method === 'POST') {
@@ -1372,10 +1462,13 @@ async function handle(req, res) {
     const shows = (titles.get(norm(pr.t)) || []).filter((x) => x.p.e > now && !(x.c === c && x.p === pr))
       .sort((a, b) => a.p.s - b.p.s).slice(0, 40)
       .map((x) => ({ ch: x.c.id, num: x.c.num, name: x.c.name, s: x.p.s, e: x.p.e, ep: x.p.ep || '', st: x.p.st || '' }));
+    const shown = (titles.get(norm(pr.t)) || []).filter((x) => x.p.e <= now && !(x.c === c && x.p === pr))
+      .sort((a, b) => b.p.s - a.p.s).slice(0, 20)
+      .map((x) => ({ ch: x.c.id, num: x.c.num, name: x.c.name, s: x.p.s, e: x.p.e, ep: x.p.ep || '', st: x.p.st || '' }));
     let eps = null;
     if (t && t.kind === 'tv') eps = await season(t.id, ep ? ep.s : (t.seasons[0] || { n: 1 }).n);
     return json(res, 200, { now, img: TMDB_IMG, channel: { id: c.id, num: c.num, name: c.name }, prog: pr,
-      ep, tmdb: t, ways: await waysFor(t, pr, [c.name].concat(shows.map((x) => x.name)), eps && ep ? ((eps.episodes || []).find((x) => x.n === ep.e) || {}).name : '', dbg, ep), waysDebug: dbg || undefined, season: eps, showings: shows, tmdbStatus: !TMDB_KEY ? 'key not set' : tmdbState.error || 'ok' });
+      ep, tmdb: t, ways: await waysFor(t, pr, [c.name].concat(shows.map((x) => x.name)), eps && ep ? ((eps.episodes || []).find((x) => x.n === ep.e) || {}).name : '', dbg, ep), waysDebug: dbg || undefined, season: eps, showings: shows, shown, past: pr.e <= now, tmdbStatus: !TMDB_KEY ? 'key not set' : tmdbState.error || 'ok' });
   }
 
   // Programmes anywhere in the guide whose title contains the words asked for. One row per
@@ -1388,12 +1481,12 @@ async function handle(req, res) {
       const at = k.indexOf(q);
       if (at < 0) continue;
       const up = arr.filter((x) => x.p.e > now).sort((a, b) => a.p.s - b.p.s);
-      if (!up.length) continue;
-      const f = up[0];
-      out.push({ t: f.p.t, ch: f.c.id, num: f.c.num, name: f.c.name, s: f.p.s, e: f.p.e, n: up.length, img: artFor(f.p),
-        on: f.p.s <= now, rank: at === 0 ? 0 : k.indexOf(' ' + q) >= 0 ? 1 : 2 });
+      const gone = arr.length - up.length;      // showings in the days kept
+      const f = up.length ? up[0] : arr.reduce((a, b) => (b.p.s > a.p.s ? b : a));
+      out.push({ t: f.p.t, ch: f.c.id, num: f.c.num, name: f.c.name, s: f.p.s, e: f.p.e, n: up.length || gone, img: artFor(f.p),
+        on: !!up.length && f.p.s <= now, past: !up.length, gone, rank: at === 0 ? 0 : k.indexOf(' ' + q) >= 0 ? 1 : 2 });
     }
-    out.sort((a, b) => (b.on - a.on) || (a.rank - b.rank) || (a.s - b.s));
+    out.sort((a, b) => (b.on - a.on) || (a.past - b.past) || (a.rank - b.rank) || (a.past ? b.s - a.s : a.s - b.s));
     return json(res, 200, { now, total: out.length, progs: out.slice(0, 40) });
   }
 
@@ -1510,6 +1603,7 @@ fs.rmSync(WORK, { recursive: true, force: true });
 fs.mkdirSync(WORK, { recursive: true });
 loadCache();
 loadTracks();
+loadHistory();
 if (TMDB_KEY) tmdbGet('/configuration').then(() => log('TMDB:', tmdbState.ok ? 'connected' : tmdbState.error));
 refresh();
 setInterval(refresh, REFRESH_MS).unref();
@@ -1519,5 +1613,6 @@ http.createServer((req, res) => {
 for (const sig of ['SIGTERM', 'SIGINT']) process.on(sig, () => {
   for (const s of [...sessions.values()]) endSession(s, 'shutdown');
   if (links.dirty) try { fs.writeFileSync(LINKS_FILE, JSON.stringify({ v: 1, titles: links.titles })); } catch (e) { /* best effort */ }
+  if (state.channels.length) { archive(Date.now()); saveHistory(); }
   process.exit(0);
 });
