@@ -417,6 +417,24 @@ matched to a film of the same name (a showing that looks like a film is skipped)
 match is checked against TMDB (a showing TMDB says is a different title is skipped), and
 the always-on 24/7 channels are listed after real showings and marked as such.
 
+Changed in 0.26.0: the For you page has a hero. It steps through the picks for now
+(left and right arrows, or a swipe), each with its reason: carry on, next episode, on
+your watchlist and on TV in the next day, new on a service. Tapping any card below puts
+that title or channel in the hero; the card is ringed, and a second tap follows the
+card's own link. While the hero is out of sight a slim bar is pinned at the top with
+the title and the main button. **A title's main button is always Nuvio**, even from a
+service row; the service, or the channel it is on, is the second button. A live
+channel's main button is Watch live. Details, the Nuvio link by IMDb id, where else it
+is and a trailer link come from `/api/title?kind=tv|movie&tmdb=<id>` when a card is
+shown. New rows: Carry on (part-watched and next episodes together), On TV for you
+(favourite channels, watchlist titles and series from the history that are on in the
+next two days) and New on your services, with a chip per service. The service lists
+are TMDB "discover" for the UK by where-to-watch provider (series with an episode in
+the last 45 days, films from the last 18 months), kept for six hours; films already
+seen are left out and series already started are marked. `FY_SERVICES` picks and
+orders them (default netflix, bbc, itv, c4, c5, u, sky, prime, hbo, disney, apple,
+paramount). Not on the big-screen page yet.
+
 Not built yet: sound track choice, subtitles, reminders.
 
 ## Files

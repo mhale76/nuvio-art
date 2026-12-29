@@ -215,7 +215,7 @@ window.htvPic = function (u, logoId, esc) {
   // ---------- home, "For you" ----------
   // The third home page. What has been watched comes from MDBList (Nuvio reports to it), read by the app on the NAS.
   // Cards open Nuvio; a title that is also on TV opens its programme page, which has Watch and Nuvio.
-  const F = { j: null, at: 0, busy: false };
+  const F = { j: null, at: 0, busy: false, cards: new Map(), picks: [], sel: '', det: new Map(), svc: store.get('fysvc', 'all'), io: null, user: false };
   const personal = () => store.get('personal', '1') !== '0';
   async function loadForYou() {
     if (F.busy) return;
@@ -232,58 +232,185 @@ window.htvPic = function (u, logoId, esc) {
     return u(still, 'w300') || u(x.backdrop, 'w780') || u(x.poster, 'w342');
   }
   const fyEp = (x) => (x.s != null && x.e != null ? 'S' + x.s + ' E' + x.e : '');
+  // The page: a hero at the top, then rows. The hero steps through the picks for now, and shows whichever card
+  // is tapped below. A title's main button is always Nuvio; a channel's is Watch live. A second tap on a card
+  // follows its own link, which is that main action.
+  const fyKey = (row, x) => row + ':' + x.kind + ':' + (x.tmdb || x.imdb || x.title);
+  const fyIcon = { play: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 4l14 8-14 8z"/></svg>',
+    prev: '<svg viewBox="0 0 24 24" aria-hidden="true" style="fill:none;stroke:currentColor;stroke-width:2.5;stroke-linecap:round;stroke-linejoin:round"><path d="M15 5l-7 7 7 7"/></svg>',
+    next: '<svg viewBox="0 0 24 24" aria-hidden="true" style="fill:none;stroke:currentColor;stroke-width:2.5;stroke-linecap:round;stroke-linejoin:round"><path d="M9 5l7 7-7 7"/></svg>' };
+  function fyTv(tv) { return tv.loop ? 'Always on, ' + tv.name : tv.on ? 'On now, ' + (tv.num == null ? '' : tv.num + ' ') + tv.name : whenText(tv.s) + ', ' + (tv.num == null ? '' : tv.num + ' ') + tv.name; }
+  // What the hero shows for one registered card.
+  function fyHero(o) {
+    const j = F.j || { img: '' };
+    if (o.ch) {
+      const c = o.ch;
+      return { img: c.img || '', reason: o.reason, where: chLabel(c), title: c.t || 'No information', meta: c.e ? 'Live \u00b7 until ' + hm(c.e) : 'Live', desc: '',
+        main: { label: 'Watch live', href: '#/watch/' + c.id }, second: c.s ? { label: 'Details', href: '#/prog/' + c.id + '/' + c.s } : null, trailer: '' };
+    }
+    const x = o.x, d = F.det.get(x.kind + '|' + (x.tmdb || x.imdb)) || null, tv = x.tv || (d && d.tv) || null;
+    const u = (p, size) => (/^https?:\/\//.test(p || '') ? p : /^\//.test(p || '') ? j.img + size + p : '');
+    const mins = d && d.runtime ? (d.runtime >= 60 ? Math.floor(d.runtime / 60) + ' h ' + (d.runtime % 60 ? (d.runtime % 60) + ' min' : '') : d.runtime + ' min') : '';
+    const seen = d && d.seen ? (x.kind === 'tv' ? d.seen.episodes + ' episodes watched' : 'Seen ' + agoText(d.seen.at, S.now).toLowerCase()) : (x.seen ? 'Seen' : '');
+    const meta = [fyEp(x) + (fyEp(x) && x.epTitle ? ' ' + x.epTitle : ''), x.kind === 'tv' ? 'Series' : 'Film', (d && (d.years || d.year)) || x.year || '', d && d.cert, mins.trim(),
+      d && d.rating ? 'Rated ' + d.rating : (x.rating ? 'Rated ' + x.rating : ''), d && d.genres && d.genres.slice(0, 2).join(', '), seen].filter(Boolean).join(' \u00b7 ');
+    const nuvio = (d && d.nuvio) || x.nuvio;
+    let second = null;
+    if (tv && tv.on) second = { label: 'Watch live on ' + (tv.num == null ? tv.name : tv.num), href: '#/watch/' + tv.ch };
+    else if (tv) second = { label: (tv.loop ? 'Always on ' : 'On ') + tv.name + (tv.loop ? '' : ', ' + whenText(tv.s)), href: tv.loop ? '#/watch/' + tv.ch : '#/prog/' + tv.ch + '/' + tv.s };
+    else if (d && d.watch && d.watch.link && d.watch.list.length) {
+      const w = d.watch.list.find((s) => x.svc && s.name.toLowerCase().indexOf(x.svc.toLowerCase().replace(/\+$/, '')) === 0) || d.watch.list[0];
+      second = { label: 'Also on ' + w.name, href: d.watch.link, ext: true };
+    }
+    return { img: u((d && d.backdrop) || x.backdrop, 'w1280') || u(x.still, 'w780') || u(x.poster, 'w780'), reason: o.reason, where: tv ? (tv.num == null ? '' : tv.num + ' ') + tv.name : (x.svc || 'Nuvio'),
+      title: x.title, meta, desc: (d && d.overview) || x.desc || '',
+      main: nuvio ? { label: x.pct ? 'Resume in Nuvio' : 'Play in Nuvio', href: nuvio, ext: true } : (second || { label: 'Search', href: '#/search' }),
+      second: nuvio ? second : null, trailer: (d && d.trailer) || '' };
+  }
+  const fyLink = (b, cls, inner) => '<a class="' + cls + '" href="' + esc(b.href) + '"' + (b.ext ? ' target="_blank" rel="noopener"' : '') + '>' + inner + '</a>';
+  function fyHeroHtml() {
+    const o = F.cards.get(F.sel);
+    if (!o) return '';
+    const m = fyHero(o), n = F.picks.length, at = F.picks.indexOf(F.sel);
+    const date = new Date(S.now).toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long' });
+    return (m.img ? '<img class="nhspotart" src="' + esc(m.img) + '" alt="" onerror="this.remove()">' : '') + '<div class="nhshade"></div>' +
+      '<div class="fytop"><span>' + esc(date) + ', ' + hm(S.now) + '</span><b>For you</b></div>' +
+      (n > 1 ? '<button class="fyarr fyprev" data-fystep="-1" aria-label="Previous pick">' + fyIcon.prev + '</button><button class="fyarr fynext" data-fystep="1" aria-label="Next pick">' + fyIcon.next + '</button>' : '') +
+      '<div class="nhspottext"><div class="nhchips"><span class="fyreason">' + esc(m.reason) + '</span><span>' + esc(m.where) + '</span></div>' +
+      '<h2 class="nht">' + esc(m.title) + '</h2>' + (m.meta ? '<div class="nhmeta">' + esc(m.meta) + '</div>' : '') + (m.desc ? '<p>' + esc(m.desc) + '</p>' : '') +
+      '<div class="nhbtns">' + fyLink(m.main, 'nhbtn nhmain', fyIcon.play + esc(m.main.label)) + (m.second ? fyLink(m.second, 'nhbtn fysecond', esc(m.second.label)) : '') +
+      (m.trailer ? fyLink({ href: m.trailer, ext: true }, 'nhbtn fytr', 'Trailer') : '') + '</div>' +
+      (n > 1 ? '<div class="fydots">' + F.picks.map((k) => '<i class="' + (k === F.sel ? 'on' : '') + '"></i>').join('') + '<span>' + (at < 0 ? 'Selected below' : 'Pick ' + (at + 1) + ' of ' + n) + '</span></div>' : '') + '</div>';
+  }
+  function fyBarHtml() {
+    const o = F.cards.get(F.sel);
+    if (!o) return '';
+    const m = fyHero(o);
+    return (m.img ? '<img src="' + esc(m.img) + '" alt="" onerror="this.remove()">' : '') + '<span class="fybartext"><b>' + esc(m.title) + '</b><span>' + esc(m.reason) + '</span></span>' +
+      fyLink(m.main, 'nhbtn nhmain', fyIcon.play + esc(m.main.label));
+  }
+  function fyPaint() {
+    const hero = document.getElementById('fyhero'), bar = document.getElementById('fybar');
+    if (hero) hero.innerHTML = fyHeroHtml();
+    if (bar) bar.innerHTML = fyBarHtml();
+    view.querySelectorAll('a[data-fy]').forEach((a) => a.classList.toggle('fysel', a.dataset.fy === F.sel));
+  }
+  async function fyDetails(o) {
+    if (!o || !o.x || !(o.x.tmdb || o.x.imdb)) return;
+    const k = o.x.kind + '|' + (o.x.tmdb || o.x.imdb);
+    if (F.det.has(k)) return;
+    F.det.set(k, null);
+    try { F.det.set(k, await api('/api/title?kind=' + o.x.kind + '&tmdb=' + (o.x.tmdb || '') + '&imdb=' + encodeURIComponent(o.x.imdb || ''))); } catch (e) { return; }
+    if (S.page === 'home' && homeStyle() === 'foryou' && F.cards.get(F.sel) === o) fyPaint();
+  }
+  function fySelect(key) {
+    if (!F.cards.has(key)) return;
+    F.sel = key; F.user = true;
+    fyPaint();
+    fyDetails(F.cards.get(key));
+  }
+  function fyStep(d) {
+    const n = F.picks.length;
+    if (!n) return;
+    const at = F.picks.indexOf(F.sel);
+    fySelect(F.picks[((at < 0 ? (d > 0 ? -1 : 0) : at) + d + n) % n]);
+  }
   function drawForYou() {
-    const j = F.j, d = H.j, now = S.now;
-    const date = new Date(now).toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long' });
-    let h = '<div class="page nhp"><div class="top"><div><div class="mu" style="font-size:13px">' + esc(date) + ', ' + hm(now) + '</div><h1>For you</h1></div></div>';
-    h += emptyState();
-    const nv = (x) => (x.nuvio ? { href: x.nuvio, ext: true, tag: 'Nuvio' } : { href: '#/search', tag: '' });
-    const tvHref = (x) => '#/prog/' + x.tv.ch + '/' + x.tv.s;
-    const tvSub = (x) => (x.tv.loop ? 'Always on' : x.tv.on ? 'On now' : whenText(x.tv.s)) + ' \u00b7 ' + (x.tv.num == null ? '' : x.tv.num + ' ') + x.tv.name;
-    if (!personal()) h += '<div class="msg mu">Your own rows are switched off on this device. Settings, Layout, turns them back on.</div>';
-    else if (!j) h += '<div class="msg mu">Finding what you have been watching</div>';
-    else if (!j.me.connected) h += '<div class="msg mu">' + esc(j.me.status === 'key not set' ? 'MDBList is not connected yet, so there is nothing of your own to show.' : 'MDBList could not be read (' + j.me.status + '). The rows below still work.') + '</div>';
-    else {
-      h += nrow('fyresume', 'Carry on watching', j.resume.map((x, i) => ncard(Object.assign(nv(x), { img: fyPic(j, x), bar: Math.round(x.pct),
-        title: x.title, sub: [fyEp(x), x.left ? x.left + ' min left' : Math.round(x.pct) + '% watched'].filter(Boolean).join(' \u00b7 ') }), i)));
-      h += nrow('fynext', 'Next episode', j.next.map((x, i) => ncard(Object.assign(nv(x), { img: fyPic(j, x, x.still), label: fyEp(x),
-        title: x.title, sub: x.epTitle || 'Next up' }), i + 2)));
-      h += nrow('fywltv', 'On your watchlist, and on TV', j.watchlistOnTv.map((x, i) => ncard({ href: tvHref(x), img: fyPic(j, x), tag: x.tv.loop ? '24/7 channel' : x.tv.on ? 'On now' : 'On TV',
-        title: x.title, sub: tvSub(x) }, i + 4)));
-      h += nrow('fywl', 'Watchlist', j.watchlist.map((x, i) => ncard(Object.assign(nv(x), { img: fyPic(j, x), tag: x.seen ? 'Seen' : 'Nuvio',
-        title: x.title, sub: [x.kind === 'tv' ? 'Series' : 'Film', x.year || ''].filter(Boolean).join(' \u00b7 ') }), i + 1)));
-      h += nrow('fysoon', 'New episodes coming', (j.soon || []).map((x, i) => ncard(Object.assign(nv(x), { img: fyPic(j, x, x.still), label: fyEp(x),
-        title: x.title, sub: new Date(x.soon + 'T12:00:00').toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' }) }), i + 6)));
-      if (!j.resume.length && !j.next.length && !j.watchlist.length && !j.watchlistOnTv.length)
-        h += '<div class="msg mu">' + (j.recent.length ? 'Nothing part-watched and nothing on your watchlist yet.' : 'MDBList is connected, and holds nothing yet. Rows appear here as you watch in Nuvio.') + '</div>';
+    const j = F.j, d = H.j, now = S.now, on = personal() && j && j.me.connected;
+    F.cards = new Map(); F.picks = [];
+    const reg = (key, o) => { F.cards.set(key, o); return key; };
+    const card = (key, o, i) => ncard(o, i).replace('<a class="nhcard"', '<a data-fy="' + esc(key) + '" class="nhcard' + (F.sel === key ? ' fysel' : '') + '"');
+    const tcard = (row, x, reason, o, i) => card(reg(fyKey(row, x), { x, reason }), Object.assign({ href: x.nuvio || '#/search', ext: !!x.nuvio, img: fyPic(j, x) }, o), i);
+    const flat = (c) => (c.now ? { id: c.id, num: c.num, name: c.name, logo: c.logo, img: c.img, t: c.now.t, s: c.now.s, e: c.now.e } : c);
+    const chcard = (row, c0, reason, i) => { const c = flat(c0); return card(reg(row + ':ch:' + c.id, { ch: c, reason }), { href: '#/watch/' + c.id, img: c.img || '', logo: c.logo ? c.id : '', tag: 'On now', label: chLabel(c),
+      bar: c.s && c.e ? pct(c, now).toFixed(0) : null, title: c.t || 'No information', sub: c.e ? 'Until ' + hm(c.e) : '' }, i); };
+    const kindYear = (x) => [x.kind === 'tv' ? 'Series' : 'Film', x.year || '', x.rating ? 'rated ' + x.rating : ''].filter(Boolean).join(' \u00b7 ');
+    let rows = '';
+    if (!personal()) rows += '<div class="msg mu">Your own rows are switched off on this device. Settings, Layout, turns them back on.</div>';
+    else if (!j) rows += '<div class="msg mu">Finding what you have been watching</div>';
+    else if (!j.me.connected) rows += '<div class="msg mu">' + esc(j.me.status === 'key not set' ? 'MDBList is not connected yet, so there is nothing of your own to show.' : 'MDBList could not be read (' + j.me.status + '). The rows below still work.') + '</div>';
+    if (on) {
+      rows += nrow('fycarry', 'Carry on', j.resume.map((x, i) => tcard('carry', x, 'Carry on' + (x.left ? ', ' + x.left + ' min left' : ''), { tag: 'Nuvio', label: x.left ? x.left + ' min left' : Math.round(x.pct) + '% watched', bar: Math.round(x.pct),
+        title: x.title, sub: [fyEp(x), 'part-watched'].filter(Boolean).join(', ') }, i))
+        .concat(j.next.map((x, i) => tcard('next', x, 'Next episode', { img: fyPic(j, x, x.still), tag: 'Nuvio', label: fyEp(x), title: x.title, sub: x.epTitle || 'Next episode' }, i + 2))));
+    }
+    const favs = d ? S.favs.map(byId).filter((c) => c && c.now) : [];
+    const tvCards = favs.map((c, i) => chcard('tv', c, 'On now, favourite channel', i + 1));
+    if (on) {
+      const mine = j.watchlistOnTv.map((x) => [x, 'On your watchlist']).concat((j.yoursOnTv || []).map((x) => [x, 'You watch this series']))
+        .sort((a, b) => (a[0].tv.loop - b[0].tv.loop) || a[0].tv.s - b[0].tv.s);
+      mine.forEach(([x, why], i) => tvCards.push(tcard('ontv', x, why + (x.tv.loop ? '' : x.tv.on ? ', on now' : ', on at ' + hm(x.tv.s)), { tag: x.tv.loop ? '24/7' : x.tv.on ? 'On now' : hm(x.tv.s),
+        label: (x.tv.num == null ? '' : x.tv.num + ' ') + x.tv.name, title: x.title, sub: why }, i + 4)));
+    }
+    rows += nrow('fyontv', 'On TV for you', tvCards);
+    const svcs = (j && j.services) || [];
+    if (svcs.length) {
+      const cur = svcs.find((r) => r.id === F.svc) || null;
+      let items = [];
+      if (cur) items = cur.items; else for (let n = 0; n < 4; n++) svcs.forEach((r) => { if (r.items[n]) items.push(r.items[n]); });
+      const chips = '<div class="fychips">' + [{ id: 'all', name: 'All' }].concat(svcs).map((r) => '<button class="chip' + ((cur ? cur.id : 'all') === r.id ? ' on' : '') + '" data-fysvc="' + esc(r.id) + '">' + esc(r.name) + '</button>').join('') + '</div>';
+      rows += nrow('fynew', 'New on' + (cur ? ' ' + cur.name : ' your services'), items.map((x, i) => tcard('new', x, 'New on ' + x.svc, { tag: x.svc, title: x.title, sub: kindYear(x) + (x.seen ? ' \u00b7 seen some' : '') }, i + 3)))
+        .replace('<div class="nhtrack"', chips + '<div class="nhtrack"');
+    }
+    if (on) {
+      rows += nrow('fywl', 'Watchlist', j.watchlist.map((x, i) => tcard('wl', x, 'On your watchlist', { tag: x.seen ? 'Seen' : 'Nuvio', title: x.title, sub: kindYear(x) }, i + 1)));
+      rows += nrow('fysoon', 'New episodes coming', (j.soon || []).map((x, i) => tcard('soon', x, 'New episode on ' + new Date(x.soon + 'T12:00:00').toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' }),
+        { img: fyPic(j, x, x.still), label: fyEp(x), title: x.title, sub: new Date(x.soon + 'T12:00:00').toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' }) }, i + 6)));
     }
     if (d) {
-      const favs = S.favs.map(byId).filter(Boolean);
-      const chCard = (c, i) => ncard({ href: '#/watch/' + c.id, img: c.img || '', logo: c.logo ? c.id : '', label: chLabel(c), bar: c.now ? pct(c.now, now).toFixed(0) : null,
-        title: c.now ? c.now.t : 'No information', sub: c.now ? 'Until ' + hm(c.now.e) : '' }, i);
-      h += nrow('fyfavs', 'Favourite channels', favs.map((c, i) => chCard(c, i + 1)));
-      h += nrow('fynow', 'On now', d.onNow.map((c, i) => ncard({ href: '#/watch/' + c.id, img: c.img, logo: c.logo ? c.id : '', label: chLabel(c), bar: pct(c, now).toFixed(0), title: c.t, sub: 'Until ' + hm(c.e) }, i)));
-      h += nrow('fyfilms', 'Films on TV, today and tomorrow', d.films.map((f, i) => ncard({ href: '#/prog/' + f.ch + '/' + f.s, img: f.wide ? d.img + 'w780' + f.wide : f.img, logo: f.logo ? f.ch : '', tag: f.on ? 'On now' : '',
+      rows += nrow('fynow', 'On now', d.onNow.map((c, i) => chcard('now', c, 'On now', i)));
+      rows += nrow('fyfilms', 'Films on TV, today and tomorrow', d.films.map((f, i) => ncard({ href: '#/prog/' + f.ch + '/' + f.s, img: f.wide ? d.img + 'w780' + f.wide : f.img, logo: f.logo ? f.ch : '', tag: f.on ? 'On now' : '',
         title: f.t, sub: (f.on ? 'Until ' + hm(f.e) : whenText(f.s)) + ' \u00b7 ' + chLabel(f) }, i + 5)));
-      h += nrow('fymissed', 'Shown this week', (d.missed || []).map((m, i) => ncard({ href: '#/prog/' + m.ch + '/' + m.s, img: m.img, logo: m.logo ? m.ch : '', tag: m.svc,
+      rows += nrow('fymissed', 'Shown this week', (d.missed || []).map((m, i) => ncard({ href: '#/prog/' + m.ch + '/' + m.s, img: m.img, logo: m.logo ? m.ch : '', tag: m.svc,
         title: m.t, sub: dayLabel(m.s) + ', ' + hm(m.s) + ' \u00b7 ' + chLabel(m) }, i + 4)));
     }
-    if (personal() && j && j.me.connected) {
-      h += nrow('fyrecent', 'Watched lately', j.recent.map((x, i) => ncard(Object.assign(nv(x), { img: fyPic(j, x), tag: x.tv ? 'On TV' : '',
-        title: x.title, sub: agoText(x.at, now) + (x.tv ? ' \u00b7 ' + tvSub(x) : '') }, x.tv ? { href: tvHref(x), ext: false } : {}), i + 3)));
-    }
-    h += '</div>';
+    if (on) rows += nrow('fyrecent', 'Watched lately', j.recent.map((x, i) => tcard('recent', x, 'Watched ' + agoText(x.at, now).toLowerCase(), { tag: x.tv ? 'On TV' : '', title: x.title, sub: agoText(x.at, now) }, i + 3)));
+    // The hero's picks: the server's (each with its reason), then channels on now if there are fewer than three.
+    if (j && personal()) (j.picks || []).forEach((x) => F.picks.push(reg(fyKey('pick', x), { x, reason: x.reason })));
+    else if (j) (j.picks || []).filter((x) => x.why === 'fresh').forEach((x) => F.picks.push(reg(fyKey('pick', x), { x, reason: x.reason })));
+    if (F.picks.length < 3) favs.concat(d ? d.onNow : []).slice(0, 3 - F.picks.length).forEach((c0) => { const c = flat(c0), k = 'pick:ch:' + c.id; if (!F.cards.has(k)) F.picks.push(reg(k, { ch: c, reason: 'On now' })); });
+    if (!F.user || !F.cards.has(F.sel)) { F.sel = F.picks[0] || ''; F.user = false; }      // until a card is chosen, the hero shows the first pick
     const x = H.x, y = H.y;
-    view.innerHTML = h;
+    view.innerHTML = '<div class="page nhp fyp"><section class="nhspot fyhero" id="fyhero">' + fyHeroHtml() + '</section><div class="fypin"><div class="fybar" id="fybar">' + fyBarHtml() + '</div></div>' +
+      emptyState() + rows + '</div>';
+    view.querySelectorAll('a[data-fy]').forEach((a) => a.classList.toggle('fysel', a.dataset.fy === F.sel));
     view.querySelectorAll('[data-nrow]').forEach((el) => { if (x[el.dataset.nrow]) el.scrollLeft = x[el.dataset.nrow]; });
     view.scrollTop = y;
+    // The slim bar shows only while the hero is out of sight.
+    if (F.io) F.io.disconnect();
+    const hero = document.getElementById('fyhero'), bar = document.getElementById('fybar');
+    if (hero && bar && window.IntersectionObserver) {
+      F.io = new IntersectionObserver((es) => { bar.classList.toggle('on', !es[0].isIntersecting && !!F.sel); }, { root: view, threshold: 0.05 });
+      F.io.observe(hero);
+    }
+    fyDetails(F.cards.get(F.sel));
   }
   function homeForYou() {
     drawForYou();
     const redraw = () => { if (S.page === 'home' && homeStyle() === 'foryou') drawForYou(); };
-    if (personal() && Date.now() - F.at > 55000) loadForYou().then(redraw);
+    if (Date.now() - F.at > 55000) loadForYou().then(redraw);
     if (Date.now() - H.at > 55000) loadDiscover().then(redraw);
   }
+  // Taps and swipes on the For you page.
+  view.addEventListener('click', (ev) => {
+    if (S.page !== 'home' || homeStyle() !== 'foryou') return;
+    const st = ev.target.closest('[data-fystep]');
+    if (st) { ev.preventDefault(); fyStep(+st.dataset.fystep); return; }
+    const chip = ev.target.closest('[data-fysvc]');
+    if (chip) { F.svc = chip.dataset.fysvc; store.set('fysvc', F.svc); H.y = view.scrollTop; drawForYou(); return; }
+    const a = ev.target.closest('a[data-fy]');
+    if (!a || a.dataset.fy === F.sel) return;      // a second tap follows the card's own link
+    ev.preventDefault();
+    fySelect(a.dataset.fy);
+  });
+  let fyTouch = null;
+  view.addEventListener('touchstart', (ev) => { fyTouch = ev.target.closest && ev.target.closest('#fyhero') ? { x: ev.touches[0].clientX, y: ev.touches[0].clientY } : null; }, { passive: true });
+  view.addEventListener('touchend', (ev) => {
+    if (!fyTouch) return;
+    const dx = ev.changedTouches[0].clientX - fyTouch.x, dy = ev.changedTouches[0].clientY - fyTouch.y;
+    fyTouch = null;
+    if (Math.abs(dx) > 48 && Math.abs(dx) > 2 * Math.abs(dy)) fyStep(dx < 0 ? 1 : -1);
+  }, { passive: true });
 
   function homeClassic() {
     const last = byId(S.last);

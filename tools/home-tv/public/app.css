@@ -531,3 +531,35 @@ html.tv .app { display: none; }
 .tvstrip .tvhint { margin-left: auto; font-size: 20px; flex-shrink: 0; }
 .tvmsg { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; padding: 0 12%; font-size: 34px; line-height: 46px; text-align: center; background: rgba(0, 0, 0, 0.55); }
 @media (prefers-reduced-motion: reduce) { .tvscroll, .tvtrack, .tvmenu, .tvstrip, .tvgx, .tvgy, .tvgnowwrap i { transition: none; } }
+
+/* For you: the hero that follows the selected card, its slim pinned bar, and the service chips */
+.fyhero { min-height: 400px; margin-top: -20px; }
+.fytop { position: absolute; left: 20px; top: 16px; z-index: 1; display: flex; flex-direction: column; gap: 1px; font-size: 12px; color: #F2F4F7; text-shadow: 0 1px 2px rgba(12, 15, 20, 0.8); }
+.fytop b { font: 700 20px/24px var(--head); }
+.fyreason { flex-shrink: 0; max-width: 70%; padding: 3px 10px; border-radius: 999px; background: var(--acc); color: var(--on-acc); font-size: 12px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.fyarr { position: absolute; top: 14px; z-index: 2; width: 44px; height: 44px; border: 0; border-radius: 22px; background: rgba(12, 15, 20, 0.7); color: #F2F4F7; display: flex; align-items: center; justify-content: center; cursor: pointer; }
+.fyarr svg { width: 20px; height: 20px; }
+.fyprev { right: 64px; } .fynext { right: 12px; }
+.fyhero .nhbtns { flex-wrap: wrap; }
+.fyhero .nhbtn { text-decoration: none; white-space: nowrap; }
+.fyhero .nhbtn.nhmain { flex: 0 0 auto; max-width: none; }
+.fyhero .nhbtn.fysecond { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; display: inline-block; line-height: 46px; padding: 0 18px; }
+.fydots { display: flex; align-items: center; gap: 6px; margin-top: 4px; font-size: 12px; color: #C9D0DA; }
+.fydots i { width: 6px; height: 6px; border-radius: 3px; background: rgba(255, 255, 255, 0.35); }
+.fydots i.on { width: 22px; background: var(--acc); }
+.fydots span { margin-left: 6px; }
+.nhcard.fysel .nhart { box-shadow: 0 0 0 3px var(--acc); }
+.fyp .nhtrack { padding-top: 4px; }
+.fypin { position: sticky; top: 0; z-index: 6; height: 0; margin: 0 -20px; }
+.fybar { position: absolute; left: 0; right: 0; top: 0; display: flex; align-items: center; gap: 12px; padding: 8px 20px; background: var(--bg); border-bottom: 1px solid var(--line); opacity: 0; pointer-events: none; transform: translateY(-8px); transition: opacity .15s, transform .15s; }
+.fybar.on { opacity: 1; pointer-events: auto; transform: none; }
+.fybar img { flex: none; width: 76px; height: 43px; border-radius: 8px; object-fit: cover; }
+.fybartext { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.fybartext b { font-size: 14px; line-height: 19px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.fybartext span { font-size: 12px; line-height: 16px; color: var(--mu); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.fybar .nhbtn { flex: none; height: 40px; padding: 0 16px; font-size: 14px; text-decoration: none; max-width: none; }
+.fychips { display: flex; gap: 8px; margin: 0 -20px 10px; padding: 0 20px; overflow-x: auto; scrollbar-width: none; }
+.fychips::-webkit-scrollbar { display: none; }
+.fychips .chip { flex: none; }
+@media (prefers-reduced-motion: reduce) { .fybar { transition: none; } }
+@media (min-width: 900px) { .fyhero { min-height: 440px; } }
