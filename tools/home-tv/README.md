@@ -393,6 +393,25 @@ address and a Copy button, and `/health` counts what the add-on has been asked
 "On TV now", default Timeshift). Read from Nuvio TV's source (commit 3fddb18 of
 29 Dec 2026), not yet tried in Nuvio itself.
 
+Changed in 0.25.0: a third home page, "For you", chosen in Settings > Layout > Home
+page. Discover and Channel list are unchanged, and Discover is still what a new
+device opens on. With `MDBLIST_KEY` set, the app reads the MDBList account (read
+only, every 10 minutes, six requests): watched films and episodes, part-watched
+titles, the watchlist and the names of the account's lists. Nuvio reports viewing to
+MDBList once MDBList is connected in Nuvio's Tracking settings. The read is kept in
+`/data/me.json` (`ME_FILE`), without the key, and still serves if MDBList cannot be
+reached. The page shows: Carry on watching (1 to 95 per cent watched), Next episode
+(the one after the furthest watched, for series watched in the last 200 days, if
+TMDB says it has been shown), On your watchlist and on TV (titles in the guide, which
+open the programme page), Watchlist, New episodes coming, then the live rows, then
+Watched lately. Cards open Nuvio (`nuvio://movie/<imdb>`, `nuvio://series/<imdb>`).
+A switch in Settings hides the personal rows on one device. `/api/foryou` is the page
+data, `/api/me` the status and counts (`?debug=1` adds the outline of each MDBList
+answer: field names and sizes, never contents), and `/health` has `mdblist` and
+`mdblist_counts`. The key is never sent to a browser. Settings: `MDBLIST_KEY`,
+`MDBLIST_URL`, `MDBLIST_MINUTES`, `ME_FILE`. Note that the page is open to anyone who
+can open Home TV, as the rest of the app is.
+
 Not built yet: sound track choice, subtitles, reminders.
 
 ## Files

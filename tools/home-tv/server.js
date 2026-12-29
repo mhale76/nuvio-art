@@ -36,6 +36,9 @@
      ADDON_STREAM_HOST optional. Host name to put in the stream addresses the add-on hands out.
                        Default: the name the request came in on (so Tailscale works too)
      ADDON_NOW_SKIP    groups left out of the add-on's "On TV now" row, default Timeshift
+     MDBLIST_KEY       optional. An MDBList API key. Read only: watched history, part-watched titles,
+                       watchlist and list names, for the "For you" page. Empty: off
+     ME_FILE           where that is kept, default /data/me.json
      TMDB_KEY          optional. A TMDB API key (v3) or read access token (v4).
      STREAM_KEY        optional. A key for the Streaming Availability API (Movie of the Night).
                        Gives each service's own page for a title and for an episode. Empty: off.
@@ -54,6 +57,8 @@
      /hls/<session>/<client>/<file>     playlist and segments
      /api/search?q=                     programmes in the whole guide, by title
      /logo/<id>              channel logo, fetched once and cached
+     /api/foryou             the "For you" page: carry on watching, next episodes, watchlist, from MDBList
+     /api/me                 whether MDBList is connected, and how much it holds (counts only)
      /addon/manifest.json    the add-on for Nuvio (Stremio-style): channels, and rows of what is on TV
      /api/programme?ch=<id>&s=<start>   one programme: guide data, other showings,
                              and TMDB details when a key is set and the title matches
@@ -68,7 +73,7 @@ const os = require('os');
 const crypto = require('crypto');
 const { spawn, spawnSync } = require('child_process');
 
-const VERSION = '0.24.0';
+const VERSION = '0.25.0';
 const DISPATCHARR = (process.env.DISPATCHARR_URL || 'http://192.168.1.29:9191').replace(/\/$/, '');
 const PORT = parseInt(process.env.PORT || '8412', 10);
 const REFRESH_MS = parseInt(process.env.REFRESH_MINUTES || '30', 10) * 60000;
@@ -1547,6 +1552,252 @@ if (tv.on) setInterval(watchLog, 500).unref();
 
 // ---------- http ----------
 
+// ---------- you: what has been watched, from MDBList ----------
+// Read only. With MDBLIST_KEY set, the app reads the account's watched history, part-watched titles,
+// watchlist and list names, keeps them in a small file, and builds the "For you" page from them.
+// Nuvio reports viewing to MDBList (and to Trakt) once MDBList is connected in Nuvio's Tracking settings.
+const MDB_KEY = (process.env.MDBLIST_KEY || '').trim();
+const MDB = (process.env.MDBLIST_URL || 'https://api.mdblist.com').replace(/\/$/, '');
+const ME_FILE = process.env.ME_FILE || '/data/me.json';
+const ME_REFRESH_MS = Math.max(2, parseInt(process.env.MDBLIST_MINUTES || '10', 10) || 10) * 60000;
+const me = { ok: null, error: MDB_KEY ? null : 'key not set', at: 0, user: '', films: [], shows: [], playback: [], watchlist: [], lists: [], busy: false, shape: {} };
+const fy = { at: 0, body: null };
+
+async function mdbGet(pathq, query) {
+  const u = new URL(MDB + pathq);
+  for (const [k, v] of Object.entries(query || {})) u.searchParams.set(k, v);
+  u.searchParams.set('apikey', MDB_KEY);
+  const r = await fetch(u, { headers: { Accept: 'application/json', 'User-Agent': UA }, signal: AbortSignal.timeout(15000) });
+  if (r.status === 401 || r.status === 403) throw new Error('key rejected');
+  if (r.status === 429) throw new Error('MDBList asked us to slow down');
+  if (!r.ok) throw new Error('MDBList answered ' + r.status);
+  return r.json();
+}
+// Every page of a list: MDBList pages by cursor or by offset, depending on the endpoint.
+async function mdbPages(pathq, query) {
+  const out = [];
+  let q = Object.assign({ limit: '1000' }, query);
+  for (let n = 0; n < 20; n++) {
+    const body = await mdbGet(pathq, q);
+    out.push(body);
+    const pg = (body && !Array.isArray(body) && (body.pagination || body)) || {};
+    const more = pg.has_more === true || (pg.has_more === undefined && pg.offset != null && pg.limit != null && pg.total != null && pg.offset + pg.limit < pg.total);
+    if (pg.next_cursor) q = Object.assign({ limit: '1000' }, query, { cursor: String(pg.next_cursor) });
+    else if (more && pg.offset != null && pg.limit != null) q = Object.assign({ limit: '1000' }, query, { offset: String(pg.offset + pg.limit) });
+    else break;
+  }
+  return out;
+}
+const mdbTime = (v) => { const t = Date.parse(v || ''); return isNaN(t) ? 0 : t; };
+function mdbMedia(o) {
+  o = o || {};
+  const ids = o.ids || o;
+  const imdb = String(ids.imdb || ids.imdbid || o.imdb_id || '');
+  return { imdb: /^tt\d+$/.test(imdb) ? imdb : '', tmdb: Number(ids.tmdb || ids.tmdbid || 0) || 0, title: String(o.title || o.name || ''),
+    year: parseInt(o.year || o.release_year, 10) || 0, poster: String(o.poster || ''), backdrop: String(o.backdrop || o.background || '') };
+}
+const meKey = (m) => m.imdb || (m.tmdb ? 'tmdb:' + m.tmdb : 'title:' + norm(m.title));
+function parseWatched(bodies) {
+  const films = new Map(), shows = new Map();
+  const show = (o) => { const m = mdbMedia(o), k = meKey(m); if (!shows.has(k)) shows.set(k, Object.assign(m, { eps: {}, last: 0 })); return shows.get(k); };
+  const mark = (sh, s, e, at) => { if (!(s >= 0) || !(e >= 1) || !at) return; const k = s + ':' + e; if (!sh.eps[k] || at > sh.eps[k]) sh.eps[k] = at; if (at > sh.last) sh.last = at; };
+  for (const b of bodies) {
+    if (!b || Array.isArray(b)) continue;
+    for (const row of b.movies || []) {
+      const m = mdbMedia(row.movie || row), at = mdbTime(row.last_watched_at || row.watched_at);
+      if (!m.title && !m.imdb && !m.tmdb) continue;
+      const k = meKey(m), old = films.get(k);
+      if (!old || at > old.at) films.set(k, Object.assign(m, { at }));
+    }
+    for (const row of b.shows || []) {
+      const sh = show(row.show || row);
+      const at = mdbTime(row.last_watched_at || row.watched_at);
+      if (at > sh.last && !(row.seasons || []).length) sh.whole = at;      // marked watched as a whole, no episodes listed
+      for (const se of row.seasons || []) for (const ep of se.episodes || []) mark(sh, Number(se.number != null ? se.number : se.season), Number(ep.number != null ? ep.number : ep.episode), mdbTime(ep.last_watched_at || ep.watched_at));
+    }
+    for (const row of b.episodes || []) {
+      const ep = row.episode || {}, parent = row.show || ep.show;
+      if (!parent) continue;
+      mark(show(parent), Number(ep.season), Number(ep.number != null ? ep.number : ep.episode), mdbTime(row.last_watched_at || row.watched_at));
+    }
+  }
+  for (const sh of shows.values()) if (!sh.last && sh.whole) sh.last = sh.whole;
+  return { films: [...films.values()].sort((a, b) => b.at - a.at), shows: [...shows.values()].filter((x) => x.last).sort((a, b) => b.last - a.last) };
+}
+function parsePlayback(body) {
+  const out = [];
+  for (const row of Array.isArray(body) ? body : (body && body.playback) || []) {
+    const ep = row.episode || null, film = row.type === 'movie';
+    const parent = film ? row.movie : row.show || (ep && ep.show);
+    if (!parent || (!film && row.type !== 'episode')) continue;
+    const pct = parseFloat(row.progress);
+    if (!(pct >= 0 && pct <= 100)) continue;
+    const m = mdbMedia(parent);
+    out.push(Object.assign(m, { kind: film ? 'movie' : 'tv', pct: Math.round(pct * 10) / 10, at: mdbTime(row.paused_at || row.updated_at),
+      s: ep ? Number(ep.season) : null, e: ep ? Number(ep.number != null ? ep.number : ep.episode) : null, epTitle: ep ? String(ep.title || ep.name || '') : '', runtime: parseInt(row.runtime, 10) || 0 }));
+  }
+  return out.sort((a, b) => b.at - a.at);
+}
+function parseListItems(bodies) {
+  const out = [], seen = new Set();
+  const add = (row, kind) => {
+    const t = String(row.mediatype || row.type || kind || '');
+    if (t === 'season' || t === 'episode') return;
+    const m = mdbMedia(row.movie || row.show || row);
+    if (!m.tmdb && Number(row.id) > 0 && !row.ids) m.tmdb = Number(row.id);
+    m.kind = /show|series|tv/.test(t) ? 'tv' : 'movie';
+    m.desc = String(row.description || '');
+    m.genres = Array.isArray(row.genres) ? row.genres.map((g) => String((g && g.title) || (g && g.name) || g)).slice(0, 3) : [];
+    const k = m.kind + '|' + meKey(m);
+    if ((!m.title && !m.imdb && !m.tmdb) || seen.has(k)) return;
+    seen.add(k); out.push(m);
+  };
+  for (const b of bodies) {
+    if (Array.isArray(b)) { b.forEach((r) => add(r)); continue; }
+    if (!b) continue;
+    if (Array.isArray(b.items)) b.items.forEach((r) => add(r));
+    (b.movies || []).forEach((r) => add(r, 'movie'));
+    (b.shows || []).forEach((r) => add(r, 'show'));
+  }
+  return out;
+}
+// The outline of an answer (names of fields and how many), never the contents. For checking a new source from outside.
+function shapeOf(v, depth) {
+  if (Array.isArray(v)) return '[' + v.length + (v.length && depth > 0 ? ' x ' + shapeOf(v[0], depth - 1) : '') + ']';
+  if (v && typeof v === 'object') return depth > 0 ? '{' + Object.keys(v).slice(0, 24).map((k) => k + ':' + shapeOf(v[k], depth - 1)).join(', ') + '}' : '{…}';
+  return typeof v;
+}
+function loadMe() {
+  try {
+    const j = JSON.parse(fs.readFileSync(ME_FILE, 'utf8'));
+    if (j && j.v === 1) for (const k of ['at', 'user', 'films', 'shows', 'playback', 'watchlist', 'lists']) if (j[k] !== undefined) me[k] = j[k];
+    if (me.at) log('MDBList: loaded', me.films.length, 'films and', me.shows.length, 'series from the last read');
+  } catch (e) { /* first run */ }
+}
+async function refreshMe() {
+  if (!MDB_KEY || me.busy) return;
+  me.busy = true;
+  try {
+    let good = 0, firstErr = null;
+    const step = async (name, job) => { try { const v = await job(); good++; return v; } catch (e) { if (/key rejected/.test(e.message)) throw e; me.shape[name] = 'failed: ' + e.message; firstErr = firstErr || e; return null; } };
+    const user = await step('user', () => mdbGet('/user'));
+    if (user) { me.user = String(user.username || user.name || user.user_name || ''); me.shape.user = shapeOf(user, 1); }
+    const w = await step('watched', () => mdbPages('/sync/watched', { append_to_response: 'poster' }));
+    if (w) { me.shape.watched = shapeOf(w[0], 3); const p = parseWatched(w); me.films = p.films; me.shows = p.shows; }
+    const pb = await step('playback', () => mdbGet('/sync/playback'));
+    if (pb) { me.shape.playback = shapeOf(pb, 3); me.playback = parsePlayback(pb); }
+    const wl = await step('watchlist', () => mdbPages('/watchlist/items', { unified: 'true', append_to_response: 'poster,description,genres' }));
+    if (wl) { me.shape.watchlist = shapeOf(wl[0], 2); me.watchlist = parseListItems(wl); }
+    const ls = await step('lists', () => mdbGet('/lists/user', { unified: 'false', sort: 'ranked' }));
+    if (ls) {
+      me.shape.lists = shapeOf(ls, 2);
+      me.lists = (Array.isArray(ls) ? ls : ls.lists || []).map((x) => ({ id: Number(x.id) || 0, name: String(x.name || ''), count: Number(x.items != null ? x.items : x.item_count) || 0, kind: String(x.mediatype || ''), dynamic: x.dynamic === true || x.type === 'dynamic' })).filter((x) => x.id && x.name);
+    }
+    if (!w && !pb && !wl && !ls) throw firstErr || new Error('could not be read');
+    me.ok = true; me.error = null; me.at = Date.now(); fy.at = 0;
+    try { fs.writeFileSync(ME_FILE + '.tmp', JSON.stringify({ v: 1, at: me.at, user: me.user, films: me.films, shows: me.shows, playback: me.playback, watchlist: me.watchlist, lists: me.lists })); fs.renameSync(ME_FILE + '.tmp', ME_FILE); } catch (e) { /* kept in memory */ }
+    log('MDBList:', me.films.length, 'films,', me.shows.length, 'series,', me.playback.length, 'part-watched,', me.watchlist.length, 'on the watchlist');
+  } catch (e) {
+    me.ok = false; me.error = e.message || 'could not be read';
+    log('MDBList:', me.error);
+  }
+  me.busy = false;
+}
+const meCounts = () => ({ films: me.films.length, series: me.shows.length, episodes: me.shows.reduce((n, s) => n + Object.keys(s.eps || {}).length, 0),
+  part_watched: me.playback.length, watchlist: me.watchlist.length, lists: me.lists.length });
+const meStatus = () => (!MDB_KEY ? 'key not set' : me.ok ? 'connected' : me.error || (me.at ? 'using the last read' : 'not read yet'));
+const nuvioLink = (kind, m) => (m.imdb ? 'nuvio://' + (kind === 'tv' ? 'series' : 'movie') + '/' + m.imdb : m.tmdb ? 'nuvio://tmdb/' + (kind === 'tv' ? 'tv' : 'movie') + '/' + m.tmdb : '');
+// Is this title in the guide, now or in the days ahead? Films must be film-length, so a series of the same name is not offered.
+function onTvFor(title, kind, now) {
+  const arr = titles.get(norm(title));
+  if (!arr) return null;
+  let best = null;
+  for (const x of arr) {
+    if (x.p.e <= now || x.c.empty) continue;
+    if (kind === 'movie' && x.p.e - x.p.s < 60 * 60000) continue;
+    if (!best || x.p.s < best.p.s) best = x;
+  }
+  return best && { ch: best.c.id, num: best.c.num, name: best.c.name, s: best.p.s, e: best.p.e, on: best.p.s <= now };
+}
+async function tmdbIdFor(kind, m) {
+  if (m.tmdb) return m.tmdb;
+  if (!m.imdb || !TMDB_KEY) return 0;
+  const hit = await cached('imdb|' + m.imdb, async () => {
+    const d = await tmdbGet('/find/' + m.imdb + '?external_source=imdb_id');
+    if (d === undefined) return undefined;
+    const r = d && ((d.tv_results || [])[0] || (d.movie_results || [])[0]);
+    return r ? { id: r.id } : null;
+  });
+  return hit ? hit.id : 0;
+}
+// The next episode after the furthest one watched, if it has been shown.
+async function nextEpisode(sh, now) {
+  const id = await tmdbIdFor('tv', sh);
+  if (!id) return null;
+  let top = null;
+  for (const k of Object.keys(sh.eps || {})) { const [s, e] = k.split(':').map(Number); if (s > 0 && (!top || s > top.s || (s === top.s && e > top.e))) top = { s, e }; }
+  if (!top) return null;
+  const today = new Date(now).toISOString().slice(0, 10);
+  for (const [sn, after] of [[top.s, top.e], [top.s + 1, 0]]) {
+    const se = await cached('season|' + id + '|' + sn + '|day', async () => {
+      const d = await tmdbGet('/tv/' + id + '/season/' + sn + '?language=en-GB');
+      if (!d) return d;
+      return { n: d.season_number, episodes: (d.episodes || []).map((e) => ({ n: e.episode_number, name: e.name || '', air: e.air_date || '', still: e.still_path || '' })) };
+    }, 86400000);
+    const ep = se && se.episodes.find((x) => x.n > after);
+    if (ep) return ep.air && ep.air <= today ? { s: sn, e: ep.n, name: ep.name, still: ep.still, tmdb: id } : (ep.air ? { soon: ep.air, s: sn, e: ep.n, name: ep.name, still: ep.still, tmdb: id } : null);
+  }
+  return null;
+}
+// A wide picture and a poster for a title, by its TMDB id. Kept, so each title is asked for once.
+async function artById(kind, m) {
+  const id = await tmdbIdFor(kind, m);
+  if (!id) return null;
+  return cached('art|' + kind + '|' + id, async () => {
+    const d = await tmdbGet('/' + (kind === 'tv' ? 'tv' : 'movie') + '/' + id + '?language=en-GB');
+    if (d === undefined) return undefined;
+    return d ? { id, backdrop: d.backdrop_path || '', poster: d.poster_path || '' } : null;
+  });
+}
+async function pool(items, size, job) {
+  let i = 0;
+  await Promise.all(Array.from({ length: Math.min(size, items.length) }, async () => { while (i < items.length) { const x = items[i++]; try { await job(x); } catch (e) { /* that one goes without */ } } }));
+}
+async function forYou(now) {
+  if (fy.body && now - fy.at < 60000) return fy.body;
+  const card = (kind, m, extra) => Object.assign({ kind, title: m.title, year: m.year || 0, poster: m.poster || '', backdrop: m.backdrop || '', imdb: m.imdb, tmdb: m.tmdb,
+    nuvio: nuvioLink(kind, m), tv: onTvFor(m.title, kind, now) }, extra);
+  const resume = me.playback.filter((x) => x.pct >= 1 && x.pct < 95).slice(0, 20)
+    .map((x) => card(x.kind, x, { pct: x.pct, at: x.at, s: x.s, e: x.e, epTitle: x.epTitle, left: x.runtime ? Math.max(1, Math.round(x.runtime * (100 - x.pct) / 100)) : 0 }));
+  const inPlay = new Set(me.playback.filter((x) => x.kind === 'tv').map(meKey));
+  const recentShows = me.shows.filter((s) => now - s.last < 200 * 86400000 && !inPlay.has(meKey(s))).slice(0, 16);
+  const next = [];
+  let done = false;
+  await Promise.race([Promise.all(recentShows.map(async (sh) => { try { sh._n = await nextEpisode(sh, now); } catch (e) { sh._n = null; } })).then(() => { done = true; }),
+    new Promise((r) => setTimeout(r, 6000))]);
+  for (const sh of recentShows) {
+    const n = sh._n; delete sh._n;
+    if (!n) continue;
+    next.push(card('tv', sh, { s: n.s, e: n.e, epTitle: n.name, still: n.still || '', soon: n.soon || '', last: sh.last, tmdb: sh.tmdb || n.tmdb }));
+  }
+  const seenFilm = new Set(me.films.map(meKey)), seenShow = new Set(me.shows.map(meKey));
+  const wl = me.watchlist.slice(0, 120).map((m) => card(m.kind, m, { desc: m.desc || '', seen: (m.kind === 'tv' ? seenShow : seenFilm).has(meKey(m)) }));
+  const wlTv = wl.filter((x) => x.tv).sort((a, b) => a.tv.s - b.tv.s);
+  const recent = me.films.slice(0, 30).map((m) => card('movie', m, { at: m.at }))
+    .concat(me.shows.slice(0, 30).map((s) => card('tv', s, { at: s.last }))).sort((a, b) => b.at - a.at).slice(0, 24);
+  const wlRest = wl.filter((x) => !x.tv).slice(0, 60);
+  let arted = !TMDB_KEY;
+  if (TMDB_KEY) {
+    const need = [...resume, ...next, ...wlTv, ...wlRest, ...recent].filter((x) => !/^\//.test(x.backdrop));
+    await Promise.race([pool(need, 8, async (x) => { const a = await artById(x.kind, x); if (a) { x.backdrop = a.backdrop || x.backdrop; if (!x.poster) x.poster = a.poster; if (!x.tmdb) x.tmdb = a.id; } }).then(() => { arted = true; }),
+      new Promise((r) => setTimeout(r, 6000))]);
+  }
+  const body = { now, img: TMDB_IMG, me: { status: meStatus(), connected: !!me.at, user: me.user, read_at: me.at || null, counts: meCounts() },
+    resume, next: next.filter((x) => !x.soon), soon: next.filter((x) => x.soon), watchlistOnTv: wlTv, watchlist: wlRest, watchlistMore: Math.max(0, wl.filter((x) => !x.tv).length - wlRest.length), recent };
+  if (done && arted) { fy.at = now; fy.body = body; }
+  return body;
+}
+
 // ---------- the add-on ----------
 // Home TV's channels and "on TV" rows for Nuvio, or any app that takes Stremio-style add-ons.
 // Install address: http://<this server>/addon/manifest.json
@@ -1774,6 +2025,7 @@ async function handle(req, res) {
       service_links: !STREAM_KEY ? 'key not set' : saState.error || (saState.ok ? 'connected' : 'not used yet'), service_links_today: saState.used,
       tv_priority: !tv.on ? 'off: ' + tv.error : tv.error ? 'error: ' + tv.error : tv.cursor ? 'on' : 'starting',
       tv_given: tv.yields, tv_last: tv.last,
+      mdblist: meStatus(), mdblist_counts: MDB_KEY ? meCounts() : undefined,
       addon: { requests: ad.hits, streams_asked: ad.streams, last_request: ad.last || null, last_stream: ad.lastStream || null },
       channels_noted: tracks.size, with_subtitles: [...tracks.values()].filter((t) => t.subs.length).length,
       with_two_sound_tracks: [...tracks.values()].filter((t) => t.audio.length > 1).length });
@@ -1782,6 +2034,16 @@ async function handle(req, res) {
   if (p === '/api/tv/home') return json(res, 200, await tvHome(now));
 
   if (p.startsWith('/addon/')) return adHandle(req, res, p, now);
+
+  if (p === '/api/foryou') return json(res, 200, await forYou(now));
+  if (p === '/api/me') {
+    if (url.searchParams.get('refresh') === '1' && now - me.at > 20000) await refreshMe();
+    return json(res, 200, { status: meStatus(), user: me.user, read_at: me.at || null, counts: meCounts(), lists: me.lists.map((x) => ({ name: x.name, count: x.count, kind: x.kind, dynamic: x.dynamic })),
+      first_watched: Math.min(...me.films.map((f) => f.at || Infinity), ...me.shows.map((x) => Math.min(...Object.values(x.eps || {}), x.last || Infinity)), Infinity) === Infinity ? null
+        : Math.min(...me.films.map((f) => f.at || Infinity), ...me.shows.map((x) => Math.min(...Object.values(x.eps || {}), x.last || Infinity))),
+      last_watched: Math.max(0, ...me.films.map((f) => f.at || 0), ...me.shows.map((x) => x.last || 0)) || null,
+      shape: url.searchParams.get('debug') === '1' ? me.shape : undefined });
+  }
 
   if (p === '/api/channels') {
     return json(res, 200, { now, channels: state.channels.map((c) => {
@@ -2001,6 +2263,8 @@ fs.mkdirSync(WORK, { recursive: true });
 loadCache();
 loadTracks();
 loadHistory();
+loadMe();
+if (MDB_KEY) { refreshMe(); setInterval(refreshMe, ME_REFRESH_MS).unref(); }
 if (TMDB_KEY) tmdbGet('/configuration').then(() => log('TMDB:', tmdbState.ok ? 'connected' : tmdbState.error));
 refresh();
 setInterval(refresh, REFRESH_MS).unref();

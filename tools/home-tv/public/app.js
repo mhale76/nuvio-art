@@ -144,10 +144,10 @@ window.htvPic = function (u, logoId, esc) {
   }
 
   // ---------- home ----------
-  // Two versions. "Discover" is the one shown. The channel list version is kept, and hidden
-  // unless Settings > Home page says otherwise.
-  const homeStyle = () => (store.get('homestyle', 'discover') === 'classic' ? 'classic' : 'discover');
-  function home() { if (homeStyle() === 'classic') homeClassic(); else homeDiscover(); }
+  // Three versions. "Discover" is the one shown. "For you" (built from what has been watched) and the
+  // channel list version are chosen in Settings > Home page.
+  const homeStyle = () => { const v = store.get('homestyle', 'discover'); return v === 'classic' || v === 'foryou' ? v : 'discover'; };
+  function home() { const s = homeStyle(); if (s === 'classic') homeClassic(); else if (s === 'foryou') homeForYou(); else homeDiscover(); }
 
   const H = { j: null, at: 0, busy: false, x: {}, y: 0, moved: 0 };
   const TINTS = ['#2B3A67', '#3A2B5E', '#1F4A45', '#5A2E2E', '#4A3F1F', '#233B5C', '#3B2447', '#24384F'];
@@ -210,6 +210,79 @@ window.htvPic = function (u, logoId, esc) {
   function homeDiscover() {
     drawDiscover();
     if (Date.now() - H.at > 55000) loadDiscover().then(() => { if (S.page === 'home' && homeStyle() === 'discover') drawDiscover(); });
+  }
+
+  // ---------- home, "For you" ----------
+  // The third home page. What has been watched comes from MDBList (Nuvio reports to it), read by the app on the NAS.
+  // Cards open Nuvio; a title that is also on TV opens its programme page, which has Watch and Nuvio.
+  const F = { j: null, at: 0, busy: false };
+  const personal = () => store.get('personal', '1') !== '0';
+  async function loadForYou() {
+    if (F.busy) return;
+    F.busy = true;
+    try { F.j = await api('/api/foryou'); F.at = Date.now(); } catch (e) { /* keep what we have */ }
+    F.busy = false;
+  }
+  function agoText(t, now) {
+    const d = Math.floor((now - t) / 86400000);
+    return d <= 0 ? 'Today' : d === 1 ? 'Yesterday' : d < 7 ? d + ' days ago' : d < 60 ? Math.round(d / 7) + ' weeks ago' : Math.round(d / 30) + ' months ago';
+  }
+  function fyPic(j, x, still) {
+    const u = (p, size) => (/^https?:\/\//.test(p || '') ? p : /^\//.test(p || '') ? j.img + size + p : '');
+    return u(still, 'w300') || u(x.backdrop, 'w780') || u(x.poster, 'w342');
+  }
+  const fyEp = (x) => (x.s != null && x.e != null ? 'S' + x.s + ' E' + x.e : '');
+  function drawForYou() {
+    const j = F.j, d = H.j, now = S.now;
+    const date = new Date(now).toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long' });
+    let h = '<div class="page nhp"><div class="top"><div><div class="mu" style="font-size:13px">' + esc(date) + ', ' + hm(now) + '</div><h1>For you</h1></div></div>';
+    h += emptyState();
+    const nv = (x) => (x.nuvio ? { href: x.nuvio, ext: true, tag: 'Nuvio' } : { href: '#/search', tag: '' });
+    const tvHref = (x) => '#/prog/' + x.tv.ch + '/' + x.tv.s;
+    const tvSub = (x) => (x.tv.on ? 'On now' : whenText(x.tv.s)) + ' \u00b7 ' + (x.tv.num == null ? '' : x.tv.num + ' ') + x.tv.name;
+    if (!personal()) h += '<div class="msg mu">Your own rows are switched off on this device. Settings, Layout, turns them back on.</div>';
+    else if (!j) h += '<div class="msg mu">Finding what you have been watching</div>';
+    else if (!j.me.connected) h += '<div class="msg mu">' + esc(j.me.status === 'key not set' ? 'MDBList is not connected yet, so there is nothing of your own to show.' : 'MDBList could not be read (' + j.me.status + '). The rows below still work.') + '</div>';
+    else {
+      h += nrow('fyresume', 'Carry on watching', j.resume.map((x, i) => ncard(Object.assign(nv(x), { img: fyPic(j, x), bar: Math.round(x.pct),
+        title: x.title, sub: [fyEp(x), x.left ? x.left + ' min left' : Math.round(x.pct) + '% watched'].filter(Boolean).join(' \u00b7 ') }), i)));
+      h += nrow('fynext', 'Next episode', j.next.map((x, i) => ncard(Object.assign(nv(x), { img: fyPic(j, x, x.still), label: fyEp(x),
+        title: x.title, sub: x.epTitle || 'Next up' }), i + 2)));
+      h += nrow('fywltv', 'On your watchlist, and on TV', j.watchlistOnTv.map((x, i) => ncard({ href: tvHref(x), img: fyPic(j, x), tag: x.tv.on ? 'On now' : 'On TV',
+        title: x.title, sub: tvSub(x) }, i + 4)));
+      h += nrow('fywl', 'Watchlist', j.watchlist.map((x, i) => ncard(Object.assign(nv(x), { img: fyPic(j, x), tag: x.seen ? 'Seen' : 'Nuvio',
+        title: x.title, sub: [x.kind === 'tv' ? 'Series' : 'Film', x.year || ''].filter(Boolean).join(' \u00b7 ') }), i + 1)));
+      h += nrow('fysoon', 'New episodes coming', (j.soon || []).map((x, i) => ncard(Object.assign(nv(x), { img: fyPic(j, x, x.still), label: fyEp(x),
+        title: x.title, sub: new Date(x.soon + 'T12:00:00').toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' }) }), i + 6)));
+      if (!j.resume.length && !j.next.length && !j.watchlist.length && !j.watchlistOnTv.length)
+        h += '<div class="msg mu">' + (j.recent.length ? 'Nothing part-watched and nothing on your watchlist yet.' : 'MDBList is connected, and holds nothing yet. Rows appear here as you watch in Nuvio.') + '</div>';
+    }
+    if (d) {
+      const favs = S.favs.map(byId).filter(Boolean);
+      const chCard = (c, i) => ncard({ href: '#/watch/' + c.id, img: c.img || '', logo: c.logo ? c.id : '', label: chLabel(c), bar: c.now ? pct(c.now, now).toFixed(0) : null,
+        title: c.now ? c.now.t : 'No information', sub: c.now ? 'Until ' + hm(c.now.e) : '' }, i);
+      h += nrow('fyfavs', 'Favourite channels', favs.map((c, i) => chCard(c, i + 1)));
+      h += nrow('fynow', 'On now', d.onNow.map((c, i) => ncard({ href: '#/watch/' + c.id, img: c.img, logo: c.logo ? c.id : '', label: chLabel(c), bar: pct(c, now).toFixed(0), title: c.t, sub: 'Until ' + hm(c.e) }, i)));
+      h += nrow('fyfilms', 'Films on TV, today and tomorrow', d.films.map((f, i) => ncard({ href: '#/prog/' + f.ch + '/' + f.s, img: f.wide ? d.img + 'w780' + f.wide : f.img, logo: f.logo ? f.ch : '', tag: f.on ? 'On now' : '',
+        title: f.t, sub: (f.on ? 'Until ' + hm(f.e) : whenText(f.s)) + ' \u00b7 ' + chLabel(f) }, i + 5)));
+      h += nrow('fymissed', 'Shown this week', (d.missed || []).map((m, i) => ncard({ href: '#/prog/' + m.ch + '/' + m.s, img: m.img, logo: m.logo ? m.ch : '', tag: m.svc,
+        title: m.t, sub: dayLabel(m.s) + ', ' + hm(m.s) + ' \u00b7 ' + chLabel(m) }, i + 4)));
+    }
+    if (personal() && j && j.me.connected) {
+      h += nrow('fyrecent', 'Watched lately', j.recent.map((x, i) => ncard(Object.assign(nv(x), { img: fyPic(j, x), tag: x.tv ? 'On TV' : '',
+        title: x.title, sub: agoText(x.at, now) + (x.tv ? ' \u00b7 ' + tvSub(x) : '') }, x.tv ? { href: tvHref(x), ext: false } : {}), i + 3)));
+    }
+    h += '</div>';
+    const x = H.x, y = H.y;
+    view.innerHTML = h;
+    view.querySelectorAll('[data-nrow]').forEach((el) => { if (x[el.dataset.nrow]) el.scrollLeft = x[el.dataset.nrow]; });
+    view.scrollTop = y;
+  }
+  function homeForYou() {
+    drawForYou();
+    const redraw = () => { if (S.page === 'home' && homeStyle() === 'foryou') drawForYou(); };
+    if (personal() && Date.now() - F.at > 55000) loadForYou().then(redraw);
+    if (Date.now() - H.at > 55000) loadDiscover().then(redraw);
   }
 
   function homeClassic() {
@@ -926,7 +999,11 @@ window.htvPic = function (u, logoId, esc) {
       ACCENTS.map((x) => '<button data-accent="' + x.id + '" aria-label="' + x.label + '" aria-pressed="' + (x.id === accent) + '" class="' + (x.id === accent ? 'on' : '') + '" style="background:' + x.hex + '"></button>').join('') + '</div></div>' +
       '<div class="sec"><h2>Layout</h2></div><div class="card">' +
       '<div class="mu" style="font-size:13px;margin-bottom:8px">Home page</div><div class="seg" role="group" aria-label="Home page">' +
-      [['discover', 'Discover'], ['classic', 'Channel list']].map((t) => '<button data-hs="' + t[0] + '" aria-pressed="' + (homeStyle() === t[0]) + '" class="' + (homeStyle() === t[0] ? 'on' : '') + '">' + t[1] + '</button>').join('') + '</div>' +
+      [['foryou', 'For you'], ['discover', 'Discover'], ['classic', 'Channel list']].map((t) => '<button data-hs="' + t[0] + '" aria-pressed="' + (homeStyle() === t[0]) + '" class="' + (homeStyle() === t[0] ? 'on' : '') + '">' + t[1] + '</button>').join('') + '</div>' +
+      '<div class="mu" style="font-size:12px;margin-top:8px">For you is the new page, built from what you watch. Discover and Channel list are as they were.</div>' +
+      '<div class="mu" style="font-size:13px;margin:16px 0 8px">Your own rows on this device</div><div class="seg" role="group" aria-label="Your own rows on this device">' +
+      [['1', 'Show'], ['0', 'Hide']].map((t) => '<button data-pers="' + t[0] + '" aria-pressed="' + ((personal() ? '1' : '0') === t[0]) + '" class="' + ((personal() ? '1' : '0') === t[0] ? 'on' : '') + '">' + t[1] + '</button>').join('') + '</div>' +
+      '<div class="mu" style="font-size:12px;margin-top:8px">Carry on watching, Next episode and Watchlist on the For you page. Hide them on a shared device.</div>' +
       '<div class="mu" style="font-size:13px;margin:16px 0 8px">Big screen layout</div><div class="seg" role="group" aria-label="Big screen layout">' +
       [['auto', 'Auto'], ['on', 'On'], ['off', 'Off']].map((t) => '<button data-tvm="' + t[0] + '" aria-pressed="' + (tvMode() === t[0]) + '" class="' + (tvMode() === t[0] ? 'on' : '') + '">' + t[1] + '</button>').join('') + '</div>' +
       '<div class="mu" style="font-size:12px;margin-top:8px">Auto uses the big screen layout on TVs only. On opens it on this device, for use with a remote or the arrow keys.</div>' +
@@ -935,6 +1012,8 @@ window.htvPic = function (u, logoId, esc) {
       '<div class="mu" style="font-size:12px;margin-top:8px">Live Sport channels with no event on them, going by their name.</div></div>' +
       '<div class="sec"><h2>About</h2></div><div class="card" id="about"><div class="kv"><span>Home TV</span><span class="mu">checking</span></div></div>' +
       '<div class="sec"><h2>Update</h2></div><div class="card" id="updcard">' + updHtml() + '</div>' +
+      '<div class="sec"><h2>Your viewing</h2></div><div class="card"><div class="updline">Read from MDBList, which Nuvio reports to. Home TV only reads it, and never changes it.</div>' +
+      '<div id="mestat"><div class="kv"><span>MDBList</span><span class="mu">checking</span></div></div></div>' +
       '<div class="sec"><h2>Nuvio add-on</h2></div><div class="card"><div class="updline">Puts the live channels, and rows of what is on TV, inside Nuvio. In Nuvio, add an add-on and give it this address. Channels play in Nuvio\u2019s own player.</div>' +
       '<div class="adrow"><input id="adurl" class="adurl" readonly value="' + esc(location.origin + '/addon/manifest.json') + '" aria-label="Add-on address"><button class="btn plain" data-adcopy="1">Copy</button></div>' +
       '<div class="mu" id="adstat" style="font-size:12px;margin-top:8px"></div></div></div>';
@@ -950,6 +1029,10 @@ window.htvPic = function (u, logoId, esc) {
         ['TVs come first', j.tv_priority === 'on' ? 'On' : /^off/.test(j.tv_priority || '') ? 'Off. Needs the Dispatcharr sign-in in the app settings on the NAS' : j.tv_priority || 'unknown'],
         ['Connections given to a TV', j.tv_given == null ? 'unknown' : j.tv_given]].map((r) => '<div class="kv"><span>' + r[0] + '</span><span class="mu">' + esc(r[1]) + '</span></div>').join('') +
         (j.error ? '<div class="kv"><span>Last refresh problem</span><span class="mu">' + esc(j.error) + '</span></div>' : '');
+      const ms = document.getElementById('mestat'), mc = j.mdblist_counts;
+      if (ms) ms.innerHTML = [['MDBList', j.mdblist === 'connected' ? 'Connected' : j.mdblist === 'key not set' ? 'Off. Needs a key in the app settings on the NAS' : j.mdblist === 'key rejected' ? 'The key was not accepted' : j.mdblist || 'unknown']]
+        .concat(mc && j.mdblist !== 'key not set' ? [['Watched', mc.films + ' films, ' + mc.episodes + ' episodes of ' + mc.series + ' series'], ['Part-watched', mc.part_watched], ['Watchlist', mc.watchlist], ['Your lists', mc.lists]] : [])
+        .map((r) => '<div class="kv"><span>' + r[0] + '</span><span class="mu">' + esc(r[1]) + '</span></div>').join('');
       const as = document.getElementById('adstat');
       if (as && j.addon) as.textContent = j.addon.requests ? 'Asked ' + j.addon.requests + ' times since the last restart' + (j.addon.last_stream ? '. Last channel asked for: ' + j.addon.last_stream : '') + '.' : 'Not asked by any app since the last restart.';
     } catch (e) { /* leave as is */ }
@@ -974,7 +1057,7 @@ window.htvPic = function (u, logoId, esc) {
     else if (name === 'settings') settings();
     else if (name === 'search') search();
     else home();
-    if (name !== 'watch') view.scrollTop = name === 'home' && homeStyle() === 'discover' ? H.y : 0;   // Home keeps its place, so Back from a film returns to the same row
+    if (name !== 'watch') view.scrollTop = name === 'home' && homeStyle() !== 'classic' ? H.y : 0;   // Home keeps its place, so Back from a film returns to the same row
   }
   document.getElementById('content').addEventListener('click', (ev) => {
     if (W.mode === 'mini' && ev.target.closest('#player')) {
@@ -983,7 +1066,7 @@ window.htvPic = function (u, logoId, esc) {
       ev.preventDefault(); return;
     }
     if (W.opts && !ev.target.closest('#opts,[data-more]')) setOpts(false);   // a tap anywhere else closes the options
-    const t = ev.target.closest('[data-back],[data-leave],[data-prev],[data-more],[data-fit],[data-sleep],[data-lock],[data-dfav],[data-season],[data-ep],[data-list],[data-listclose],[data-tune],[data-lg],[data-group],[data-sub],[data-empties],[data-he],[data-shift],[data-ch],[data-close],[data-retry],[data-stopwait],[data-tap],[data-fav],[data-pip],[data-upd],[data-adcopy],[data-full],[data-hs],[data-tvm],[data-day],[data-th],[data-accent],[data-ask],[data-verdict],[data-askclose],[data-paste],[data-savelink]');
+    const t = ev.target.closest('[data-back],[data-leave],[data-prev],[data-more],[data-fit],[data-sleep],[data-lock],[data-dfav],[data-season],[data-ep],[data-list],[data-listclose],[data-tune],[data-lg],[data-group],[data-sub],[data-empties],[data-he],[data-shift],[data-ch],[data-close],[data-retry],[data-stopwait],[data-tap],[data-fav],[data-pip],[data-upd],[data-adcopy],[data-pers],[data-full],[data-hs],[data-tvm],[data-day],[data-th],[data-accent],[data-ask],[data-verdict],[data-askclose],[data-paste],[data-savelink]');
     if (!t) return;
     const d = t.dataset;
     if ('back' in d) { if (history.length > 1) history.back(); else location.hash = '#/guide'; }
@@ -1027,6 +1110,7 @@ window.htvPic = function (u, logoId, esc) {
     else if ('paste' in d) { D.paste = !D.paste; D.said = ''; drawAsk(); const el = document.getElementById('wlink'); if (el) el.focus(); }
     else if ('savelink' in d) { const el = document.getElementById('wlink'); sendLink({ text: el ? el.value : '', scope: d.savelink },
       (r) => 'Saved: ' + r.name + (r.scope === 'episode' ? ', for this episode.' : ', for the programme.')); }
+    else if ('pers' in d) { store.set('personal', d.pers); settings(); }
     else if ('hs' in d) { store.set('homestyle', d.hs); H.x = {}; H.y = 0; settings(); }
     else if ('tvm' in d) { store.set('tvmode', d.tvm); if (wantsTv()) location.href = '/tv'; else settings(); }
     else if ('th' in d) { store.set('theme', d.th); applyLook(); settings(); }
@@ -1066,7 +1150,7 @@ window.htvPic = function (u, logoId, esc) {
   setInterval(async () => {
     await loadChannels();
     const name = location.hash.replace(/^#\/?/, '').split('/')[0] || 'home';
-    if (name === 'home' && homeStyle() === 'discover') { if (Date.now() - H.moved > 4000) homeDiscover(); }   // not while a finger is moving it
+    if (name === 'home' && homeStyle() !== 'classic') { if (Date.now() - H.moved > 4000) home(); }   // not while a finger is moving it
     else if (name === 'home' && view.scrollTop < 40) home();
     if (name === 'watch' && W.open) renderList();
   }, 60000);
