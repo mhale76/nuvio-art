@@ -76,7 +76,7 @@ const os = require('os');
 const crypto = require('crypto');
 const { spawn, spawnSync } = require('child_process');
 
-const VERSION = '0.26.0';
+const VERSION = '0.26.1';
 const DISPATCHARR = (process.env.DISPATCHARR_URL || 'http://192.168.1.29:9191').replace(/\/$/, '');
 const PORT = parseInt(process.env.PORT || '8412', 10);
 const REFRESH_MS = parseInt(process.env.REFRESH_MINUTES || '30', 10) * 60000;
@@ -1817,20 +1817,21 @@ async function fyProviders() {
 }
 async function fyService(svc, now) {
   const day = dayStr(now);
-  return cached('fysvc|' + svc.id + '|' + day, async () => {
+  return cached('fysvc2|' + svc.id + '|' + day, async () => {
     const names = (await fyProviders()) || {};
     const ids = new Set(svc.ids);
     for (const [id, name] of Object.entries(names)) if (svc.re.test(name)) ids.add(Number(id));
     if (!ids.size) return [];
     const prov = '&watch_region=GB&with_watch_providers=' + [...ids].join('%7C') + '&with_watch_monetization_types=flatrate%7Cfree%7Cads';
     const [tv, mv] = await Promise.all([
-      tmdbGet('/discover/tv?language=en-GB&sort_by=popularity.desc&vote_count.gte=5&without_genres=10763%7C10767%7C10766%7C10762&air_date.gte=' + dayStr(now - 45 * 86400000) + '&air_date.lte=' + day + prov),
+      tmdbGet('/discover/tv?language=en-GB&sort_by=popularity.desc&vote_count.gte=5&without_genres=10763%7C10767%7C10766%7C10762&first_air_date.gte=' + dayStr(now - 365 * 86400000) + '&first_air_date.lte=' + day + prov),
       tmdbGet('/discover/movie?language=en-GB&region=GB&sort_by=popularity.desc&vote_count.gte=30&primary_release_date.gte=' + dayStr(now - 540 * 86400000) + '&primary_release_date.lte=' + day + prov)]);
     if (tv === undefined && mv === undefined) return undefined;
     const shape = (kind) => (x) => ({ kind, tmdb: x.id, imdb: '', title: String(x.name || x.title || ''), year: Number(yearOf(x.first_air_date || x.release_date)) || 0,
       backdrop: x.backdrop_path || '', poster: x.poster_path || '', desc: String(x.overview || ''), rating: x.vote_count > 20 ? Math.round(x.vote_average * 10) / 10 : 0 });
-    const t = ((tv && tv.results) || []).filter((x) => x.backdrop_path || x.poster_path).slice(0, 14).map(shape('tv'));
-    const m = ((mv && mv.results) || []).filter((x) => x.backdrop_path || x.poster_path).slice(0, 8).map(shape('movie'));
+    const ok = (x) => (x.backdrop_path || x.poster_path) && !((x.genre_ids || []).includes(16) && x.original_language === 'ja');     // no anime, as in Nuvio
+    const t = ((tv && tv.results) || []).filter(ok).slice(0, 14).map(shape('tv'));
+    const m = ((mv && mv.results) || []).filter(ok).slice(0, 8).map(shape('movie'));
     const out = [];
     while (t.length || m.length) { out.push(...t.splice(0, 2), ...m.splice(0, 1)); }
     return out;

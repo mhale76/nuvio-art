@@ -429,8 +429,9 @@ is and a trailer link come from `/api/title?kind=tv|movie&tmdb=<id>` when a card
 shown. New rows: Carry on (part-watched and next episodes together), On TV for you
 (favourite channels, watchlist titles and series from the history that are on in the
 next two days) and New on your services, with a chip per service. The service lists
-are TMDB "discover" for the UK by where-to-watch provider (series with an episode in
-the last 45 days, films from the last 18 months), kept for six hours; films already
+are TMDB "discover" for the UK by where-to-watch provider (series first shown in the
+last 12 months, films from the last 18 months, most popular first, no anime; 0.26.1
+changed this from "an episode in the last 45 days", which let long-running shows in), kept for six hours; films already
 seen are left out and series already started are marked. `FY_SERVICES` picks and
 orders them (default netflix, bbc, itv, c4, c5, u, sky, prime, hbo, disney, apple,
 paramount). Not on the big-screen page yet.
