@@ -239,7 +239,7 @@ window.htvPic = function (u, logoId, esc) {
     h += emptyState();
     const nv = (x) => (x.nuvio ? { href: x.nuvio, ext: true, tag: 'Nuvio' } : { href: '#/search', tag: '' });
     const tvHref = (x) => '#/prog/' + x.tv.ch + '/' + x.tv.s;
-    const tvSub = (x) => (x.tv.on ? 'On now' : whenText(x.tv.s)) + ' \u00b7 ' + (x.tv.num == null ? '' : x.tv.num + ' ') + x.tv.name;
+    const tvSub = (x) => (x.tv.loop ? 'Always on' : x.tv.on ? 'On now' : whenText(x.tv.s)) + ' \u00b7 ' + (x.tv.num == null ? '' : x.tv.num + ' ') + x.tv.name;
     if (!personal()) h += '<div class="msg mu">Your own rows are switched off on this device. Settings, Layout, turns them back on.</div>';
     else if (!j) h += '<div class="msg mu">Finding what you have been watching</div>';
     else if (!j.me.connected) h += '<div class="msg mu">' + esc(j.me.status === 'key not set' ? 'MDBList is not connected yet, so there is nothing of your own to show.' : 'MDBList could not be read (' + j.me.status + '). The rows below still work.') + '</div>';
@@ -248,7 +248,7 @@ window.htvPic = function (u, logoId, esc) {
         title: x.title, sub: [fyEp(x), x.left ? x.left + ' min left' : Math.round(x.pct) + '% watched'].filter(Boolean).join(' \u00b7 ') }), i)));
       h += nrow('fynext', 'Next episode', j.next.map((x, i) => ncard(Object.assign(nv(x), { img: fyPic(j, x, x.still), label: fyEp(x),
         title: x.title, sub: x.epTitle || 'Next up' }), i + 2)));
-      h += nrow('fywltv', 'On your watchlist, and on TV', j.watchlistOnTv.map((x, i) => ncard({ href: tvHref(x), img: fyPic(j, x), tag: x.tv.on ? 'On now' : 'On TV',
+      h += nrow('fywltv', 'On your watchlist, and on TV', j.watchlistOnTv.map((x, i) => ncard({ href: tvHref(x), img: fyPic(j, x), tag: x.tv.loop ? '24/7 channel' : x.tv.on ? 'On now' : 'On TV',
         title: x.title, sub: tvSub(x) }, i + 4)));
       h += nrow('fywl', 'Watchlist', j.watchlist.map((x, i) => ncard(Object.assign(nv(x), { img: fyPic(j, x), tag: x.seen ? 'Seen' : 'Nuvio',
         title: x.title, sub: [x.kind === 'tv' ? 'Series' : 'Film', x.year || ''].filter(Boolean).join(' \u00b7 ') }), i + 1)));

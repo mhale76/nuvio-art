@@ -412,6 +412,11 @@ answer: field names and sizes, never contents), and `/health` has `mdblist` and
 `MDBLIST_URL`, `MDBLIST_MINUTES`, `ME_FILE`. Note that the page is open to anyone who
 can open Home TV, as the rest of the app is.
 
+Changed in 0.25.1: "on TV" matching for the For you page is stricter. A series is no longer
+matched to a film of the same name (a showing that looks like a film is skipped), each
+match is checked against TMDB (a showing TMDB says is a different title is skipped), and
+the always-on 24/7 channels are listed after real showings and marked as such.
+
 Not built yet: sound track choice, subtitles, reminders.
 
 ## Files

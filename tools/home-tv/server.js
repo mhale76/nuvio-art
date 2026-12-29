@@ -73,7 +73,7 @@ const os = require('os');
 const crypto = require('crypto');
 const { spawn, spawnSync } = require('child_process');
 
-const VERSION = '0.25.0';
+const VERSION = '0.25.1';
 const DISPATCHARR = (process.env.DISPATCHARR_URL || 'http://192.168.1.29:9191').replace(/\/$/, '');
 const PORT = parseInt(process.env.PORT || '8412', 10);
 const REFRESH_MS = parseInt(process.env.REFRESH_MINUTES || '30', 10) * 60000;
@@ -1707,17 +1707,36 @@ const meCounts = () => ({ films: me.films.length, series: me.shows.length, episo
   part_watched: me.playback.length, watchlist: me.watchlist.length, lists: me.lists.length });
 const meStatus = () => (!MDB_KEY ? 'key not set' : me.ok ? 'connected' : me.error || (me.at ? 'using the last read' : 'not read yet'));
 const nuvioLink = (kind, m) => (m.imdb ? 'nuvio://' + (kind === 'tv' ? 'series' : 'movie') + '/' + m.imdb : m.tmdb ? 'nuvio://tmdb/' + (kind === 'tv' ? 'tv' : 'movie') + '/' + m.tmdb : '');
-// Is this title in the guide, now or in the days ahead? Films must be film-length, so a series of the same name is not offered.
-function onTvFor(title, kind, now) {
+// Showings of a title in the guide, now or in the days ahead, soonest first. A film must be film-length.
+// A series is never matched to a showing that looks like a film (the film of the same name), and the
+// always-on single-programme channels (group 24/7) come after real showings.
+const isLoop = (c) => c.group === '24/7';
+function showingsFor(title, kind, now) {
   const arr = titles.get(norm(title));
-  if (!arr) return null;
-  let best = null;
+  if (!arr) return [];
+  const out = [];
   for (const x of arr) {
     if (x.p.e <= now || x.c.empty) continue;
     if (kind === 'movie' && x.p.e - x.p.s < 60 * 60000) continue;
-    if (!best || x.p.s < best.p.s) best = x;
+    if (kind === 'tv' && !isLoop(x.c) && (isFilm(x.p, x.c) || guessKind(x.p, x.c) === 'movie')) continue;
+    out.push(x);
   }
-  return best && { ch: best.c.id, num: best.c.num, name: best.c.name, s: best.p.s, e: best.p.e, on: best.p.s <= now };
+  return out.sort((a, b) => (isLoop(a.c) - isLoop(b.c)) || a.p.s - b.p.s);
+}
+// The first showing that TMDB does not say is a different title. No TMDB answer: the title match stands.
+async function onTvFor(m, kind, now) {
+  const verdict = new Map();
+  for (const x of showingsFor(m.title, kind, now)) {
+    const k = x.c.id + '|' + (x.p.y || '') + '|' + (x.p.ep ? 1 : 0);
+    if (!verdict.has(k)) {
+      if (verdict.size >= 5) break;
+      let t = null;
+      try { t = await lookup(x.p, x.c); } catch (e) { t = null; }
+      verdict.set(k, !(t && t.id && ((t.kind === 'tv') !== (kind === 'tv') || (m.tmdb && t.id !== m.tmdb) || (!m.tmdb && m.imdb && t.imdb && t.imdb !== m.imdb))));
+    }
+    if (verdict.get(k)) return { ch: x.c.id, num: x.c.num, name: x.c.name, s: x.p.s, e: x.p.e, on: x.p.s <= now, loop: isLoop(x.c) };
+  }
+  return null;
 }
 async function tmdbIdFor(kind, m) {
   if (m.tmdb) return m.tmdb;
@@ -1765,8 +1784,16 @@ async function pool(items, size, job) {
 }
 async function forYou(now) {
   if (fy.body && now - fy.at < 60000) return fy.body;
+  // What is also on TV, worked out first for every title that will be on the page (most are not in the guide at all).
+  const tvOf = new Map(), tvKey = (kind, m) => kind + '|' + meKey(m);
+  const wanted = [];
+  const want = (kind, m) => { const k = tvKey(kind, m); if (!tvOf.has(k) && titles.has(norm(m.title))) { tvOf.set(k, null); wanted.push([k, kind, m]); } };
+  me.playback.slice(0, 40).forEach((x) => want(x.kind, x)); me.watchlist.slice(0, 120).forEach((x) => want(x.kind, x));
+  me.films.slice(0, 30).forEach((x) => want('movie', x)); me.shows.slice(0, 40).forEach((x) => want('tv', x));
+  let tvDone = false;
+  await Promise.race([pool(wanted, 6, async (w) => { tvOf.set(w[0], await onTvFor(w[2], w[1], now)); }).then(() => { tvDone = true; }), new Promise((r) => setTimeout(r, 6000))]);
   const card = (kind, m, extra) => Object.assign({ kind, title: m.title, year: m.year || 0, poster: m.poster || '', backdrop: m.backdrop || '', imdb: m.imdb, tmdb: m.tmdb,
-    nuvio: nuvioLink(kind, m), tv: onTvFor(m.title, kind, now) }, extra);
+    nuvio: nuvioLink(kind, m), tv: tvOf.get(tvKey(kind, m)) || null }, extra);
   const resume = me.playback.filter((x) => x.pct >= 1 && x.pct < 95).slice(0, 20)
     .map((x) => card(x.kind, x, { pct: x.pct, at: x.at, s: x.s, e: x.e, epTitle: x.epTitle, left: x.runtime ? Math.max(1, Math.round(x.runtime * (100 - x.pct) / 100)) : 0 }));
   const inPlay = new Set(me.playback.filter((x) => x.kind === 'tv').map(meKey));
@@ -1782,7 +1809,7 @@ async function forYou(now) {
   }
   const seenFilm = new Set(me.films.map(meKey)), seenShow = new Set(me.shows.map(meKey));
   const wl = me.watchlist.slice(0, 120).map((m) => card(m.kind, m, { desc: m.desc || '', seen: (m.kind === 'tv' ? seenShow : seenFilm).has(meKey(m)) }));
-  const wlTv = wl.filter((x) => x.tv).sort((a, b) => a.tv.s - b.tv.s);
+  const wlTv = wl.filter((x) => x.tv).sort((a, b) => (a.tv.loop - b.tv.loop) || a.tv.s - b.tv.s);
   const recent = me.films.slice(0, 30).map((m) => card('movie', m, { at: m.at }))
     .concat(me.shows.slice(0, 30).map((s) => card('tv', s, { at: s.last }))).sort((a, b) => b.at - a.at).slice(0, 24);
   const wlRest = wl.filter((x) => !x.tv).slice(0, 60);
@@ -1794,7 +1821,7 @@ async function forYou(now) {
   }
   const body = { now, img: TMDB_IMG, me: { status: meStatus(), connected: !!me.at, user: me.user, read_at: me.at || null, counts: meCounts() },
     resume, next: next.filter((x) => !x.soon), soon: next.filter((x) => x.soon), watchlistOnTv: wlTv, watchlist: wlRest, watchlistMore: Math.max(0, wl.filter((x) => !x.tv).length - wlRest.length), recent };
-  if (done && arted) { fy.at = now; fy.body = body; }
+  if (done && arted && tvDone) { fy.at = now; fy.body = body; }
   return body;
 }
 
