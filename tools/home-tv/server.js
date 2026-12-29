@@ -60,6 +60,7 @@
      /api/search?q=                     programmes in the whole guide, by title
      /logo/<id>              channel logo, fetched once and cached
      /api/foryou             the "For you" page: carry on watching, next episodes, watchlist, from MDBList
+     /api/find               any film or series by name, from TMDB (the guide search is /api/search)
      /go                     sends the browser on to a service's page for a title (kind, tmdb, svc), by the best link kept or found
      /api/title              one film or series by TMDB or IMDb id, for the For you hero: details, trailer, where else it is
      /api/me                 whether MDBList is connected, and how much it holds (counts only)
@@ -77,7 +78,7 @@ const os = require('os');
 const crypto = require('crypto');
 const { spawn, spawnSync } = require('child_process');
 
-const VERSION = '0.26.2';
+const VERSION = '0.27.0';
 const DISPATCHARR = (process.env.DISPATCHARR_URL || 'http://192.168.1.29:9191').replace(/\/$/, '');
 const PORT = parseInt(process.env.PORT || '8412', 10);
 const REFRESH_MS = parseInt(process.env.REFRESH_MINUTES || '30', 10) * 60000;
@@ -1884,6 +1885,39 @@ async function showAir(sh) {
   }, 20 * 3600000);
 }
 const topEpisode = (sh) => { let top = null; for (const k of Object.keys(sh.eps || {})) { const [s2, e2] = k.split(':').map(Number); if (s2 > 0 && (!top || s2 > top.s || (s2 === top.s && e2 > top.e))) top = { s: s2, e: e2 }; } return top; };
+// The next film in a series: for a film that has been watched, the first later film of its TMDB collection
+// that is out and not yet seen. One per collection.
+async function filmCollection(tmdbId) {
+  const cid = await cached('collof|' + tmdbId, async () => {
+    const d = await tmdbGet('/movie/' + tmdbId + '?language=en-GB');
+    if (d === undefined) return undefined;
+    return { id: (d && d.belongs_to_collection && d.belongs_to_collection.id) || 0 };
+  }, 30 * 86400000);
+  if (!cid || !cid.id) return null;
+  return cached('coll|' + cid.id, async () => {
+    const d = await tmdbGet('/collection/' + cid.id + '?language=en-GB');
+    if (d === undefined) return undefined;
+    if (!d) return null;
+    return { id: d.id, name: String(d.name || ''), parts: (d.parts || []).filter((x) => x.release_date).map((x) => ({ tmdb: x.id, title: String(x.title || ''), date: x.release_date,
+      year: Number(yearOf(x.release_date)) || 0, backdrop: x.backdrop_path || '', poster: x.poster_path || '', desc: String(x.overview || '') })).sort((p, q) => (p.date < q.date ? -1 : 1)) };
+  }, 7 * 86400000);
+}
+async function nextFilms(now) {
+  const today = dayStr(now), recent = me.films.filter((f) => f.tmdb && now - f.at < 400 * 86400000).slice(0, 40);
+  const seenId = new Set(me.films.map((f) => f.tmdb).filter(Boolean)), seenTitle = new Set(me.films.map((f) => norm(f.title) + '|' + f.year));
+  const inPlay = new Set(me.playback.filter((x) => x.kind === 'movie').map((x) => x.tmdb).filter(Boolean));
+  const colls = new Map();
+  await pool(recent, 8, async (f) => { const c = await filmCollection(f.tmdb); if (c && !colls.has(c.id)) colls.set(c.id, { c, f }); else if (c && colls.get(c.id).f.at < f.at) colls.get(c.id).f = f; });
+  const out = [];
+  for (const { c, f } of colls.values()) {
+    const seen = (p) => seenId.has(p.tmdb) || seenTitle.has(norm(p.title) + '|' + p.year);
+    let last = -1;
+    c.parts.forEach((p, i) => { if (seen(p)) last = i; });
+    const nx = c.parts.slice(last + 1).find((p) => p.date <= today && !seen(p));
+    if (last >= 0 && nx && !inPlay.has(nx.tmdb)) out.push({ kind: 'movie', tmdb: nx.tmdb, imdb: '', title: nx.title, year: nx.year, backdrop: nx.backdrop, poster: nx.poster, desc: nx.desc, after: c.parts[last].title, series: c.name, last: f.at });
+  }
+  return out.sort((p, q) => q.last - p.last).slice(0, 12);
+}
 async function forYou(now) {
   if (fy.body && now - fy.at < 60000) return fy.body;
   // What is also on TV, worked out first for every title that will be on the page (most are not in the guide at all).
@@ -1899,6 +1933,9 @@ async function forYou(now) {
   const resume = me.playback.filter((x) => x.pct >= 1 && x.pct < 95).slice(0, 20)
     .map((x) => card(x.kind, x, { pct: x.pct, at: x.at, s: x.s, e: x.e, epTitle: x.epTitle, left: x.runtime ? Math.max(1, Math.round(x.runtime * (100 - x.pct) / 100)) : 0 }));
   const inPlay = new Set(me.playback.filter((x) => x.kind === 'tv').map(meKey));
+  let films2 = [], filmsDone = !TMDB_KEY;
+  if (TMDB_KEY) await Promise.race([nextFilms(now).then((r) => { films2 = r; filmsDone = true; }, () => { filmsDone = true; }), new Promise((r) => setTimeout(r, 6000))]);
+  const nextFilm = films2.map((m) => card('movie', m, { desc: m.desc, after: m.after, series: m.series, last: m.last }));
   // Every series in the history is asked for its air dates (kept a day), so a series last watched long ago
   // still shows up when a new run is coming, or has just started.
   const airOf = new Map();
@@ -1955,11 +1992,12 @@ async function forYou(now) {
   const reason = {
     resume: (x) => 'Carry on' + (x.left ? ', ' + x.left + ' min left' : ''),
     next: () => 'Next episode',
+    nextfilm: (x) => 'Next film, after ' + x.after,
     tonight: (x) => 'On your watchlist, ' + (x.tv.on ? 'on now' : 'on at ' + whenShort(x.tv.s)),
     fresh: (x) => 'New on ' + x.svc };
   const picks = [], took = new Set();
   const take = (why, x) => { const k = x && (x.kind + '|' + meKey(x)); if (x && !took.has(k) && picks.length < 7) { took.add(k); picks.push(Object.assign({}, x, { reason: reason[why](x), why })); } };
-  for (let i = 0; i < 2; i++) { take('resume', resume[i]); take('next', nextReady[i]); take('tonight', tonight[i]); take('fresh', fresh[i]); }
+  for (let i = 0; i < 2; i++) { take('resume', resume[i]); take('next', nextReady[i]); if (i === 0) take('nextfilm', nextFilm[0]); take('tonight', tonight[i]); take('fresh', fresh[i]); }
   // New episodes coming: the next episode of any series followed to its latest or previous run, due within 45 days.
   const soonKeys = new Set(), soonAll = [];
   const addSoon = (x) => { const k = meKey(x); if (!soonKeys.has(k)) { soonKeys.add(k); soonAll.push(x); } };
@@ -1971,9 +2009,9 @@ async function forYou(now) {
   }
   soonAll.sort((x, y) => (x.soon < y.soon ? -1 : x.soon > y.soon ? 1 : 0));
   const body = { now, img: TMDB_IMG, me: { status: meStatus(), connected: !!me.at, user: me.user, read_at: me.at || null, counts: meCounts() },
-    picks, resume, next: nextReady, soon: soonAll.slice(0, 30), watchlistOnTv: wlTv, yoursOnTv, services: svcRows,
+    picks, resume, next: nextReady, nextFilm, soon: soonAll.slice(0, 30), watchlistOnTv: wlTv, yoursOnTv, services: svcRows,
     watchlist: wlRest, watchlistMore: Math.max(0, wl.filter((x) => !x.tv).length - wlRest.length), recent };
-  if (done && arted && tvDone && svcDone && airDone) { fy.at = now; fy.body = body; }
+  if (done && arted && tvDone && svcDone && airDone && filmsDone) { fy.at = now; fy.body = body; }
   return body;
 }
 
@@ -2235,6 +2273,23 @@ async function handle(req, res) {
     if (!/^https:\/\//.test(to)) return json(res, 404, { error: 'no link' });
     res.writeHead(302, { Location: to, 'Cache-Control': 'no-store' });
     return res.end();
+  }
+  if (p === '/api/find') {
+    // Any film or series, on TV or not, from TMDB. The guide search stays at /api/search.
+    const raw = String(url.searchParams.get('q') || '').trim().slice(0, 80), q = norm(raw);
+    if (!TMDB_KEY || q.length < 2) return json(res, 200, { now, img: TMDB_IMG, off: !TMDB_KEY, list: [] });
+    const found = await cached('findany|' + q, async () => {
+      const d = await tmdbGet('/search/multi?language=en-GB&region=GB&include_adult=false&query=' + encodeURIComponent(raw));
+      if (d === undefined) return undefined;
+      return ((d && d.results) || []).filter((x) => x.media_type === 'movie' || x.media_type === 'tv').slice(0, 20).map((x) => ({ kind: x.media_type, tmdb: x.id, title: String(x.title || x.name || ''),
+        year: Number(yearOf(x.release_date || x.first_air_date)) || 0, poster: x.poster_path || '', desc: String(x.overview || ''), rating: x.vote_count > 20 ? Math.round(x.vote_average * 10) / 10 : 0, votes: x.vote_count || 0 }));
+    }, 86400000);
+    const seenF = new Set(me.films.map((x) => x.tmdb).filter(Boolean)), seenS = new Set(me.shows.map((x) => x.tmdb).filter(Boolean)), wl = new Set(me.watchlist.map((x) => x.kind + '|' + x.tmdb));
+    return json(res, 200, { now, img: TMDB_IMG, list: (found || []).map((x) => {
+      const on = showingsFor(x.title, x.kind, now)[0];
+      return Object.assign({}, x, { seen: (x.kind === 'tv' ? seenS : seenF).has(x.tmdb), listed: wl.has(x.kind + '|' + x.tmdb),
+        tv: on ? { ch: on.c.id, num: on.c.num, name: on.c.name, s: on.p.s, on: on.p.s <= now, loop: isLoop(on.c) } : null });
+    }) });
   }
   if (p === '/api/title') {
     const kind = url.searchParams.get('kind') === 'tv' ? 'tv' : 'movie';

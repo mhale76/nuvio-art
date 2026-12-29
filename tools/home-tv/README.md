@@ -447,6 +447,16 @@ and a series followed to its latest or previous run is listed when its next epis
 due within 45 days, or offered as a next episode when a new run started in the last 45
 days, however long ago it was last watched.
 
+Changed in 0.27.0: Search reaches beyond the guide. Under the guide's results it lists
+any film or series by name from TMDB (`/api/find?q=`), marked when seen, on the
+watchlist or on TV. A result opens the title's own page (`#/title/<tv|movie>/<tmdb id>`):
+the same hero as For you (Nuvio first, round source buttons, trailer icon), the full
+description, genres, what has been seen, where it is on TV and which services have it.
+The title in the For you hero opens the same page. Carry on has films too: after the
+part-watched titles and next episodes come **next films**, the next film of a series
+(a TMDB collection) of which one has been watched in the last 400 days, if it is out
+and not yet seen; one can also be a hero pick.
+
 Not built yet: sound track choice, subtitles, reminders.
 
 ## Files

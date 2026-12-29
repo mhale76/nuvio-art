@@ -250,8 +250,8 @@ window.htvPic = function (u, logoId, esc) {
       return { img: c.img || '', reason: o.reason, where: chLabel(c), title: c.t || 'No information', meta: c.e ? 'Live \u00b7 until ' + hm(c.e) : 'Live', desc: '',
         main: { label: 'Watch live', href: '#/watch/' + c.id }, src: c.s ? [{ label: 'Programme details', href: '#/prog/' + c.id + '/' + c.s, icon: 'info', text: 'i' }] : [], trailer: '' };
     }
-    const x = o.x, d = F.det.get(x.kind + '|' + (x.tmdb || x.imdb)) || null, tv = x.tv || (d && d.tv) || null;
-    const u = (p, size) => (/^https?:\/\//.test(p || '') ? p : /^\//.test(p || '') ? j.img + size + p : '');
+    const x = o.x, d = F.det.get(x.kind + '|' + (x.tmdb || x.imdb)) || null, tv = x.tv || (d && d.tv) || null, base = j.img || (d && d.img) || '';
+    const u = (p, size) => (/^https?:\/\//.test(p || '') ? p : /^\//.test(p || '') ? base + size + p : '');
     const mins = d && d.runtime ? (d.runtime >= 60 ? Math.floor(d.runtime / 60) + ' h ' + (d.runtime % 60 ? (d.runtime % 60) + ' min' : '') : d.runtime + ' min') : '';
     const seen = d && d.seen ? (x.kind === 'tv' ? d.seen.episodes + ' episodes watched' : 'Seen ' + agoText(d.seen.at, S.now).toLowerCase()) : (x.seen ? 'Seen' : '');
     const meta = [fyEp(x) + (fyEp(x) && x.epTitle ? ' ' + x.epTitle : ''), x.kind === 'tv' ? 'Series' : 'Film', (d && (d.years || d.year)) || x.year || '', d && d.cert, mins.trim(),
@@ -262,7 +262,7 @@ window.htvPic = function (u, logoId, esc) {
     if (tv && tv.on) src.push({ label: 'Watch live on ' + (tv.num == null ? '' : tv.num + ' ') + tv.name, href: '#/watch/' + tv.ch, img: '/logo/' + tv.ch, text: tv.num == null ? 'TV' : String(tv.num), live: true });
     else if (tv) src.push({ label: (tv.loop ? 'Always on ' : 'On ') + (tv.num == null ? '' : tv.num + ' ') + tv.name + (tv.loop ? '' : ', ' + whenText(tv.s)), href: tv.loop ? '#/watch/' + tv.ch : '#/prog/' + tv.ch + '/' + tv.s,
       img: '/logo/' + tv.ch, text: tv.num == null ? 'TV' : String(tv.num) });
-    if (d && d.watch) d.watch.list.slice(0, 4).forEach((w) => src.push({ label: 'Open on ' + w.name, href: w.go || d.watch.link, ext: true, img: w.logo ? j.img + 'w92' + w.logo : '', text: w.name.slice(0, 2) }));
+    if (d && d.watch) d.watch.list.slice(0, 4).forEach((w) => src.push({ label: 'Open on ' + w.name, href: w.go || d.watch.link, ext: true, img: w.logo ? base + 'w92' + w.logo : '', text: w.name.slice(0, 2) }));
     return { img: u((d && d.backdrop) || x.backdrop, 'w1280') || u(x.still, 'w780') || u(x.poster, 'w780'), reason: o.reason, where: tv ? (tv.num == null ? '' : tv.num + ' ') + tv.name : (x.svc || 'Nuvio'),
       title: x.title, meta, desc: (d && d.overview) || x.desc || '',
       main: nuvio ? { label: x.pct ? 'Resume in Nuvio' : 'Play in Nuvio', href: nuvio, ext: true } : (src.length ? Object.assign({}, src.shift(), { label: 'Watch' }) : { label: 'Search', href: '#/search' }),
@@ -272,20 +272,47 @@ window.htvPic = function (u, logoId, esc) {
   const fySrc = (b) => '<a class="fysrc' + (b.live ? ' live' : '') + '" href="' + esc(b.href) + '"' + (b.ext ? ' target="_blank" rel="noopener"' : '') + ' aria-label="' + esc(b.label) + '" title="' + esc(b.label) + '">' +
     (b.icon ? fyIcon[b.icon] : (b.img ? '<img src="' + esc(b.img) + '" alt="" onerror="this.remove()">' : '') + '<span>' + esc(b.text || '') + '</span>') + '</a>';
   const fyLink = (b, cls, inner) => '<a class="' + cls + '" href="' + esc(b.href) + '"' + (b.ext ? ' target="_blank" rel="noopener"' : '') + '>' + inner + '</a>';
-  function fyHeroHtml() {
-    const o = F.cards.get(F.sel);
-    if (!o) return '';
+  // nav: the For you hero, with its heading, arrows and dots. Without it: one title's own page, with a Back button.
+  function fyHeroBody(o, nav) {
     const m = fyHero(o), n = F.picks.length, at = F.picks.indexOf(F.sel);
     const date = new Date(S.now).toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long' });
+    const page = nav && o.x && o.x.tmdb ? '#/title/' + o.x.kind + '/' + o.x.tmdb : '';
     return (m.img ? '<img class="nhspotart" src="' + esc(m.img) + '" alt="" onerror="this.remove()">' : '') + '<div class="nhshade"></div>' +
-      '<div class="fytop"><span>' + esc(date) + ', ' + hm(S.now) + '</span><b>For you</b></div>' +
+      (nav ? '<div class="fytop"><span>' + esc(date) + ', ' + hm(S.now) + '</span><b>For you</b></div>'
+        : '<button class="fyarr fyback" data-fyback aria-label="Back">' + fyIcon.prev + '</button>') +
       '<div class="fyctl">' + (m.trailer ? '<a class="fyarr fytr" href="' + esc(m.trailer) + '" target="_blank" rel="noopener" aria-label="Play trailer" title="Trailer">' + fyIcon.film + '</a>' : '') +
-      (n > 1 ? '<button class="fyarr fyprev" data-fystep="-1" aria-label="Previous pick">' + fyIcon.prev + '</button><button class="fyarr fynext" data-fystep="1" aria-label="Next pick">' + fyIcon.next + '</button>' : '') + '</div>' +
+      (nav && n > 1 ? '<button class="fyarr fyprev" data-fystep="-1" aria-label="Previous pick">' + fyIcon.prev + '</button><button class="fyarr fynext" data-fystep="1" aria-label="Next pick">' + fyIcon.next + '</button>' : '') + '</div>' +
       '<div class="nhspottext"><div class="nhchips"><span class="fyreason">' + esc(m.reason) + '</span><span>' + esc(m.where) + '</span></div>' +
-      '<h2 class="nht">' + esc(m.title) + '</h2>' + (m.meta ? '<div class="nhmeta">' + esc(m.meta) + '</div>' : '') + (m.desc ? '<p>' + esc(m.desc) + '</p>' : '') +
+      '<h2 class="nht">' + (page ? '<a href="' + page + '">' + esc(m.title) + '</a>' : esc(m.title)) + '</h2>' + (m.meta ? '<div class="nhmeta">' + esc(m.meta) + '</div>' : '') + (m.desc ? '<p>' + esc(m.desc) + '</p>' : '') +
       '<div class="nhbtns">' + fyLink(m.main, 'nhbtn nhmain', fyIcon.play + esc(m.main.label)) + m.src.map(fySrc).join('') + '</div>' +
-      (n > 1 ? '<div class="fydots">' + F.picks.map((k) => '<i class="' + (k === F.sel ? 'on' : '') + '"></i>').join('') + '<span>' + (at < 0 ? 'Selected below' : 'Pick ' + (at + 1) + ' of ' + n) + '</span></div>' : '') + '</div>';
+      (nav && n > 1 ? '<div class="fydots">' + F.picks.map((k) => '<i class="' + (k === F.sel ? 'on' : '') + '"></i>').join('') + '<span>' + (at < 0 ? 'Selected below' : 'Pick ' + (at + 1) + ' of ' + n) + '</span></div>' : '') + '</div>';
   }
+  function fyHeroHtml() { const o = F.cards.get(F.sel); return o ? fyHeroBody(o, true) : ''; }
+  // One film or series on its own page: reached from Search, or from the title in the hero.
+  async function titlePage(kind, id) {
+    kind = kind === 'tv' ? 'tv' : 'movie';
+    const key = kind + '|' + id;
+    const draw = () => {
+      if (S.page !== 'title') return;
+      const d = F.det.get(key);
+      if (!d) { view.innerHTML = '<div class="page nhp fyp"><section class="nhspot fyhero"><button class="fyarr fyback" data-fyback aria-label="Back">' + fyIcon.prev + '</button><div class="nhspottext"><div class="nhmeta">' + (d === null && T1.failed === key ? 'Not found' : 'Finding it') + '</div></div></section></div>'; return; }
+      const x = { kind: d.kind, tmdb: d.tmdb, imdb: d.imdb, title: d.title, year: d.year, backdrop: d.backdrop, poster: d.poster, nuvio: d.nuvio, tv: d.tv, desc: d.overview };
+      const o = { x, reason: d.seen ? (kind === 'tv' ? 'You watch this' : 'Seen') : (kind === 'tv' ? 'Series' : 'Film') };
+      const rows = [['Genres', (d.genres || []).join(', ')], [kind === 'tv' ? 'Created by' : 'Directed by', (d.by || []).join(', ')], [kind === 'tv' ? 'Series' : '', kind === 'tv' && d.seasons ? String(d.seasons) : ''],
+        ['Seen', d.seen ? (kind === 'tv' ? d.seen.episodes + ' episodes, last ' + agoText(d.seen.at, S.now).toLowerCase() : agoText(d.seen.at, S.now)) : ''],
+        ['On TV', d.tv ? fyTv(d.tv) : ''], ['Also on', d.watch ? d.watch.list.map((w) => w.name).join(', ') : '']].filter((r) => r[0] && r[1]);
+      view.innerHTML = '<div class="page nhp fyp"><section class="nhspot fyhero" id="fyhero">' + fyHeroBody(o, false) + '</section>' +
+        (d.overview ? '<div class="sec"><h2>About</h2></div><p class="fyabout">' + esc(d.overview) + '</p>' : '') +
+        (rows.length ? '<div class="card">' + rows.map((r) => '<div class="kv"><span>' + r[0] + '</span><span class="mu">' + esc(r[1]) + '</span></div>').join('') + '</div>' : '') + '</div>';
+      view.scrollTop = 0;
+    };
+    draw();
+    if (!F.det.get(key)) {
+      try { F.det.set(key, await api('/api/title?kind=' + kind + '&tmdb=' + encodeURIComponent(id))); } catch (e) { F.det.set(key, null); T1.failed = key; }
+      if (location.hash.indexOf('#/title/' + kind + '/' + id) === 0) draw();
+    }
+  }
+  const T1 = { failed: '' };
   function fyBarHtml() {
     const o = F.cards.get(F.sel);
     if (!o) return '';
@@ -336,7 +363,8 @@ window.htvPic = function (u, logoId, esc) {
     if (on) {
       rows += nrow('fycarry', 'Carry on', j.resume.map((x, i) => tcard('carry', x, 'Carry on' + (x.left ? ', ' + x.left + ' min left' : ''), { tag: 'Nuvio', label: x.left ? x.left + ' min left' : Math.round(x.pct) + '% watched', bar: Math.round(x.pct),
         title: x.title, sub: [fyEp(x), 'part-watched'].filter(Boolean).join(', ') }, i))
-        .concat(j.next.map((x, i) => tcard('next', x, 'Next episode', { img: fyPic(j, x, x.still), tag: 'Nuvio', label: fyEp(x), title: x.title, sub: x.epTitle || 'Next episode' }, i + 2))));
+        .concat(j.next.map((x, i) => tcard('next', x, 'Next episode', { img: fyPic(j, x, x.still), tag: 'Nuvio', label: fyEp(x), title: x.title, sub: x.epTitle || 'Next episode' }, i + 2)))
+        .concat((j.nextFilm || []).map((x, i) => tcard('nextfilm', x, 'Next film, after ' + x.after, { tag: 'Nuvio', label: 'Next film', title: x.title, sub: 'After ' + x.after }, i + 5))));
     }
     const favs = d ? S.favs.map(byId).filter((c) => c && c.now) : [];
     const tvCards = favs.map((c, i) => chcard('tv', c, 'On now, favourite channel', i + 1));
@@ -395,6 +423,7 @@ window.htvPic = function (u, logoId, esc) {
     if (Date.now() - F.at > 55000) loadForYou().then(redraw);
     if (Date.now() - H.at > 55000) loadDiscover().then(redraw);
   }
+  view.addEventListener('click', (ev) => { if (ev.target.closest('[data-fyback]')) { ev.preventDefault(); if (history.length > 1) history.back(); else location.hash = '#/home'; } });
   // Taps and swipes on the For you page.
   view.addEventListener('click', (ev) => {
     if (S.page !== 'home' || homeStyle() !== 'foryou') return;
@@ -445,7 +474,7 @@ window.htvPic = function (u, logoId, esc) {
   const Q = { s: '', seq: 0, timer: 0 };
   function search() {
     view.innerHTML = '<div class="page searchp"><div class="top"><h1>Search</h1></div>' +
-      '<label class="mu" for="q" style="display:block;margin-bottom:8px;font-size:13px">A channel, or any programme in the guide</label>' +
+      '<label class="mu" for="q" style="display:block;margin-bottom:8px;font-size:13px">A channel, a programme in the guide, or any film or series</label>' +
       '<input class="find" id="q" type="search" autocomplete="off"><div id="hits"></div></div>';
     const q = document.getElementById('q'), hits = document.getElementById('hits');
     const hit = (x, now) => '<a class="showrow" href="#/prog/' + x.ch + '/' + x.s + '"><span class="mid"><b>' + esc(x.t) + '</b><span>' +
@@ -463,11 +492,24 @@ window.htvPic = function (u, logoId, esc) {
         let h = chans.length ? '<div class="sec"><h2>Channels</h2><span class="mu" style="font-size:13px">' + chans.length + '</span></div><div class="rows">' + chans.map(row).join('') + '</div>' : '';
         if (j === null) h += '<div class="msg mu">Searching the guide</div>';
         else if (j.progs.length) h += '<div class="sec"><h2>Programmes</h2><span class="mu" style="font-size:13px">' + (j.total > j.progs.length ? 'first ' + j.progs.length + ' of ' + j.total : j.total) + '</span></div><div class="shows hits">' + j.progs.map((x) => hit(x, j.now)).join('') + '</div>';
-        else if (!chans.length) h += '<div class="msg mu">Nothing found</div>';
-        hits.innerHTML = h;
+        else if (!chans.length) h += '<div class="msg mu">Nothing in the guide</div>';
+        const keep = document.getElementById('any');
+        hits.innerHTML = h + '<div id="any">' + (keep ? keep.innerHTML : '') + '</div>';
+      };
+      // Any film or series, on TV or not. Each opens its own page, with Nuvio first.
+      const anyRow = (x) => '<a class="showrow" href="#/title/' + x.kind + '/' + x.tmdb + '"><span class="mid"><b>' + esc(x.title) + '</b><span>' +
+        esc([x.kind === 'tv' ? 'Series' : 'Film', x.year || '', x.rating ? 'rated ' + x.rating : '', x.seen ? 'seen' : '', x.listed ? 'on your watchlist' : ''].filter(Boolean).join(' \u00b7 ')) + '</span></span>' +
+        (x.tv ? '<span class="live">' + (x.tv.on ? 'On now' : 'On TV') + '</span>' : '') + '</a>';
+      const drawAny = (a) => {
+        const el = document.getElementById('any');
+        if (my !== Q.seq || !el) return;
+        el.innerHTML = a && a.list.length ? '<div class="sec"><h2>Films and series</h2><span class="mu" style="font-size:13px">' + a.list.length + '</span></div><div class="shows hits">' + a.list.map(anyRow).join('') + '</div>' : '';
       };
       draw(null);
-      Q.timer = setTimeout(() => { api('/api/search?q=' + encodeURIComponent(text)).then(draw).catch(() => draw({ progs: [], total: 0 })); }, 250);
+      Q.timer = setTimeout(() => {
+        api('/api/search?q=' + encodeURIComponent(text)).then(draw).catch(() => draw({ progs: [], total: 0 }));
+        api('/api/find?q=' + encodeURIComponent(text)).then(drawAny).catch(() => drawAny(null));
+      }, 250);
     };
     q.addEventListener('input', run);
     if (Q.s) { q.value = Q.s; run(); }   // coming back from a details page: the search is still there
@@ -1187,6 +1229,7 @@ window.htvPic = function (u, logoId, esc) {
     else if (name === 'prog') prog(parts[1], parseInt(parts[2], 10));
     else if (name === 'settings') settings();
     else if (name === 'search') search();
+    else if (name === 'title') titlePage(parts[1], parts[2]);
     else home();
     if (name !== 'watch') view.scrollTop = name === 'home' && homeStyle() !== 'classic' ? H.y : 0;   // Home keeps its place, so Back from a film returns to the same row
   }

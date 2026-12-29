@@ -570,3 +570,8 @@ a.fyarr { text-decoration: none; }
 .fychips .chip { flex: none; }
 @media (prefers-reduced-motion: reduce) { .fybar { transition: none; } }
 @media (min-width: 900px) { .fyhero { min-height: 440px; } }
+
+/* One title's own page, and the hero title as a link to it */
+.fyhero .nht a { color: inherit; text-decoration: none; }
+.fyback { position: absolute; left: 12px; top: 14px; z-index: 2; }
+.fyabout { margin: 0 0 16px; font-size: 14px; line-height: 21px; color: var(--tx); }
