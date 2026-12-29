@@ -457,6 +457,22 @@ part-watched titles and next episodes come **next films**, the next film of a se
 (a TMDB collection) of which one has been watched in the last 400 days, if it is out
 and not yet seen; one can also be a hero pick.
 
+Changed in 0.28.0: one details layout. The programme page (from the guide) now opens
+with the same hero as For you and the title page: when TMDB knows the title the main
+button is Nuvio, the channel is the first round button (Watch live, ringed red, when
+on now) and the services follow with the links the page already worked out; with no
+TMDB match the main button is Watch live. The Nuvio button says what Nuvio will offer:
+"Resume S3 E5" when the history gives the viewer's next or part-watched episode,
+else "Play in Nuvio" (a Nuvio link opens the title, never one episode; Nuvio's own
+Resume button does the rest). Under the hero a line says what has been watched,
+whether this showing's episode has been seen, and which episode the viewer is on.
+The episode list stays: watched episodes are ticked, it opens on the viewer's next
+episode when the guide gives none, and an opened episode has "Open series in Nuvio".
+The title page gains the same line, the episode list (by series) and the cast. The
+detailed links, the paste-a-link box, cast and other showings are unchanged below.
+`/api/programme` and `/api/title` carry `mine` (history for the title) and `trailer`.
+Nuvio links no longer open in a new tab.
+
 Not built yet: sound track choice, subtitles, reminders.
 
 ## Files

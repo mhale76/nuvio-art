@@ -242,6 +242,15 @@ window.htvPic = function (u, logoId, esc) {
     prev: '<svg viewBox="0 0 24 24" aria-hidden="true" style="fill:none;stroke:currentColor;stroke-width:2.5;stroke-linecap:round;stroke-linejoin:round"><path d="M15 5l-7 7 7 7"/></svg>',
     next: '<svg viewBox="0 0 24 24" aria-hidden="true" style="fill:none;stroke:currentColor;stroke-width:2.5;stroke-linecap:round;stroke-linejoin:round"><path d="M9 5l7 7-7 7"/></svg>' };
   function fyTv(tv) { return tv.loop ? 'Always on, ' + tv.name : tv.on ? 'On now, ' + (tv.num == null ? '' : tv.num + ' ') + tv.name : whenText(tv.s) + ', ' + (tv.num == null ? '' : tv.num + ' ') + tv.name; }
+  // The Nuvio button says what Nuvio itself will offer: its Resume button names the episode the viewer is on.
+  function fyNuvioLabel(x, mine, reason) {
+    if (x.pct) return fyEp(x) ? 'Resume ' + fyEp(x) : 'Resume in Nuvio';
+    if (x.soon) return 'Open in Nuvio';
+    if (/^Next episode/.test(reason || '') && fyEp(x)) return 'Resume ' + fyEp(x);
+    if (mine && mine.pct) return mine.next && mine.next.resume ? 'Resume S' + mine.next.s + ' E' + mine.next.e : 'Resume in Nuvio';
+    if (mine && mine.next && !mine.next.soon) return 'Resume S' + mine.next.s + ' E' + mine.next.e;
+    return 'Play in Nuvio';
+  }
   // What the hero shows for one registered card.
   function fyHero(o) {
     const j = F.j || { img: '' };
@@ -265,13 +274,13 @@ window.htvPic = function (u, logoId, esc) {
     if (d && d.watch) d.watch.list.slice(0, 4).forEach((w) => src.push({ label: 'Open on ' + w.name, href: w.go || d.watch.link, ext: true, img: w.logo ? base + 'w92' + w.logo : '', text: w.name.slice(0, 2) }));
     return { img: u((d && d.backdrop) || x.backdrop, 'w1280') || u(x.still, 'w780') || u(x.poster, 'w780'), reason: o.reason, where: tv ? (tv.num == null ? '' : tv.num + ' ') + tv.name : (x.svc || 'Nuvio'),
       title: x.title, meta, desc: (d && d.overview) || x.desc || '',
-      main: nuvio ? { label: x.pct ? 'Resume in Nuvio' : 'Play in Nuvio', href: nuvio, ext: true } : (src.length ? Object.assign({}, src.shift(), { label: 'Watch' }) : { label: 'Search', href: '#/search' }),
+      main: nuvio ? { label: fyNuvioLabel(x, d && d.mine, o.reason), href: nuvio, ext: true } : (src.length ? Object.assign({}, src.shift(), { label: 'Watch' }) : { label: 'Search', href: '#/search' }),
       src, trailer: (d && d.trailer) || '' };
   }
   // One round source button: a logo when there is one, else two letters. The label is read out and shown on hover.
-  const fySrc = (b) => '<a class="fysrc' + (b.live ? ' live' : '') + '" href="' + esc(b.href) + '"' + (b.ext ? ' target="_blank" rel="noopener"' : '') + ' aria-label="' + esc(b.label) + '" title="' + esc(b.label) + '">' +
+  const fySrc = (b) => '<a class="fysrc' + (b.live ? ' live' : '') + (b.cls ? ' ' + b.cls : '') + '" href="' + esc(b.href) + '"' + (b.ext ? ' target="_blank" rel="noopener"' : '') + ' aria-label="' + esc(b.label) + '" title="' + esc(b.label) + '">' +
     (b.icon ? fyIcon[b.icon] : (b.img ? '<img src="' + esc(b.img) + '" alt="" onerror="this.remove()">' : '') + '<span>' + esc(b.text || '') + '</span>') + '</a>';
-  const fyLink = (b, cls, inner) => '<a class="' + cls + '" href="' + esc(b.href) + '"' + (b.ext ? ' target="_blank" rel="noopener"' : '') + '>' + inner + '</a>';
+  const fyLink = (b, cls, inner) => '<a class="' + cls + (b.cls ? ' ' + b.cls : '') + '" href="' + esc(b.href) + '"' + (b.ext && !/^nuvio:/.test(b.href) ? ' target="_blank" rel="noopener"' : '') + '>' + inner + '</a>';
   // nav: the For you hero, with its heading, arrows and dots. Without it: one title's own page, with a Back button.
   function fyHeroBody(o, nav) {
     const m = fyHero(o), n = F.picks.length, at = F.picks.indexOf(F.sel);
@@ -303,16 +312,51 @@ window.htvPic = function (u, logoId, esc) {
         ['On TV', d.tv ? fyTv(d.tv) : ''], ['Also on', d.watch ? d.watch.list.map((w) => w.name).join(', ') : '']].filter((r) => r[0] && r[1]);
       view.innerHTML = '<div class="page nhp fyp"><section class="nhspot fyhero" id="fyhero">' + fyHeroBody(o, false) + '</section>' +
         (d.overview ? '<div class="sec"><h2>About</h2></div><p class="fyabout">' + esc(d.overview) + '</p>' : '') +
-        (rows.length ? '<div class="card">' + rows.map((r) => '<div class="kv"><span>' + r[0] + '</span><span class="mu">' + esc(r[1]) + '</span></div>').join('') + '</div>' : '') + '</div>';
-      view.scrollTop = 0;
+        (d.mine && kind === 'tv' && d.mine.next ? '<div class="card dmine">' + (d.mine.next.soon ? 'Next: S' + d.mine.next.s + ' E' + d.mine.next.e + ', due ' + new Date(d.mine.next.soon + 'T12:00:00').toLocaleDateString('en-GB', { day: 'numeric', month: 'short' }) + '.'
+          : 'You are on <b>S' + d.mine.next.s + ' E' + d.mine.next.e + '</b>' + (d.mine.next.name ? ' ' + esc(d.mine.next.name) : '') + '.') + '</div>' : '') +
+        (rows.length ? '<div class="card">' + rows.map((r) => '<div class="kv"><span>' + r[0] + '</span><span class="mu">' + esc(r[1]) + '</span></div>').join('') + '</div>' : '') +
+        (kind === 'tv' && (d.seasonList || []).length ? '<h2 class="dh">Episodes</h2><div class="chips dseasons">' + d.seasonList.map((x) =>
+          '<button class="chip' + (T1.n === x.n ? ' on' : '') + '" data-tseason="' + x.n + '">Series ' + x.n + '</button>').join('') + '</div><div id="teps">' + tEpisodes(d) + '</div>' : '') +
+        ((d.cast || []).length ? '<h2 class="dh">Cast</h2><div class="cast">' + d.cast.map((x) => {
+          const ini = x.n.split(/\s+/).map((w) => w[0]).slice(0, 2).join('').toUpperCase();
+          return '<div class="cm">' + (x.p ? '<img src="' + esc(d.img + 'w185' + x.p) + '" alt="" loading="lazy">' : '<span class="ini" aria-hidden="true">' + esc(ini) + '</span>') + '<b>' + esc(x.n) + '</b><span>' + esc(x.r) + '</span></div>';
+        }).join('') + '</div>' : '') + '</div>';
+      if (!keepScroll) view.scrollTop = 0;
+      keepScroll = false;
     };
+    let keepScroll = false;
+    T1.redraw = () => { const y = view.scrollTop; keepScroll = true; draw(); view.scrollTop = y; };
+    // The episode list opens on the series the viewer is on, else the first.
+    const loadSeason = async (n) => {
+      T1.key = key; T1.n = n; T1.season = null; T1.redraw();
+      try { T1.season = (await api('/api/season?id=' + encodeURIComponent(id) + '&n=' + n)).season; } catch (e) { T1.season = null; }
+      if (T1.key === key && S.page === 'title') T1.redraw();
+    };
+    T1.load = loadSeason;
+    const firstSeason = () => { const d = F.det.get(key); if (!d || kind !== 'tv' || !(d.seasonList || []).length) return; const nx = d.mine && d.mine.next; T1.open = nx ? nx.e : 0; loadSeason(nx ? nx.s : d.seasonList[0].n); };
+    if (T1.key !== key) { T1.key = key; T1.n = 0; T1.season = null; T1.open = 0; }
     draw();
-    if (!F.det.get(key)) {
+    if (!F.det.get(key) || !F.det.get(key).seasonList) {      // details kept from the hero may be an older, shorter answer
       try { F.det.set(key, await api('/api/title?kind=' + kind + '&tmdb=' + encodeURIComponent(id))); } catch (e) { F.det.set(key, null); T1.failed = key; }
       if (location.hash.indexOf('#/title/' + kind + '/' + id) === 0) draw();
     }
+    if (location.hash.indexOf('#/title/' + kind + '/' + id) === 0 && !T1.n) firstSeason();
   }
-  const T1 = { failed: '' };
+  const T1 = { failed: '', key: '', n: 0, season: null, open: 0, redraw: null, load: null };
+  function tEpisodes(d) {
+    const se = T1.season;
+    if (!se) return '<div class="msg mu">' + (T1.n ? 'Loading episodes' : '') + '</div>';
+    const seen = new Set((d.mine && d.mine.seen) || []);
+    return se.episodes.map((e) => {
+      const open = T1.open === e.n;
+      let x = '<div class="eprow' + (open ? ' open' : '') + '"><button class="ephead" data-tep="' + e.n + '" aria-expanded="' + open + '"><span class="num">' + e.n + '</span><b>' + esc(e.name || 'Episode ' + e.n) + '</b>' +
+        (seen.has(se.n + ':' + e.n) ? '<span class="eptick" aria-label="Watched" title="Watched">' + EPTICK + '</span>' : '') + '</button>';
+      if (open) x += '<div class="epbody"><div class="eptop">' + (e.still ? '<img src="' + esc(d.img + 'w300' + e.still) + '" alt="" loading="lazy">' : '') +
+        '<div class="mu"><b>' + epCode({ s: se.n, e: e.n }) + '</b>' + (e.air ? '<span>First shown ' + new Date(e.air).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' }) + '</span>' : '') + (e.rt ? '<span>' + e.rt + ' min</span>' : '') + '</div></div>' +
+        (e.o ? '<p>' + esc(e.o) + '</p>' : '') + (d.nuvio ? '<a class="btn plain epnuvio" href="' + esc(d.nuvio) + '">Open series in Nuvio</a>' : '') + '</div>';
+      return x + '</div>';
+    }).join('');
+  }
   function fyBarHtml() {
     const o = F.cards.get(F.sel);
     if (!o) return '';
@@ -351,7 +395,7 @@ window.htvPic = function (u, logoId, esc) {
     F.cards = new Map(); F.picks = [];
     const reg = (key, o) => { F.cards.set(key, o); return key; };
     const card = (key, o, i) => ncard(o, i).replace('<a class="nhcard"', '<a data-fy="' + esc(key) + '" class="nhcard' + (F.sel === key ? ' fysel' : '') + '"');
-    const tcard = (row, x, reason, o, i) => card(reg(fyKey(row, x), { x, reason }), Object.assign({ href: x.nuvio || '#/search', ext: !!x.nuvio, img: fyPic(j, x) }, o), i);
+    const tcard = (row, x, reason, o, i) => card(reg(fyKey(row, x), { x, reason }), Object.assign({ href: x.nuvio || '#/search', img: fyPic(j, x) }, o), i);
     const flat = (c) => (c.now ? { id: c.id, num: c.num, name: c.name, logo: c.logo, img: c.img, t: c.now.t, s: c.now.s, e: c.now.e } : c);
     const chcard = (row, c0, reason, i) => { const c = flat(c0); return card(reg(row + ':ch:' + c.id, { ch: c, reason }), { href: '#/watch/' + c.id, img: c.img || '', logo: c.logo ? c.id : '', tag: 'On now', label: chLabel(c),
       bar: c.s && c.e ? pct(c, now).toFixed(0) : null, title: c.t || 'No information', sub: c.e ? 'Until ' + hm(c.e) : '' }, i); };
@@ -423,6 +467,12 @@ window.htvPic = function (u, logoId, esc) {
     if (Date.now() - F.at > 55000) loadForYou().then(redraw);
     if (Date.now() - H.at > 55000) loadDiscover().then(redraw);
   }
+  view.addEventListener('click', (ev) => {
+    if (S.page !== 'title') return;
+    const se = ev.target.closest('[data-tseason]'), ep = ev.target.closest('[data-tep]');
+    if (se && T1.load) { T1.open = 0; T1.load(+se.dataset.tseason); }
+    else if (ep && T1.redraw) { T1.open = T1.open === +ep.dataset.tep ? 0 : +ep.dataset.tep; T1.redraw(); }
+  });
   view.addEventListener('click', (ev) => { if (ev.target.closest('[data-fyback]')) { ev.preventDefault(); if (history.length > 1) history.back(); else location.hash = '#/home'; } });
   // Taps and swipes on the For you page.
   view.addEventListener('click', (ev) => {
@@ -982,7 +1032,7 @@ window.htvPic = function (u, logoId, esc) {
       view.innerHTML = '<div class="page"><div class="top"><h1>Details</h1></div><div class="msg">That programme is no longer in the guide.</div><a class="btn plain" href="#/guide">Back to the guide</a></div>'; return;
     }
     if (D.key !== key || !location.hash.startsWith('#/prog/')) return;
-    D.j = j; D.season = j.season; D.open = j.ep ? j.ep.e : 0;
+    D.j = j; D.season = j.season; D.open = j.ep ? j.ep.e : (j.mine && j.mine.next && j.season && j.mine.next.s === j.season.n ? j.mine.next.e : 0);
     renderDetail();
   }
   // Under the buttons: a question after a tap ("was that the right place?"), and a box to paste a link into.
@@ -1041,14 +1091,35 @@ window.htvPic = function (u, logoId, esc) {
       if (p.c) meta.push(esc(p.c));
       meta.push(Math.round((p.e - p.s) / 60000) + ' min');
     }
-    let h = '<div class="detail"><div class="dhero' + (hero ? '' : ' none') + '">' + (hero ? '<img src="' + esc(hero) + '" alt="">' : '') +
-      '<button class="rb dback" data-back aria-label="Back">' + ICON.back + '</button>' +
-      '<button class="rb dfav star' + (isFav(c.id) ? ' on' : '') + '" data-dfav="' + c.id + '" aria-label="Favourite channel" aria-pressed="' + isFav(c.id) + '">' + ICON.star + '</button></div>' +
-      '<div class="page dbody"><div class="dmain"><h1>' + esc(t ? t.title : p.t) + '</h1><div class="dmeta">' + meta.map((m) => (m.startsWith('<span') ? m : '<span>' + m + '</span>')).join('') + '</div>';
-    h += '<div class="card dnow">' + (on ? '<span class="live">On now</span> <span class="mu">' + esc((c.num == null ? '' : c.num + ' ') + c.name) + ', ' + minsLeft(p, now) + ' min left</span>' +
-        '<div class="span" style="margin-top:8px"><span>' + hm(p.s) + '</span><span class="bar"><i style="width:' + pct(p, now).toFixed(0) + '%"></i></span><span>' + hm(p.e) + '</span></div>'
-      : '<b>' + dayLabel(p.s) + ', ' + hm(p.s) + ' to ' + hm(p.e) + '</b><div class="mu" style="font-size:12px;margin-top:2px">' + esc((c.num == null ? '' : c.num + ' ') + c.name) + (p.e <= now ? ', already shown' : '') + '</div>') + '</div>';
-    if (p.e > now) h += '<a class="btn dwatch" href="#/watch/' + c.id + '">' + (on ? ICON.play + 'Watch live' : 'Go to channel') + '</a>';   // nothing to watch live once it has been shown
+    // The top is the same hero as For you: Nuvio first when the title is known, the channel and the services as round buttons.
+    const w = j.ways, mine = j.mine, chLab = (c.num == null ? '' : c.num + ' ') + c.name;
+    const plain = meta.map((m) => m.replace(/<[^>]+>/g, '').replace('&#9733; ', 'Rated '));
+    const heroImg = t && t.backdrop ? img(t.backdrop, 'w1280') : hero;
+    const chBtn = p.e > now ? { label: (on ? 'Watch live on ' : 'Go to ') + chLab, href: '#/watch/' + c.id, img: '/logo/' + c.id, text: c.num == null ? 'TV' : String(c.num), live: on, cls: 'dwatch' } : null;
+    const svc = (w ? w.list : []).filter((x) => !x.ep).slice(0, 4).map((x) => ({ label: 'Open on ' + x.name, href: x.url, ext: true, img: x.logo ? img(x.logo, 'w92') : '', text: x.name.slice(0, 2) }));
+    const main = w && w.nuvio ? { label: fyNuvioLabel({}, mine, ''), href: w.nuvio }
+      : chBtn ? { label: on ? 'Watch live' : 'Go to channel', href: chBtn.href, cls: 'dwatch' } : null;
+    const src = (w && w.nuvio && chBtn ? [chBtn] : []).concat(svc);
+    let h = '<div class="detail"><section class="nhspot fyhero dtop">' + (heroImg ? '<img class="nhspotart" src="' + esc(heroImg) + '" alt="" onerror="this.remove()">' : '') + '<div class="nhshade"></div>' +
+      '<button class="fyarr fyback" data-back aria-label="Back">' + fyIcon.prev + '</button>' +
+      '<div class="fyctl">' + (j.trailer ? '<a class="fyarr fytr" href="' + esc(j.trailer) + '" target="_blank" rel="noopener" aria-label="Play trailer" title="Trailer">' + fyIcon.film + '</a>' : '') +
+      '<button class="fyarr star' + (isFav(c.id) ? ' on' : '') + '" data-dfav="' + c.id + '" aria-label="Favourite channel" aria-pressed="' + isFav(c.id) + '">' + ICON.star + '</button></div>' +
+      '<div class="nhspottext"><div class="nhchips"><span class="fyreason">' + (on ? 'On now' : (p.e <= now ? 'Shown ' : '') + esc(dayLabel(p.s)) + ', ' + hm(p.s)) + '</span><span>' + esc(chLab) + '</span></div>' +
+      '<h1 class="nht">' + esc(t ? t.title : p.t) + '</h1>' + (plain.length ? '<div class="nhmeta dmeta">' + plain.join(' \u00b7 ') + '</div>' : '') +
+      '<div class="dnow">' + (on ? '<span class="span"><span>' + hm(p.s) + '</span><span class="bar"><i style="width:' + pct(p, now).toFixed(0) + '%"></i></span><span>' + hm(p.e) + '</span></span><span>' + minsLeft(p, now) + ' min left</span>'
+        : '<span>' + dayLabel(p.s) + ', ' + hm(p.s) + ' to ' + hm(p.e) + (p.e <= now ? ', already shown' : '') + '</span>') + '</div>' +
+      (main || src.length ? '<div class="nhbtns">' + (main ? fyLink(main, 'nhbtn nhmain', fyIcon.play + esc(main.label)) : '') + src.map(fySrc).join('') + '</div>' : '') + '</div></section>' +
+      '<div class="page dbody"><div class="dmain">';
+    // What the viewing history says: seen or not, and the episode Nuvio will offer.
+    if (mine) {
+      const here = j.ep && mine.seen && mine.seen.indexOf(j.ep.s + ':' + j.ep.e) >= 0;
+      const nx = mine.next;
+      h += '<div class="card dmine">' + (t.kind === 'movie' ? (mine.at ? 'You watched this ' + agoText(mine.at, now).toLowerCase() + '.' : 'You are part-way through this.')
+        : (mine.episodes ? 'You have watched ' + mine.episodes + ' episode' + (mine.episodes === 1 ? '' : 's') + '.' : 'You have started this.') +
+          (here ? ' <b>You have seen this episode.</b>' : j.ep && mine.episodes ? ' You have not seen this episode.' : '') +
+          (nx ? ' ' + (nx.soon ? 'Next: S' + nx.s + ' E' + nx.e + ', due ' + new Date(nx.soon + 'T12:00:00').toLocaleDateString('en-GB', { day: 'numeric', month: 'short' }) + '.'
+            : 'You are on <b>S' + nx.s + ' E' + nx.e + '</b>' + (nx.name ? ' ' + esc(nx.name) : '') + '.') : '')) + '</div>';
+    }
     const epLine = [epCode(j.ep) || p.ep, p.st].filter(Boolean).join(': ');
     if (epLine) h += '<div class="dep">' + esc(epLine) + '</div>';
     else if (t && t.kind === 'tv') h += '<div class="dep mu">The guide does not say which episode this is.</div>';
@@ -1057,7 +1128,6 @@ window.htvPic = function (u, logoId, esc) {
     if (t && t.by.length) h += '<div class="mu dby">' + (t.kind === 'tv' ? 'Created by ' : 'Directed by ') + esc(t.by.join(' and ')) + '</div>';
     // Other ways to watch: hand over to Nuvio, to the broadcaster's own app, or to a streaming service.
     // A direct link carries what it is, so a tap can be followed by "was that the right place?".
-    const w = j.ways;
     if (w) {
       h += '<h2 class="dh">' + (p.e <= now ? 'Catch up' : (t ? t.kind === 'movie' : /movie|film/i.test(p.c || '')) ? 'Watch any time' : 'Watch other episodes') + '</h2><div class="ways">' +
         (w.nuvio ? '<a class="way" href="' + esc(w.nuvio) + '"><span class="wlogo nv" aria-hidden="true">N</span><span class="wt"><b>Nuvio</b><span>Opens it in the app</span></span></a>' : '') +
@@ -1097,23 +1167,28 @@ window.htvPic = function (u, logoId, esc) {
     view.innerHTML = h;
     if (!side) view.querySelector('.dbody').classList.add('solo');
   }
+  const EPTICK = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>';
   function episodes() {
     const j = D.j, se = D.season, now = Date.now();
     if (!se) return '<div class="msg mu">The episode list could not be loaded.</div>';
     const cur = j.ep && j.ep.s === se.n ? j.ep.e : 0;
     const onNow = j.prog.s <= now && j.prog.e > now;
     const next = {};   // episode number -> next showing found in the guide
+    const seenEps = new Set((j.mine && j.mine.seen) || []);
     j.showings.forEach((x) => { const e = parseEp(x.ep); if (e && e.s === se.n && !next[e.e]) next[e.e] = x; });
     return se.episodes.map((e) => {
       const open = D.open === e.n, live = cur === e.n && onNow, sh = next[e.n];
       const when = live ? '<span class="live">On now</span>' : sh ? '<span class="mu">' + dayLabel(sh.s) + ' ' + hm(sh.s) + '</span>' : cur === e.n ? '<span class="mu">This showing</span>' : '';
-      let x = '<div class="eprow' + (open ? ' open' : '') + '"><button class="ephead" data-ep="' + e.n + '" aria-expanded="' + open + '"><span class="num">' + e.n + '</span><b>' + esc(e.name || 'Episode ' + e.n) + '</b>' + when + '</button>';
+      const done = seenEps.has(se.n + ':' + e.n);
+      let x = '<div class="eprow' + (open ? ' open' : '') + '"><button class="ephead" data-ep="' + e.n + '" aria-expanded="' + open + '"><span class="num">' + e.n + '</span><b>' + esc(e.name || 'Episode ' + e.n) + '</b>' +
+        (done ? '<span class="eptick" aria-label="Watched" title="Watched">' + EPTICK + '</span>' : '') + when + '</button>';
       if (open) {
         x += '<div class="epbody"><div class="eptop">' + (e.still ? '<img src="' + esc(j.img + 'w300' + e.still) + '" alt="" loading="lazy">' : '') +
           '<div class="mu"><b>' + epCode({ s: se.n, e: e.n }) + '</b>' + (e.air ? '<span>First shown ' + new Date(e.air).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' }) + '</span>' : '') + (e.rt ? '<span>' + e.rt + ' min</span>' : '') + '</div></div>' +
           (e.o ? '<p>' + esc(e.o) + '</p>' : '') +
           (live ? '<a class="btn" href="#/watch/' + j.channel.id + '">' + ICON.play + 'Watch live</a>'
-            : sh ? '<a class="btn plain" href="#/prog/' + sh.ch + '/' + sh.s + '">' + dayLabel(sh.s) + ' ' + hm(sh.s) + ' on ' + esc(sh.name) + '</a>' : '') + '</div>';
+            : sh ? '<a class="btn plain" href="#/prog/' + sh.ch + '/' + sh.s + '">' + dayLabel(sh.s) + ' ' + hm(sh.s) + ' on ' + esc(sh.name) + '</a>' : '') +
+          (j.ways && j.ways.nuvio ? '<a class="btn plain epnuvio" href="' + esc(j.ways.nuvio) + '">Open series in Nuvio</a>' : '') + '</div>';
       }
       return x + '</div>';
     }).join('');

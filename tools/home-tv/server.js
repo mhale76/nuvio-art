@@ -78,7 +78,7 @@ const os = require('os');
 const crypto = require('crypto');
 const { spawn, spawnSync } = require('child_process');
 
-const VERSION = '0.27.0';
+const VERSION = '0.28.0';
 const DISPATCHARR = (process.env.DISPATCHARR_URL || 'http://192.168.1.29:9191').replace(/\/$/, '');
 const PORT = parseInt(process.env.PORT || '8412', 10);
 const REFRESH_MS = parseInt(process.env.REFRESH_MINUTES || '30', 10) * 60000;
@@ -1839,6 +1839,29 @@ async function fyService(svc, now) {
     return out;
   }, 6 * 3600000);
 }
+// A title's trailer on YouTube, when TMDB lists one. A trailer is preferred to a teaser, an official one to others.
+async function trailerFor(mt, id) {
+  const v0 = await cached('vid|' + mt + '|' + id, async () => {
+    const d = await tmdbGet('/' + mt + '/' + id + '/videos?language=en-GB&include_video_language=en');
+    if (d === undefined) return undefined;
+    const v = ((d && d.results) || []).filter((x) => x.site === 'YouTube' && /^[\w-]{6,20}$/.test(x.key || '') && /trailer|teaser/i.test(x.type || ''));
+    v.sort((a, b) => (/trailer/i.test(b.type) - /trailer/i.test(a.type)) || ((b.official === true) - (a.official === true)));
+    return v.length ? { key: v[0].key } : null;
+  }, 7 * 86400000);
+  return v0 ? 'https://www.youtube.com/watch?v=' + v0.key : '';
+}
+// What the viewing history says about one title: seen or not, which episodes, and the episode Nuvio will offer next.
+async function mineFor(mt, t, now) {
+  const m = { imdb: t.imdb, tmdb: t.id, title: t.title }, k = meKey(m), same = (x) => meKey(x) === k || (x.tmdb && x.tmdb === t.id);
+  const pb = me.playback.find((x) => x.kind === mt && same(x) && x.pct >= 1 && x.pct < 95);
+  if (mt === 'movie') { const f = me.films.find(same); return f || pb ? { at: f ? f.at : 0, pct: pb ? pb.pct : 0 } : null; }
+  const sh = me.shows.find(same);
+  if (!sh && !pb) return null;
+  let next = null;
+  if (pb && pb.s != null && pb.e != null) next = { s: pb.s, e: pb.e, name: pb.epTitle || '', resume: true };
+  else if (sh) { let n = null; try { n = await nextEpisode(sh, now); } catch (e) { n = null; } if (n) next = { s: n.s, e: n.e, name: n.name || '', soon: n.soon || '' }; }
+  return { at: sh ? sh.last : 0, episodes: sh ? Object.keys(sh.eps || {}).length : 0, seen: sh ? Object.keys(sh.eps || {}) : [], next, pct: pb ? pb.pct : 0 };
+}
 // Everything the hero shows for one title, by TMDB or IMDb id: details, a trailer, where else it is, what has been seen.
 async function titleById(kind, tmdb, imdb, now) {
   const mt = kind === 'tv' ? 'tv' : 'movie';
@@ -1852,18 +1875,12 @@ async function titleById(kind, tmdb, imdb, now) {
     return mt === 'movie' ? shapeMovie(d) : shapeTv(d);
   });
   if (!t) return null;
-  const trailer = await cached('vid|' + mt + '|' + id, async () => {
-    const d = await tmdbGet('/' + mt + '/' + id + '/videos?language=en-GB&include_video_language=en');
-    if (d === undefined) return undefined;
-    const v = ((d && d.results) || []).filter((x) => x.site === 'YouTube' && /^[\w-]{6,20}$/.test(x.key || '') && /trailer|teaser/i.test(x.type || ''));
-    v.sort((a, b) => (/trailer/i.test(b.type) - /trailer/i.test(a.type)) || ((b.official === true) - (a.official === true)));
-    return v.length ? { key: v[0].key, name: String(v[0].name || '') } : null;
-  }, 7 * 86400000);
+  const trailer = await trailerFor(mt, id);
   const m = { imdb: t.imdb, tmdb: t.id, title: t.title };
   const k = meKey(m), film = me.films.find((x) => meKey(x) === k || (x.tmdb && x.tmdb === t.id)), show = me.shows.find((x) => meKey(x) === k || (x.tmdb && x.tmdb === t.id));
   const out = { kind: mt, tmdb: t.id, imdb: t.imdb, title: t.title, year: t.year, years: t.years || '', runtime: t.runtime || 0, seasons: (t.seasons || []).length,
     genres: t.genres, rating: t.rating, cert: t.cert, overview: t.overview, backdrop: t.backdrop, poster: t.poster, by: t.by,
-    nuvio: nuvioLink(mt, m), trailer: trailer ? 'https://www.youtube.com/watch?v=' + trailer.key : '',
+    nuvio: nuvioLink(mt, m), trailer, mine: await mineFor(mt, t, now), cast: (t.cast || []).slice(0, 10), seasonList: t.seasons || [],
     watch: t.watch ? { link: t.watch.link || '', list: (t.watch.list || []).map((x) => ({ name: x.name, kind: x.kind, logo: x.logo || '',
       go: '/go?kind=' + mt + '&tmdb=' + t.id + '&svc=' + encodeURIComponent(x.name) })) } : null,
     tv: await onTvFor(m, mt, now), seen: null };
@@ -2370,10 +2387,11 @@ async function handle(req, res) {
     const shown = (titles.get(norm(pr.t)) || []).filter((x) => x.p.e <= now && !(x.c === c && x.p === pr))
       .sort((a, b) => b.p.s - a.p.s).slice(0, 20)
       .map((x) => ({ ch: x.c.id, num: x.c.num, name: x.c.name, s: x.p.s, e: x.p.e, ep: x.p.ep || '', st: x.p.st || '' }));
-    let eps = null;
-    if (t && t.kind === 'tv') eps = await season(t.id, ep ? ep.s : (t.seasons[0] || { n: 1 }).n);
+    const mine = t ? await mineFor(t.kind, t, now) : null;
+    let eps = null;      // the series of this showing; with no episode in the guide, the series the viewer is on
+    if (t && t.kind === 'tv') eps = await season(t.id, ep ? ep.s : mine && mine.next ? mine.next.s : (t.seasons[0] || { n: 1 }).n);
     return json(res, 200, { now, img: TMDB_IMG, channel: { id: c.id, num: c.num, name: c.name }, prog: pr,
-      ep, tmdb: t, ways: await waysFor(t, pr, [c.name].concat(shows.map((x) => x.name)), eps && ep ? ((eps.episodes || []).find((x) => x.n === ep.e) || {}).name : '', dbg, ep), waysDebug: dbg || undefined, season: eps, showings: shows, shown, past: pr.e <= now, tmdbStatus: !TMDB_KEY ? 'key not set' : tmdbState.error || 'ok' });
+      ep, tmdb: t, mine, trailer: t ? await trailerFor(t.kind, t.id) : '', ways: await waysFor(t, pr, [c.name].concat(shows.map((x) => x.name)), eps && ep ? ((eps.episodes || []).find((x) => x.n === ep.e) || {}).name : '', dbg, ep), waysDebug: dbg || undefined, season: eps, showings: shows, shown, past: pr.e <= now, tmdbStatus: !TMDB_KEY ? 'key not set' : tmdbState.error || 'ok' });
   }
 
   // Programmes anywhere in the guide whose title contains the words asked for. One row per
