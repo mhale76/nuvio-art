@@ -321,6 +321,7 @@ window.htvPic = function (u, logoId, esc) {
           const ini = x.n.split(/\s+/).map((w) => w[0]).slice(0, 2).join('').toUpperCase();
           return '<div class="cm">' + (x.p ? '<img src="' + esc(d.img + 'w185' + x.p) + '" alt="" loading="lazy">' : '<span class="ini" aria-hidden="true">' + esc(ini) + '</span>') + '<b>' + esc(x.n) + '</b><span>' + esc(x.r) + '</span></div>';
         }).join('') + '</div>' : '') + '</div>';
+      chipsShow();
       if (!keepScroll) view.scrollTop = 0;
       keepScroll = false;
     };
@@ -343,6 +344,11 @@ window.htvPic = function (u, logoId, esc) {
     if (location.hash.indexOf('#/title/' + kind + '/' + id) === 0 && !T1.n) firstSeason();
   }
   const T1 = { failed: '', key: '', n: 0, season: null, open: 0, redraw: null, load: null };
+  // A row of chips that runs off the side opens on the chosen chip (the page itself does not move).
+  function chipsShow() {
+    view.querySelectorAll('.dseasons').forEach((c) => { const on = c.querySelector('.chip.on'); if (!on) return;
+      const a = c.getBoundingClientRect(), b = on.getBoundingClientRect(); c.scrollLeft = Math.max(0, c.scrollLeft + (b.left - a.left) - (a.width - b.width) / 2); });
+  }
   function tEpisodes(d) {
     const se = T1.season;
     if (!se) return '<div class="msg mu">' + (T1.n ? 'Loading episodes' : '') + '</div>';
@@ -1166,6 +1172,7 @@ window.htvPic = function (u, logoId, esc) {
       : j.tmdbStatus !== 'ok' ? 'Guide details only. TMDB: ' + esc(j.tmdbStatus) + '.' : 'Guide details only. No match was found on TMDB.') + '</div></div></div>';
     view.innerHTML = h;
     if (!side) view.querySelector('.dbody').classList.add('solo');
+    chipsShow();
   }
   const EPTICK = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>';
   function episodes() {

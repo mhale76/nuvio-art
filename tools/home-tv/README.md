@@ -473,6 +473,14 @@ detailed links, the paste-a-link box, cast and other showings are unchanged belo
 `/api/programme` and `/api/title` carry `mine` (history for the title) and `trailer`.
 Nuvio links no longer open in a new tab.
 
+Fixed in 0.28.1 (layout, from Mark's phone): the live channel's round button sat lower
+than its neighbours (it carried the old full-width Watch button's top gap; on a wide
+screen it would also have been 260px wide), and its red ring is now drawn inside the
+circle so it is the same size as the others; facts rows keep a gap after the label and
+right-align a value that wraps; Back and the top-right icons line up with the text
+column; the times beside the progress bar in the hero are readable over artwork; a
+row of series chips that runs off the side opens on the chosen series.
+
 Not built yet: sound track choice, subtitles, reminders.
 
 ## Files

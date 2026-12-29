@@ -294,7 +294,9 @@ a.next { color: inherit; }
 .sw { display: flex; justify-content: space-between; padding: 4px; }
 .sw button { width: 44px; height: 44px; border-radius: 22px; }
 .sw button.on { box-shadow: 0 0 0 3px var(--card), 0 0 0 5px var(--tx); }
-.kv { display: flex; justify-content: space-between; align-items: center; min-height: 48px; border-bottom: 1px solid var(--line); }
+.kv { display: flex; justify-content: space-between; align-items: center; gap: 16px; min-height: 48px; padding: 8px 0; box-sizing: border-box; border-bottom: 1px solid var(--line); }
+.kv > span:first-child { flex: none; }
+.kv > span:last-child { min-width: 0; text-align: right; }
 .kv:last-child { border-bottom: 0; }
 
 /* wider screens: menu on the left */
@@ -537,7 +539,7 @@ html.tv .app { display: none; }
 .fytop { position: absolute; left: 20px; top: 16px; z-index: 1; display: flex; flex-direction: column; gap: 1px; font-size: 12px; color: #F2F4F7; text-shadow: 0 1px 2px rgba(12, 15, 20, 0.8); }
 .fytop b { font: 700 20px/24px var(--head); }
 .fyreason { flex-shrink: 0; max-width: 70%; padding: 3px 10px; border-radius: 999px; background: var(--acc); color: var(--on-acc); font-size: 12px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.fyctl { position: absolute; right: 12px; top: 14px; z-index: 2; display: flex; gap: 8px; }
+.fyctl { position: absolute; right: 20px; top: 14px; z-index: 2; display: flex; gap: 8px; }
 .fyarr { width: 44px; height: 44px; border: 0; border-radius: 22px; background: rgba(12, 15, 20, 0.7); color: #F2F4F7; display: flex; align-items: center; justify-content: center; cursor: pointer; }
 .fyarr svg { width: 20px; height: 20px; }
 a.fyarr { text-decoration: none; }
@@ -549,7 +551,11 @@ a.fyarr { text-decoration: none; }
 .fysrc img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; background: #F2F4F7; }
 .fysrc img[src^="/logo/"] { object-fit: contain; padding: 7px; box-sizing: border-box; background: #161B24; }
 .fysrc svg { width: 22px; height: 22px; }
-.fysrc.live { box-shadow: 0 0 0 2px #FF5A5F; }
+.fysrc.live { outline: 2px solid #FF5A5F; outline-offset: -2px; }
+/* The old full-width Watch button's size and top gap must not reach the hero's buttons. */
+.fyhero .nhbtns .dwatch { margin-top: 0; min-width: 0; }
+.fyhero .nhbtns .fysrc.dwatch { width: 46px; height: 46px; padding: 0; }
+.fyhero .nhbtns .nhbtn.dwatch { width: auto; height: 46px; padding: 0 22px; border-radius: 999px; }
 @media (max-width: 429px) { .fyhero .nhbtns .fysrc:nth-of-type(n+5) { display: none; } }
 .fydots { display: flex; align-items: center; gap: 6px; margin-top: 4px; font-size: 12px; color: #C9D0DA; }
 .fydots i { width: 6px; height: 6px; border-radius: 3px; background: rgba(255, 255, 255, 0.35); }
@@ -573,13 +579,15 @@ a.fyarr { text-decoration: none; }
 
 /* One title's own page, and the hero title as a link to it */
 .fyhero .nht a { color: inherit; text-decoration: none; }
-.fyback { position: absolute; left: 12px; top: 14px; z-index: 2; }
+.fyback { position: absolute; left: 20px; top: 14px; z-index: 2; }
+@media (min-width: 900px) { .fyback { left: 32px; } .fyctl { right: 32px; } }
 .fyabout { margin: 0 0 16px; font-size: 14px; line-height: 21px; color: var(--tx); }
 
 /* The details pages share the For you hero */
 .detail .dtop { margin: 0; min-height: 380px; }
 .fyhero .dnow { margin: 2px 0 0; padding: 0; border-radius: 0; background: none; display: flex; align-items: center; gap: 10px; font-size: 12px; color: #C9D0DA; }
-.fyhero .dnow .span { display: inline-flex; align-items: center; gap: 8px; margin: 0; flex: 1; max-width: 260px; }
+.fyhero .dnow .span { display: inline-flex; align-items: center; gap: 8px; margin: 0; flex: 1; max-width: 260px; color: inherit; }
+.fyhero .dnow { text-shadow: 0 1px 2px rgba(12, 15, 20, 0.8); }
 .fyhero .dnow .bar { flex: 1; height: 4px; border-radius: 2px; background: rgba(255, 255, 255, 0.25); overflow: hidden; }
 .fyhero .dnow .bar i { display: block; height: 100%; background: var(--acc); }
 .fyarr.star svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linejoin: round; }
