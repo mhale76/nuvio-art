@@ -537,13 +537,20 @@ html.tv .app { display: none; }
 .fytop { position: absolute; left: 20px; top: 16px; z-index: 1; display: flex; flex-direction: column; gap: 1px; font-size: 12px; color: #F2F4F7; text-shadow: 0 1px 2px rgba(12, 15, 20, 0.8); }
 .fytop b { font: 700 20px/24px var(--head); }
 .fyreason { flex-shrink: 0; max-width: 70%; padding: 3px 10px; border-radius: 999px; background: var(--acc); color: var(--on-acc); font-size: 12px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.fyarr { position: absolute; top: 14px; z-index: 2; width: 44px; height: 44px; border: 0; border-radius: 22px; background: rgba(12, 15, 20, 0.7); color: #F2F4F7; display: flex; align-items: center; justify-content: center; cursor: pointer; }
+.fyctl { position: absolute; right: 12px; top: 14px; z-index: 2; display: flex; gap: 8px; }
+.fyarr { width: 44px; height: 44px; border: 0; border-radius: 22px; background: rgba(12, 15, 20, 0.7); color: #F2F4F7; display: flex; align-items: center; justify-content: center; cursor: pointer; }
 .fyarr svg { width: 20px; height: 20px; }
-.fyprev { right: 64px; } .fynext { right: 12px; }
-.fyhero .nhbtns { flex-wrap: wrap; }
+a.fyarr { text-decoration: none; }
+.fyarr.fytr svg { width: 22px; height: 22px; }
+.fyhero .nhbtns { flex-wrap: nowrap; align-items: center; gap: 8px; }
 .fyhero .nhbtn { text-decoration: none; white-space: nowrap; }
 .fyhero .nhbtn.nhmain { flex: 0 0 auto; max-width: none; }
-.fyhero .nhbtn.fysecond { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; display: inline-block; line-height: 46px; padding: 0 18px; }
+.fysrc { position: relative; flex: none; width: 46px; height: 46px; border-radius: 23px; overflow: hidden; background: rgba(255, 255, 255, 0.18); color: #F2F4F7; display: flex; align-items: center; justify-content: center; text-decoration: none; font-size: 13px; font-weight: 600; }
+.fysrc img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; background: #F2F4F7; }
+.fysrc img[src^="/logo/"] { object-fit: contain; padding: 7px; box-sizing: border-box; background: #161B24; }
+.fysrc svg { width: 22px; height: 22px; }
+.fysrc.live { box-shadow: 0 0 0 2px #FF5A5F; }
+@media (max-width: 429px) { .fyhero .nhbtns .fysrc:nth-of-type(n+5) { display: none; } }
 .fydots { display: flex; align-items: center; gap: 6px; margin-top: 4px; font-size: 12px; color: #C9D0DA; }
 .fydots i { width: 6px; height: 6px; border-radius: 3px; background: rgba(255, 255, 255, 0.35); }
 .fydots i.on { width: 22px; background: var(--acc); }

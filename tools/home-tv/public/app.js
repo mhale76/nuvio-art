@@ -237,6 +237,8 @@ window.htvPic = function (u, logoId, esc) {
   // follows its own link, which is that main action.
   const fyKey = (row, x) => row + ':' + x.kind + ':' + (x.tmdb || x.imdb || x.title);
   const fyIcon = { play: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 4l14 8-14 8z"/></svg>',
+    film: '<svg viewBox="0 0 24 24" aria-hidden="true" style="fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M10 9l5 3-5 3z" style="fill:currentColor"/></svg>',
+    info: '<svg viewBox="0 0 24 24" aria-hidden="true" style="fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round"><circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7.5v.5"/></svg>',
     prev: '<svg viewBox="0 0 24 24" aria-hidden="true" style="fill:none;stroke:currentColor;stroke-width:2.5;stroke-linecap:round;stroke-linejoin:round"><path d="M15 5l-7 7 7 7"/></svg>',
     next: '<svg viewBox="0 0 24 24" aria-hidden="true" style="fill:none;stroke:currentColor;stroke-width:2.5;stroke-linecap:round;stroke-linejoin:round"><path d="M9 5l7 7-7 7"/></svg>' };
   function fyTv(tv) { return tv.loop ? 'Always on, ' + tv.name : tv.on ? 'On now, ' + (tv.num == null ? '' : tv.num + ' ') + tv.name : whenText(tv.s) + ', ' + (tv.num == null ? '' : tv.num + ' ') + tv.name; }
@@ -246,7 +248,7 @@ window.htvPic = function (u, logoId, esc) {
     if (o.ch) {
       const c = o.ch;
       return { img: c.img || '', reason: o.reason, where: chLabel(c), title: c.t || 'No information', meta: c.e ? 'Live \u00b7 until ' + hm(c.e) : 'Live', desc: '',
-        main: { label: 'Watch live', href: '#/watch/' + c.id }, second: c.s ? { label: 'Details', href: '#/prog/' + c.id + '/' + c.s } : null, trailer: '' };
+        main: { label: 'Watch live', href: '#/watch/' + c.id }, src: c.s ? [{ label: 'Programme details', href: '#/prog/' + c.id + '/' + c.s, icon: 'info', text: 'i' }] : [], trailer: '' };
     }
     const x = o.x, d = F.det.get(x.kind + '|' + (x.tmdb || x.imdb)) || null, tv = x.tv || (d && d.tv) || null;
     const u = (p, size) => (/^https?:\/\//.test(p || '') ? p : /^\//.test(p || '') ? j.img + size + p : '');
@@ -255,18 +257,20 @@ window.htvPic = function (u, logoId, esc) {
     const meta = [fyEp(x) + (fyEp(x) && x.epTitle ? ' ' + x.epTitle : ''), x.kind === 'tv' ? 'Series' : 'Film', (d && (d.years || d.year)) || x.year || '', d && d.cert, mins.trim(),
       d && d.rating ? 'Rated ' + d.rating : (x.rating ? 'Rated ' + x.rating : ''), d && d.genres && d.genres.slice(0, 2).join(', '), seen].filter(Boolean).join(' \u00b7 ');
     const nuvio = (d && d.nuvio) || x.nuvio;
-    let second = null;
-    if (tv && tv.on) second = { label: 'Watch live on ' + (tv.num == null ? tv.name : tv.num), href: '#/watch/' + tv.ch };
-    else if (tv) second = { label: (tv.loop ? 'Always on ' : 'On ') + tv.name + (tv.loop ? '' : ', ' + whenText(tv.s)), href: tv.loop ? '#/watch/' + tv.ch : '#/prog/' + tv.ch + '/' + tv.s };
-    else if (d && d.watch && d.watch.link && d.watch.list.length) {
-      const w = d.watch.list.find((s) => x.svc && s.name.toLowerCase().indexOf(x.svc.toLowerCase().replace(/\+$/, '')) === 0) || d.watch.list[0];
-      second = { label: 'Also on ' + w.name, href: d.watch.link, ext: true };
-    }
+    // Other places to watch, as round buttons: the channel it is on, then the services that have it.
+    const src = [];
+    if (tv && tv.on) src.push({ label: 'Watch live on ' + (tv.num == null ? '' : tv.num + ' ') + tv.name, href: '#/watch/' + tv.ch, img: '/logo/' + tv.ch, text: tv.num == null ? 'TV' : String(tv.num), live: true });
+    else if (tv) src.push({ label: (tv.loop ? 'Always on ' : 'On ') + (tv.num == null ? '' : tv.num + ' ') + tv.name + (tv.loop ? '' : ', ' + whenText(tv.s)), href: tv.loop ? '#/watch/' + tv.ch : '#/prog/' + tv.ch + '/' + tv.s,
+      img: '/logo/' + tv.ch, text: tv.num == null ? 'TV' : String(tv.num) });
+    if (d && d.watch) d.watch.list.slice(0, 4).forEach((w) => src.push({ label: 'Open on ' + w.name, href: w.go || d.watch.link, ext: true, img: w.logo ? j.img + 'w92' + w.logo : '', text: w.name.slice(0, 2) }));
     return { img: u((d && d.backdrop) || x.backdrop, 'w1280') || u(x.still, 'w780') || u(x.poster, 'w780'), reason: o.reason, where: tv ? (tv.num == null ? '' : tv.num + ' ') + tv.name : (x.svc || 'Nuvio'),
       title: x.title, meta, desc: (d && d.overview) || x.desc || '',
-      main: nuvio ? { label: x.pct ? 'Resume in Nuvio' : 'Play in Nuvio', href: nuvio, ext: true } : (second || { label: 'Search', href: '#/search' }),
-      second: nuvio ? second : null, trailer: (d && d.trailer) || '' };
+      main: nuvio ? { label: x.pct ? 'Resume in Nuvio' : 'Play in Nuvio', href: nuvio, ext: true } : (src.length ? Object.assign({}, src.shift(), { label: 'Watch' }) : { label: 'Search', href: '#/search' }),
+      src, trailer: (d && d.trailer) || '' };
   }
+  // One round source button: a logo when there is one, else two letters. The label is read out and shown on hover.
+  const fySrc = (b) => '<a class="fysrc' + (b.live ? ' live' : '') + '" href="' + esc(b.href) + '"' + (b.ext ? ' target="_blank" rel="noopener"' : '') + ' aria-label="' + esc(b.label) + '" title="' + esc(b.label) + '">' +
+    (b.icon ? fyIcon[b.icon] : (b.img ? '<img src="' + esc(b.img) + '" alt="" onerror="this.remove()">' : '') + '<span>' + esc(b.text || '') + '</span>') + '</a>';
   const fyLink = (b, cls, inner) => '<a class="' + cls + '" href="' + esc(b.href) + '"' + (b.ext ? ' target="_blank" rel="noopener"' : '') + '>' + inner + '</a>';
   function fyHeroHtml() {
     const o = F.cards.get(F.sel);
@@ -275,11 +279,11 @@ window.htvPic = function (u, logoId, esc) {
     const date = new Date(S.now).toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long' });
     return (m.img ? '<img class="nhspotart" src="' + esc(m.img) + '" alt="" onerror="this.remove()">' : '') + '<div class="nhshade"></div>' +
       '<div class="fytop"><span>' + esc(date) + ', ' + hm(S.now) + '</span><b>For you</b></div>' +
-      (n > 1 ? '<button class="fyarr fyprev" data-fystep="-1" aria-label="Previous pick">' + fyIcon.prev + '</button><button class="fyarr fynext" data-fystep="1" aria-label="Next pick">' + fyIcon.next + '</button>' : '') +
+      '<div class="fyctl">' + (m.trailer ? '<a class="fyarr fytr" href="' + esc(m.trailer) + '" target="_blank" rel="noopener" aria-label="Play trailer" title="Trailer">' + fyIcon.film + '</a>' : '') +
+      (n > 1 ? '<button class="fyarr fyprev" data-fystep="-1" aria-label="Previous pick">' + fyIcon.prev + '</button><button class="fyarr fynext" data-fystep="1" aria-label="Next pick">' + fyIcon.next + '</button>' : '') + '</div>' +
       '<div class="nhspottext"><div class="nhchips"><span class="fyreason">' + esc(m.reason) + '</span><span>' + esc(m.where) + '</span></div>' +
       '<h2 class="nht">' + esc(m.title) + '</h2>' + (m.meta ? '<div class="nhmeta">' + esc(m.meta) + '</div>' : '') + (m.desc ? '<p>' + esc(m.desc) + '</p>' : '') +
-      '<div class="nhbtns">' + fyLink(m.main, 'nhbtn nhmain', fyIcon.play + esc(m.main.label)) + (m.second ? fyLink(m.second, 'nhbtn fysecond', esc(m.second.label)) : '') +
-      (m.trailer ? fyLink({ href: m.trailer, ext: true }, 'nhbtn fytr', 'Trailer') : '') + '</div>' +
+      '<div class="nhbtns">' + fyLink(m.main, 'nhbtn nhmain', fyIcon.play + esc(m.main.label)) + m.src.map(fySrc).join('') + '</div>' +
       (n > 1 ? '<div class="fydots">' + F.picks.map((k) => '<i class="' + (k === F.sel ? 'on' : '') + '"></i>').join('') + '<span>' + (at < 0 ? 'Selected below' : 'Pick ' + (at + 1) + ' of ' + n) + '</span></div>' : '') + '</div>';
   }
   function fyBarHtml() {

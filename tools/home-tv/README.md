@@ -436,6 +436,17 @@ seen are left out and series already started are marked. `FY_SERVICES` picks and
 orders them (default netflix, bbc, itv, c4, c5, u, sky, prime, hbo, disney, apple,
 paramount). Not on the big-screen page yet.
 
+Changed in 0.26.2: in the hero the trailer is an icon beside the arrows, and the other
+places to watch are round buttons with the source's logo, on one row with the Nuvio
+button: the channel it is on (ringed red when on now), then up to four services. A
+service button goes through `/go?kind=&tmdb=&svc=`, which works out the best link kept
+or found for that service when it is tapped (the same link builder the programme page
+uses) and sends the browser there. New episodes coming, and Next episode, now cover
+every series in the history: each is asked for its air dates once a day (`/tv/<id>`),
+and a series followed to its latest or previous run is listed when its next episode is
+due within 45 days, or offered as a next episode when a new run started in the last 45
+days, however long ago it was last watched.
+
 Not built yet: sound track choice, subtitles, reminders.
 
 ## Files
