@@ -934,7 +934,10 @@ window.htvPic = function (u, logoId, esc) {
       [['1', 'Hide'], ['0', 'Show']].map((t) => '<button data-he="' + t[0] + '" aria-pressed="' + ((hideEmpty() ? '1' : '0') === t[0]) + '" class="' + ((hideEmpty() ? '1' : '0') === t[0] ? 'on' : '') + '">' + t[1] + '</button>').join('') + '</div>' +
       '<div class="mu" style="font-size:12px;margin-top:8px">Live Sport channels with no event on them, going by their name.</div></div>' +
       '<div class="sec"><h2>About</h2></div><div class="card" id="about"><div class="kv"><span>Home TV</span><span class="mu">checking</span></div></div>' +
-      '<div class="sec"><h2>Update</h2></div><div class="card" id="updcard">' + updHtml() + '</div></div>';
+      '<div class="sec"><h2>Update</h2></div><div class="card" id="updcard">' + updHtml() + '</div>' +
+      '<div class="sec"><h2>Nuvio add-on</h2></div><div class="card"><div class="updline">Puts the live channels, and rows of what is on TV, inside Nuvio. In Nuvio, add an add-on and give it this address. Channels play in Nuvio\u2019s own player.</div>' +
+      '<div class="adrow"><input id="adurl" class="adurl" readonly value="' + esc(location.origin + '/addon/manifest.json') + '" aria-label="Add-on address"><button class="btn plain" data-adcopy="1">Copy</button></div>' +
+      '<div class="mu" id="adstat" style="font-size:12px;margin-top:8px"></div></div></div>';
     view.innerHTML = h;
     try {
       const j = await fetch('/health').then((r) => r.json());
@@ -947,6 +950,8 @@ window.htvPic = function (u, logoId, esc) {
         ['TVs come first', j.tv_priority === 'on' ? 'On' : /^off/.test(j.tv_priority || '') ? 'Off. Needs the Dispatcharr sign-in in the app settings on the NAS' : j.tv_priority || 'unknown'],
         ['Connections given to a TV', j.tv_given == null ? 'unknown' : j.tv_given]].map((r) => '<div class="kv"><span>' + r[0] + '</span><span class="mu">' + esc(r[1]) + '</span></div>').join('') +
         (j.error ? '<div class="kv"><span>Last refresh problem</span><span class="mu">' + esc(j.error) + '</span></div>' : '');
+      const as = document.getElementById('adstat');
+      if (as && j.addon) as.textContent = j.addon.requests ? 'Asked ' + j.addon.requests + ' times since the last restart' + (j.addon.last_stream ? '. Last channel asked for: ' + j.addon.last_stream : '') + '.' : 'Not asked by any app since the last restart.';
     } catch (e) { /* leave as is */ }
   }
 
@@ -978,7 +983,7 @@ window.htvPic = function (u, logoId, esc) {
       ev.preventDefault(); return;
     }
     if (W.opts && !ev.target.closest('#opts,[data-more]')) setOpts(false);   // a tap anywhere else closes the options
-    const t = ev.target.closest('[data-back],[data-leave],[data-prev],[data-more],[data-fit],[data-sleep],[data-lock],[data-dfav],[data-season],[data-ep],[data-list],[data-listclose],[data-tune],[data-lg],[data-group],[data-sub],[data-empties],[data-he],[data-shift],[data-ch],[data-close],[data-retry],[data-stopwait],[data-tap],[data-fav],[data-pip],[data-upd],[data-full],[data-hs],[data-tvm],[data-day],[data-th],[data-accent],[data-ask],[data-verdict],[data-askclose],[data-paste],[data-savelink]');
+    const t = ev.target.closest('[data-back],[data-leave],[data-prev],[data-more],[data-fit],[data-sleep],[data-lock],[data-dfav],[data-season],[data-ep],[data-list],[data-listclose],[data-tune],[data-lg],[data-group],[data-sub],[data-empties],[data-he],[data-shift],[data-ch],[data-close],[data-retry],[data-stopwait],[data-tap],[data-fav],[data-pip],[data-upd],[data-adcopy],[data-full],[data-hs],[data-tvm],[data-day],[data-th],[data-accent],[data-ask],[data-verdict],[data-askclose],[data-paste],[data-savelink]');
     if (!t) return;
     const d = t.dataset;
     if ('back' in d) { if (history.length > 1) history.back(); else location.hash = '#/guide'; }
@@ -1012,6 +1017,7 @@ window.htvPic = function (u, logoId, esc) {
     else if ('tap' in d) { const v = document.getElementById('v'); v.play().then(() => { document.getElementById('over').hidden = true; }).catch(() => {}); }
     else if ('fav' in d) { toggleFav(d.fav); const c = byId(d.fav); if (c) info(c); }
     else if ('pip' in d) togglePip();
+    else if ('adcopy' in d) { const el = document.getElementById('adurl'); if (el) { el.focus(); el.select(); let ok = false; try { ok = document.execCommand('copy'); } catch (e) { /* select is enough */ } const st = document.getElementById('adstat'); if (st) st.textContent = ok ? 'Address copied.' : 'Address selected. Copy it from here.'; } }
     else if ('upd' in d) { if (d.upd === 'check') updCheck(); else if (d.upd === 'cancel') { U.st = 'idle'; drawUpd(); } else updGo(d.upd === 'force'); }
     else if ('full' in d) { const st = document.getElementById('stage'); const v = document.getElementById('v'); if (inFull()) document.exitFullscreen(); else if (st.requestFullscreen) st.requestFullscreen().catch(() => {}); else if (v.webkitEnterFullscreen) v.webkitEnterFullscreen(); }
     else if ('ask' in d) { D.ask = { ask: d.ask, name: d.wname, url: d.wurl, ep: d.wep === '1' }; D.said = ''; drawAsk(); }   // the link itself still opens

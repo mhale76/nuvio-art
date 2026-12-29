@@ -33,6 +33,9 @@
                        another app in front) is stopped after this long, default 60
      TRACKS_FILE       where the notes on each channel's sound and subtitle tracks are
                        kept, default /data/tracks.json
+     ADDON_STREAM_HOST optional. Host name to put in the stream addresses the add-on hands out.
+                       Default: the name the request came in on (so Tailscale works too)
+     ADDON_NOW_SKIP    groups left out of the add-on's "On TV now" row, default Timeshift
      TMDB_KEY          optional. A TMDB API key (v3) or read access token (v4).
      STREAM_KEY        optional. A key for the Streaming Availability API (Movie of the Night).
                        Gives each service's own page for a title and for an episode. Empty: off.
@@ -51,6 +54,7 @@
      /hls/<session>/<client>/<file>     playlist and segments
      /api/search?q=                     programmes in the whole guide, by title
      /logo/<id>              channel logo, fetched once and cached
+     /addon/manifest.json    the add-on for Nuvio (Stremio-style): channels, and rows of what is on TV
      /api/programme?ch=<id>&s=<start>   one programme: guide data, other showings,
                              and TMDB details when a key is set and the title matches
      /api/season?id=<tmdb id>&n=<season>   episode list for a series
@@ -64,7 +68,7 @@ const os = require('os');
 const crypto = require('crypto');
 const { spawn, spawnSync } = require('child_process');
 
-const VERSION = '0.23.0';
+const VERSION = '0.24.0';
 const DISPATCHARR = (process.env.DISPATCHARR_URL || 'http://192.168.1.29:9191').replace(/\/$/, '');
 const PORT = parseInt(process.env.PORT || '8412', 10);
 const REFRESH_MS = parseInt(process.env.REFRESH_MINUTES || '30', 10) * 60000;
@@ -1543,6 +1547,196 @@ if (tv.on) setInterval(watchLog, 500).unref();
 
 // ---------- http ----------
 
+// ---------- the add-on ----------
+// Home TV's channels and "on TV" rows for Nuvio, or any app that takes Stremio-style add-ons.
+// Install address: http://<this server>/addon/manifest.json
+// A channel is type "channel", which Nuvio treats as live TV. Its stream is Dispatcharr's own address, so the
+// app's player gets picture and sound untouched: nothing here passes through this app's ffmpeg, and the
+// waiting and TVs-come-first rules of the web pages do not apply to it.
+const AD_PRE = 'hometv:';
+const AD_PAGE = 50;
+const AD_HOST = (process.env.ADDON_STREAM_HOST || '').trim();          // host name to put in stream addresses; default: the one the request came in on
+const AD_NOW_SKIP = new Set((process.env.ADDON_NOW_SKIP === undefined ? 'Timeshift' : process.env.ADDON_NOW_SKIP).split(',').map((x) => x.trim().toLowerCase()).filter(Boolean));
+const ad = { hits: 0, streams: 0, last: 0, lastStream: '', films: { at: 0, ttl: 0, body: [] }, shown: { at: 0, ttl: 0, body: [] } };
+const hhmm = (ms) => new Date(ms).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', hour12: false });
+const dayWord = (ms, now) => {
+  const d = Math.round((new Date(ms).setHours(0, 0, 0, 0) - new Date(now).setHours(0, 0, 0, 0)) / 86400000);
+  return d === 0 ? 'today' : d === 1 ? 'tomorrow' : d === -1 ? 'yesterday' : new Date(ms).toLocaleDateString('en-GB', { weekday: 'long' });
+};
+const adBase = (req) => 'http://' + (req.headers.host || 'localhost:' + PORT);
+const chLabel = (c) => (typeof c.num === 'number' ? c.num + ' ' : '') + c.name;
+// The address a player should use for a channel: Dispatcharr's, on the host name this request came in on,
+// so it also works over Tailscale, where the NAS answers on another address.
+function adStream(c, req) {
+  try {
+    const u = new URL(c.url, DISPATCHARR + '/'), d = new URL(DISPATCHARR);
+    const host = AD_HOST || String(req.headers.host || '').replace(/:\d+$/, '');
+    if (host && u.hostname === d.hostname) u.hostname = host;
+    return u.href;
+  } catch (e) { return ''; }
+}
+const adChannels = () => state.channels.filter((c) => !c.empty);
+function adGroups() {
+  const seen = new Map();
+  for (const c of adChannels()) if (c.group && !seen.has(slug(c.group))) seen.set(slug(c.group), c.group);
+  return seen;   // slug -> name, in line-up order
+}
+// One channel as a card. "now": titled by the programme, for a row of what is on. Otherwise titled by the channel.
+function adCard(c, now, req, style) {
+  const nn = nowNext(c, now), cur = nn.cur;
+  const logo = c.logo ? adBase(req) + '/logo/' + c.id : '';
+  const img = artFor(cur) || logo;
+  const title = cur ? cleanTitle(cur.t) : '';
+  const next = nn.next ? 'Next: ' + cleanTitle(nn.next.t) + ' at ' + hhmm(nn.next.s) + '.' : '';
+  const out = { id: AD_PRE + c.id, type: 'channel', posterShape: 'landscape', genres: c.group ? [c.group] : [] };
+  if (img) { out.poster = img; out.landscapePoster = img; out.background = img; }
+  if (style === 'now' && cur) {
+    out.name = title;
+    out.releaseInfo = c.name;
+    out.description = ['On ' + chLabel(c) + ' until ' + hhmm(cur.e) + '.', cur.d || '', next].filter(Boolean).join(' ');
+  } else {
+    out.name = chLabel(c);
+    if (logo) out.logo = logo;
+    out.releaseInfo = title;
+    out.description = [cur ? 'Now: ' + title + ', until ' + hhmm(cur.e) + '.' : 'Nothing listed in the guide.', next].filter(Boolean).join(' ');
+  }
+  return out;
+}
+function adMeta(c, now, req) {
+  const m = adCard(c, now, req, 'ch');
+  const list = progsFor(c).filter((x) => x.e > now).slice(0, 6);
+  m.name = c.name;
+  m.releaseInfo = 'Live';
+  m.description = list.length ? list.map((x, i) => (i === 0 && x.s <= now ? 'Now' : hhmm(x.s)) + '  ' + cleanTitle(x.t)).join('\n') : 'Nothing listed in the guide.';
+  return m;
+}
+// Films on in the next 30 hours that TMDB knows, by their IMDb id, so the app opens its own page for the film.
+async function adFilms(now) {
+  if (ad.films.at && now - ad.films.at < ad.films.ttl) return ad.films.body;
+  const cand = [], horizon = now + 30 * 3600000;
+  for (const c of state.channels) for (const p of progsFor(c)) {
+    if (p.e <= now || p.s > horizon) continue;
+    if (p.e - now >= 20 * 60000 && isFilm(p, c)) cand.push({ c, p });
+  }
+  const num = (c) => (typeof c.num === 'number' ? c.num : 1e9);
+  cand.sort((a, b) => (a.p.s <= now ? 0 : a.p.s) - (b.p.s <= now ? 0 : b.p.s) || num(a.c) - num(b.c));
+  const seen = new Set(), pick = [];
+  for (const x of cand) { const k = norm(x.p.t); if (seen.has(k)) continue; seen.add(k); pick.push(x); if (pick.length >= 60) break; }
+  let done = false;
+  await Promise.race([Promise.all(pick.map(async (x) => { try { x.t = await lookup(x.p, x.c); } catch (e) { x.t = null; } })).then(() => { done = true; }),
+    new Promise((r) => setTimeout(r, 6000))]);
+  const ids = new Set(), out = [];
+  for (const x of pick) {
+    const t = x.t;
+    if (!t || t.kind !== 'movie' || !t.imdb || ids.has(t.imdb)) continue;
+    ids.add(t.imdb);
+    const on = x.p.s <= now;
+    const m = { id: t.imdb, imdb_id: t.imdb, type: 'movie', name: t.title, posterShape: 'poster', genres: t.genres || [],
+      description: (on ? 'On now on ' + chLabel(x.c) + ' until ' + hhmm(x.p.e) : 'On ' + chLabel(x.c) + ' ' + dayWord(x.p.s, now) + ' at ' + hhmm(x.p.s)) + '. ' + (t.overview || '') };
+    if (t.poster) m.poster = TMDB_IMG + 'w500' + t.poster; else if (artFor(x.p)) m.poster = artFor(x.p);
+    if (t.backdrop) m.background = TMDB_IMG + 'w1280' + t.backdrop;
+    if (t.year) m.releaseInfo = String(t.year);
+    if (t.runtime) m.runtime = t.runtime + ' min';
+    out.push(m);
+    if (out.length >= 40) break;
+  }
+  ad.films = { at: now, ttl: done ? 300000 : 20000, body: out };   // lookups cut short: ask again soon, they will be in the cache by then
+  return out;
+}
+// Series shown in the evenings of the days kept, on a channel whose broadcaster has a catch-up app.
+async function adShown(now) {
+  if (!HISTORY_DAYS) return [];
+  if (ad.shown.at && now - ad.shown.at < ad.shown.ttl) return ad.shown.body;
+  const all = [], seen = new Set(), pick = [];
+  const num = (c) => (typeof c.num === 'number' ? c.num : 1e9);
+  for (const c of state.channels) {
+    const b = BROADCASTERS.find((x) => x[0].test(c.name));
+    if (!b) continue;
+    for (const p of progsFor(c)) {
+      if (p.e > now) break;
+      if (new Date(p.s).getHours() < 18 || p.e - p.s < 25 * 60000 || /\b(news|weather|newsnight)\b/i.test(p.t)) continue;
+      all.push({ c, p, svc: b[1] });
+    }
+  }
+  all.sort((a, b) => b.p.s - a.p.s || num(a.c) - num(b.c));
+  for (const x of all) { const k = norm(x.p.t); if (seen.has(k)) continue; seen.add(k); pick.push(x); if (pick.length >= 60) break; }
+  let done = false;
+  await Promise.race([Promise.all(pick.map(async (x) => { try { x.t = await lookup(x.p, x.c); } catch (e) { x.t = null; } })).then(() => { done = true; }),
+    new Promise((r) => setTimeout(r, 6000))]);
+  const ids = new Set(), out = [];
+  for (const x of pick) {
+    const t = x.t;
+    if (!t || t.kind !== 'tv' || !t.imdb || ids.has(t.imdb)) continue;
+    ids.add(t.imdb);
+    const m = { id: t.imdb, imdb_id: t.imdb, type: 'series', name: t.title, posterShape: 'poster', genres: t.genres || [],
+      description: 'Shown ' + dayWord(x.p.s, now) + ' at ' + hhmm(x.p.s) + ' on ' + chLabel(x.c) + '. Catch-up: ' + x.svc + '. ' + (t.overview || '') };
+    if (t.poster) m.poster = TMDB_IMG + 'w500' + t.poster;
+    if (t.backdrop) m.background = TMDB_IMG + 'w1280' + t.backdrop;
+    if (t.years || t.year) m.releaseInfo = String(t.years || t.year);
+    out.push(m);
+    if (out.length >= 40) break;
+  }
+  ad.shown = { at: now, ttl: done ? 600000 : 20000, body: out };
+  return out;
+}
+function adManifest(req) {
+  const cats = [{ type: 'channel', id: 'hometv-now', name: 'On TV now', extra: [{ name: 'skip' }], showInHome: true }];
+  if (TMDB_KEY) cats.push({ type: 'movie', id: 'hometv-films', name: 'Films on TV', extra: [{ name: 'skip' }], showInHome: true });
+  if (TMDB_KEY && HISTORY_DAYS) cats.push({ type: 'series', id: 'hometv-shown', name: 'Shown this week', extra: [{ name: 'skip' }], showInHome: true });
+  // one list per group, kept off the home screen: they are there to be put in a collection or opened from the add-on's own page
+  for (const [k, g] of adGroups()) cats.push({ type: 'channel', id: 'hometv-g-' + k, name: 'Live TV: ' + g, extra: [{ name: 'skip' }], showInHome: false });
+  cats.push({ type: 'channel', id: 'hometv-search', name: 'Live TV', extra: [{ name: 'search', isRequired: true }] });
+  return { id: 'uk.hometv.addon', version: VERSION, name: 'Home TV', description: 'Live channels and what is on TV, from Home TV on the NAS.',
+    types: ['channel', 'movie', 'series'], idPrefixes: [AD_PRE],
+    resources: ['catalog', { name: 'meta', types: ['channel'], idPrefixes: [AD_PRE] }, { name: 'stream', types: ['channel'], idPrefixes: [AD_PRE] }],
+    catalogs: cats, behaviorHints: { configurable: false, configurationRequired: false } };
+}
+async function adCatalog(type, id, extra, now, req) {
+  const skip = Math.max(0, parseInt(extra.get('skip'), 10) || 0);
+  if (type === 'movie' && id === 'hometv-films') return (await adFilms(now)).slice(skip, skip + AD_PAGE);
+  if (type === 'series' && id === 'hometv-shown') return (await adShown(now)).slice(skip, skip + AD_PAGE);
+  if (type !== 'channel') return [];
+  if (id === 'hometv-now') {
+    return adChannels().filter((c) => !AD_NOW_SKIP.has(c.group.toLowerCase()) && nowNext(c, now).cur)
+      .slice(skip, skip + AD_PAGE).map((c) => adCard(c, now, req, 'now'));
+  }
+  if (id === 'hometv-search') {
+    const q = norm(extra.get('search') || '');
+    if (q.length < 2) return [];
+    const byName = [], byProg = [];
+    for (const c of adChannels()) {
+      if (norm(c.name).includes(q) || String(c.num) === q) { byName.push(adCard(c, now, req, 'ch')); continue; }
+      const cur = nowNext(c, now).cur;
+      if (cur && norm(cur.t).includes(q)) byProg.push(adCard(c, now, req, 'now'));
+    }
+    return byName.concat(byProg).slice(skip, skip + 40);
+  }
+  const g = id.startsWith('hometv-g-') ? adGroups().get(id.slice(9)) : null;
+  if (!g) return [];
+  return adChannels().filter((c) => c.group === g).slice(skip, skip + AD_PAGE).map((c) => adCard(c, now, req, 'ch'));
+}
+async function adHandle(req, res, p, now) {
+  const out = (obj, age) => send(res, 200, JSON.stringify(obj), 'application/json', { 'Cache-Control': age ? 'max-age=' + age : 'no-store' });
+  ad.hits++; ad.last = now;
+  if (p === '/addon/manifest.json') return out(adManifest(req), 60);
+  let m = /^\/addon\/catalog\/([\w-]+)\/([\w-]+)(?:\/([^/]+))?\.json$/.exec(p);
+  if (m) return out({ metas: await adCatalog(m[1], m[2], new URLSearchParams(m[3] || ''), now, req), cacheMaxAge: 60 }, 60);
+  m = /^\/addon\/(meta|stream)\/([\w-]+)\/([^/]+)\.json$/.exec(p);
+  if (m) {
+    let id = '';
+    try { id = decodeURIComponent(m[3]); } catch (e) { /* not ours */ }
+    const c = m[2] === 'channel' && id.startsWith(AD_PRE) ? state.byId.get(id.slice(AD_PRE.length)) : null;
+    if (m[1] === 'meta') return c ? out({ meta: adMeta(c, now, req), cacheMaxAge: 60 }, 60) : out({ meta: null });
+    if (!c) return out({ streams: [] });
+    const cur = nowNext(c, now).cur, url = adStream(c, req);
+    ad.streams++; ad.lastStream = chLabel(c);
+    log('add-on: stream asked for', chLabel(c));
+    const line = chLabel(c) + '\n' + (cur ? cleanTitle(cur.t) + ', until ' + hhmm(cur.e) : 'Live');
+    return out({ streams: url ? [{ name: 'Home TV', title: line, description: line, url, behaviorHints: { notWebReady: true } }] : [] });
+  }
+  return send(res, 404, 'not found', 'text/plain');
+}
+
 const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8',
   '.css': 'text/css; charset=utf-8', '.json': 'application/json', '.svg': 'image/svg+xml',
   '.m3u8': 'application/vnd.apple.mpegurl', '.m4s': 'video/iso.segment', '.mp4': 'video/mp4',
@@ -1580,11 +1774,14 @@ async function handle(req, res) {
       service_links: !STREAM_KEY ? 'key not set' : saState.error || (saState.ok ? 'connected' : 'not used yet'), service_links_today: saState.used,
       tv_priority: !tv.on ? 'off: ' + tv.error : tv.error ? 'error: ' + tv.error : tv.cursor ? 'on' : 'starting',
       tv_given: tv.yields, tv_last: tv.last,
+      addon: { requests: ad.hits, streams_asked: ad.streams, last_request: ad.last || null, last_stream: ad.lastStream || null },
       channels_noted: tracks.size, with_subtitles: [...tracks.values()].filter((t) => t.subs.length).length,
       with_two_sound_tracks: [...tracks.values()].filter((t) => t.audio.length > 1).length });
   }
 
   if (p === '/api/tv/home') return json(res, 200, await tvHome(now));
+
+  if (p.startsWith('/addon/')) return adHandle(req, res, p, now);
 
   if (p === '/api/channels') {
     return json(res, 200, { now, channels: state.channels.map((c) => {

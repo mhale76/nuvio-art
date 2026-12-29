@@ -376,6 +376,23 @@ again. Anyone who can open Home TV can press it. Also: the notes on what each
 channel carries now include frame rate, bit depth and the kind of HDR, and on
 the TV page Up goes to the row above even when it has scrolled out of sight.
 
+Changed in 0.24.0: an add-on for Nuvio. `http://<the NAS>:8412/addon/manifest.json` is a
+Stremio-style add-on, read by Nuvio (TV and phone) and anything else that takes them.
+It offers: a row "On TV now" (one card per channel with something on, titled by the
+programme); "Films on TV" and "Shown this week" (films and series TMDB knows, by IMDb
+id, so a card opens the app's own page for the title); one list per channel group,
+kept off the home screen, for use in a collection; and search by channel name or by
+what is on. A channel is type `channel`, which Nuvio treats as live TV. Its stream is
+Dispatcharr's own address, on the host name the request came in on (so Tailscale
+works), so the app's player gets picture and sound untouched. Nothing passes through
+this app's ffmpeg, and the waiting and TVs-come-first rules of the web pages do not
+apply: a play through the add-on takes a Dispatcharr connection the same way
+TiviMate does. Empty event channels are left out. Settings has a card with the
+address and a Copy button, and `/health` counts what the add-on has been asked
+(`addon`). Settings: `ADDON_STREAM_HOST`, `ADDON_NOW_SKIP` (groups left out of
+"On TV now", default Timeshift). Read from Nuvio TV's source (commit 3fddb18 of
+29 Dec 2026), not yet tried in Nuvio itself.
+
 Not built yet: sound track choice, subtitles, reminders.
 
 ## Files
