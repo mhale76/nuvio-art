@@ -693,6 +693,14 @@ html.tvw.tvshort.tvfy .fyp .fyhero p { display: none; }
 html.tvw.tvshort.tvfy .fyp .fyhero .nht { font-size: 36px; line-height: 40px; }
 html.tvw.tvshort.tvfy main { scroll-padding-top: calc(var(--tvh, 540px) * 0.47 + 6px); }
 html.tvw .fychips ~ .nhtrack .nhcard { scroll-margin-top: 104px; }
+/* Rows that slide sideways clip whatever sticks out above and below them, the focus ring included: give them room for it
+   without moving anything (the padding added is taken back as margin). */
+html.tvw .chips, html.tvw .favs, html.tvw .cast { padding-top: 14px; padding-bottom: 14px; margin-top: -14px; margin-bottom: -10px; }
+html.tvw .subs { padding-top: 14px; padding-bottom: 14px; margin-top: -8px; margin-bottom: -10px; }
+html.tvw .gdays { padding-top: 14px; padding-bottom: 14px; margin-top: -6px; margin-bottom: -10px; }
+html.tvw .fychips { padding-top: 14px; padding-bottom: 14px; margin-top: -14px; margin-bottom: -4px; }
+html.tvw .pseen { padding-top: 14px; padding-bottom: 14px; margin-top: -14px; margin-bottom: 6px; }
+html.tvw .fychips .chip { scroll-margin: 56px 0 210px; }          /* on a service chip, its heading and its cards are in view too */
 html.tvw .fypin { display: none; }
 html.tvw.tvfy .fyp .fytop b { display: none; }                     /* the side menu already says where we are; the date and time stay */
 html.tvw.tvfy main { scroll-padding-top: calc(var(--tvh, 720px) * 0.5 + 6px); }

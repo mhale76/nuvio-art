@@ -774,6 +774,11 @@ picks the new one.
 focus landed on Home in the side menu and stayed there. A landing place chosen by default is
 now bettered once the page has drawn its main button, until the remote is first touched.
 
+0.36.2, TV mode only: a change of channel inside the player stops the old stream at once and
+holds the new one for 0.6 seconds, so a run of presses on the remote starts one stream, not
+one per channel passed. Rows that slide sideways no longer clip the focus ring, and on a
+service chip the row's heading and cards stay in view.
+
 
 Not built yet: sound track choice, subtitles, reminders.
 

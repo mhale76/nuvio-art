@@ -740,7 +740,7 @@ window.htvPic = function (u, logoId, esc) {
     if (p.hls) { try { p.hls.destroy(); } catch (e) { /* gone */ } }
     if (p.session) navigator.sendBeacon('/api/stop?s=' + p.session + '&c=' + cid);
   }
-  function stopPlay() { endSession(); clearTimeout(W.hide); clearTimeout(W.bannerT); setMode('off'); }
+  function stopPlay() { endSession(); clearTimeout(W.hide); clearTimeout(W.bannerT); clearTimeout(W.zapT); W.zapping = false; setMode('off'); }
   // full: the player page. mini: a small floating player on every other page. off: nothing playing.
   function setMode(mode) {
     const host = document.getElementById('player'), v = document.getElementById('v');
@@ -1418,7 +1418,17 @@ window.htvPic = function (u, logoId, esc) {
     else if (name === 'watch') {
       ensureStage(); setMode('full');
       view.innerHTML = '<div class="page winfo" id="info"></div>';
-      if (!S.play || S.play.id !== parts[1] || S.play.failed) tune(parts[1]); else { const c = byId(parts[1]); if (c) info(c); }
+      // On a TV, a change of channel inside the player waits a moment before it starts: a run of presses on the remote
+      // then starts one stream, not one per channel passed (each start takes a provider connection, and the TVs share two).
+      if (TVW && (W.zapping || (S.play && S.play.id !== parts[1] && !S.play.failed))) {
+        const id = parts[1], c = byId(id), over = document.getElementById('over');
+        endSession(); W.zapping = true;                    // the channel being left is stopped at once
+        if (c && over) { over.hidden = false; over.textContent = (c.num == null ? '' : c.num + ' ') + c.name; }
+        if (c) info(c);
+        clearTimeout(W.zapT);
+        W.zapT = setTimeout(() => { W.zapping = false; if (location.hash === '#/watch/' + id && W.mode === 'full') tune(id); }, 600);
+      }
+      else if (!S.play || S.play.id !== parts[1] || S.play.failed) tune(parts[1]); else { const c = byId(parts[1]); if (c) info(c); }
     }
     else if (name === 'prog') prog(parts[1], parseInt(parts[2], 10));
     else if (name === 'settings') settings();
