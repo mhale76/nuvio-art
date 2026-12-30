@@ -564,6 +564,11 @@ and `DISPATCHARR_PASS`.
 - `/health`: `tv_watch` (how many devices are on now) and `viewing_log.from_tvs`.
 - It cannot tell a TV that is on from a TiviMate left running with the screen off.
 
+Added in 0.30.1: `/api/mdb/probe?path=/lists/...` shows the outline of what MDBList's API
+answers for a list path (to learn the API before building on it). GET only, list paths
+only (`/lists`, `/franchises`, `/justwatch`, `/catalog`), only with Home TV's own header,
+and the key is never in the answer.
+
 Not built yet: sound track choice, subtitles, reminders.
 
 ## Files

@@ -78,7 +78,7 @@ const os = require('os');
 const crypto = require('crypto');
 const { spawn, spawnSync } = require('child_process');
 
-const VERSION = '0.30.0';
+const VERSION = '0.30.1';
 const DISPATCHARR = (process.env.DISPATCHARR_URL || 'http://192.168.1.29:9191').replace(/\/$/, '');
 const PORT = parseInt(process.env.PORT || '8412', 10);
 const REFRESH_MS = parseInt(process.env.REFRESH_MINUTES || '30', 10) * 60000;
@@ -2600,6 +2600,32 @@ async function handle(req, res) {
     try { b = JSON.parse(raw); } catch (e) { return json(res, 400, { error: 'bad request' }); }
     logTap(b.k, b.t, b.why, now);
     return json(res, 200, { ok: true });
+  }
+  // A read-only look at what MDBList's API answers for its lists: used to learn the API, never to change anything.
+  // Only list paths, only GET, only from Home TV's own pages (the header), and the answer is cut down to its outline.
+  if (p === '/api/mdb/probe') {
+    if (req.headers['x-home-tv'] !== 'probe') return json(res, 403, { error: 'not from Home TV' });
+    if (!MDB_KEY) return json(res, 400, { error: 'key not set' });
+    const pp = url.searchParams.get('path') || '';
+    if (!/^\/(lists|franchises|franchise|justwatch|catalog)(\/[\w.@~-]+){0,5}\/?$/.test(pp) || /(^|\/)\.+(\/|$)/.test(pp)) return json(res, 400, { error: 'path not allowed' });
+    const u = new URL(MDB + pp);
+    for (const [k, v] of new URLSearchParams(url.searchParams.get('q') || '')) if (k.toLowerCase() !== 'apikey') u.searchParams.set(k, v);
+    u.searchParams.set('apikey', MDB_KEY);
+    let r, text = '';
+    try { r = await fetch(u, { headers: { Accept: 'application/json', 'User-Agent': UA }, signal: AbortSignal.timeout(15000) }); text = await r.text(); }
+    catch (e) { return json(res, 200, { status: 0, error: e.message }); }
+    let body = null;
+    try { body = JSON.parse(text); } catch (e) { /* not JSON */ }
+    const depth = Math.min(4, +url.searchParams.get('depth') || 3), take = Math.min(60, +url.searchParams.get('take') || 3);
+    const outline = (v, d) => {
+      if (v === null || typeof v !== 'object') return typeof v === 'string' ? v.slice(0, 70) : v;
+      if (Array.isArray(v)) return { _list: v.length, first: d > 0 ? v.slice(0, take).map((x) => outline(x, d - 1)) : undefined };
+      if (d <= 0) return '{' + Object.keys(v).length + ' keys}';
+      const o = {};
+      for (const [k, x] of Object.entries(v).slice(0, 40)) o[k] = outline(x, d - 1);
+      return o;
+    };
+    return json(res, 200, { status: r.status, bytes: text.length, body: body === null ? text.slice(0, 200) : outline(body, depth) });
   }
   if (p === '/api/fy/debug') {
     if (fyNow !== now) fy.at = 0;
