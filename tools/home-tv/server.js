@@ -78,7 +78,7 @@ const os = require('os');
 const crypto = require('crypto');
 const { spawn, spawnSync } = require('child_process');
 
-const VERSION = '0.28.2';
+const VERSION = '0.28.3';
 const DISPATCHARR = (process.env.DISPATCHARR_URL || 'http://192.168.1.29:9191').replace(/\/$/, '');
 const PORT = parseInt(process.env.PORT || '8412', 10);
 const REFRESH_MS = parseInt(process.env.REFRESH_MINUTES || '30', 10) * 60000;
@@ -1863,6 +1863,11 @@ async function mineFor(mt, t, now) {
   return { at: sh ? sh.last : 0, episodes: sh ? Object.keys(sh.eps || {}).length : 0, seen: sh ? Object.keys(sh.eps || {}) : [], next, pct: pb ? pb.pct : 0 };
 }
 // Everything the hero shows for one title, by TMDB or IMDb id: details, a trailer, where else it is, what has been seen.
+// A paid tier of a service already listed ("ITVX Premium" beside "ITVX") is the same place to go: keep one.
+function foldTiers(list) {
+  const base = (n) => String(n).replace(/\s+premium$/i, ''), have = new Set(list.map((x) => String(x.name).toLowerCase()));
+  return list.filter((x) => base(x.name) === x.name || !have.has(base(x.name).toLowerCase()));
+}
 async function titleById(kind, tmdb, imdb, now) {
   const mt = kind === 'tv' ? 'tv' : 'movie';
   const id = Number(tmdb) || (await tmdbIdFor(mt, { imdb: /^tt\d+$/.test(imdb || '') ? imdb : '', tmdb: 0 }));
@@ -1881,7 +1886,7 @@ async function titleById(kind, tmdb, imdb, now) {
   const out = { kind: mt, tmdb: t.id, imdb: t.imdb, title: t.title, year: t.year, years: t.years || '', runtime: t.runtime || 0, seasons: (t.seasons || []).length,
     genres: t.genres, rating: t.rating, cert: t.cert, overview: t.overview, backdrop: t.backdrop, poster: t.poster, by: t.by,
     nuvio: nuvioLink(mt, m), trailer, mine: await mineFor(mt, t, now), cast: (t.cast || []).slice(0, 10), seasonList: t.seasons || [],
-    watch: t.watch ? { link: t.watch.link || '', list: (t.watch.list || []).map((x) => ({ name: x.name, kind: x.kind, logo: x.logo || '',
+    watch: t.watch ? { link: t.watch.link || '', list: foldTiers(t.watch.list || []).map((x) => ({ name: x.name, kind: x.kind, logo: x.logo || '',
       go: '/go?kind=' + mt + '&tmdb=' + t.id + '&svc=' + encodeURIComponent(x.name) })) } : null,
     tv: await onTvFor(m, mt, now), seen: null };
   if (mt === 'movie' && film) out.seen = { at: film.at };

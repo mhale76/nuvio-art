@@ -284,12 +284,14 @@ window.htvPic = function (u, logoId, esc) {
   // nav: the For you hero, with its heading, arrows and dots. Without it: one title's own page, with a Back button.
   function fyHeroBody(o, nav) {
     const m = fyHero(o), n = F.picks.length, at = F.picks.indexOf(F.sel);
-    const date = new Date(S.now).toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long' });
+    const wide = window.innerWidth >= 600;
+    const date = new Date(S.now).toLocaleDateString('en-GB', { weekday: wide ? 'long' : 'short', day: 'numeric', month: wide ? 'long' : 'short' });
     const page = nav && o.x && o.x.tmdb ? '#/title/' + o.x.kind + '/' + o.x.tmdb : '';
     return (m.img ? '<img class="nhspotart" src="' + esc(m.img) + '" alt="" onerror="this.remove()">' : '') + '<div class="nhshade"></div>' +
       (nav ? '<div class="fytop"><span>' + esc(date) + ', ' + hm(S.now) + '</span><b>For you</b></div>'
         : '<button class="fyarr fyback" data-fyback aria-label="Back">' + fyIcon.prev + '</button>') +
       '<div class="fyctl">' + (m.trailer ? '<a class="fyarr fytr" href="' + esc(m.trailer) + '" target="_blank" rel="noopener" aria-label="Play trailer" title="Trailer">' + fyIcon.film + '</a>' : '') +
+      (page ? '<a class="fyarr fyinfo" href="' + page + '" aria-label="Full details" title="Full details">' + fyIcon.info + '</a>' : '') +
       (nav && n > 1 ? '<button class="fyarr fyprev" data-fystep="-1" aria-label="Previous pick">' + fyIcon.prev + '</button><button class="fyarr fynext" data-fystep="1" aria-label="Next pick">' + fyIcon.next + '</button>' : '') + '</div>' +
       '<div class="nhspottext"><div class="nhchips"><span class="fyreason">' + esc(m.reason) + '</span><span>' + esc(m.where) + '</span></div>' +
       '<h2 class="nht">' + (page ? '<a href="' + page + '">' + esc(m.title) + '</a>' : esc(m.title)) + '</h2>' + (m.meta ? '<div class="nhmeta">' + esc(m.meta) + '</div>' : '') + (m.desc ? '<p>' + esc(m.desc) + '</p>' : '') +

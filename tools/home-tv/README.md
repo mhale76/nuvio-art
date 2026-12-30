@@ -490,6 +490,12 @@ button. For you and the title page are unchanged (Nuvio first), but a channel th
 now gets its red ring back, drawn over the logo this time (0.28.1 drew it under), and a
 LIVE tag on the button's bottom edge.
 
+Fixed in 0.28.3: a title's round service buttons showed a service twice when TMDB lists
+its paid tier as well ("ITVX" and "ITVX Premium"); the title routes now fold tiers the
+way the programme page always did. The For you hero has an info icon beside the arrows
+that opens the title's full page (the title itself was the only way in), and on a phone
+the date above "For you" is shortened so four icons fit.
+
 Not built yet: sound track choice, subtitles, reminders.
 
 ## Files
