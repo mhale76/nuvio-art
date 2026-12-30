@@ -674,6 +674,20 @@ shows, news and appearances as themselves are left out; from the crew list only
 directing and writing count. Kept a week. Title answers are re-read once (cache key
 `w4`) so that cast lists carry the person ids.
 
+0.33.1, from the first real use (Omar Sy's page marked Inferno "On TV"; the showing was a
+1953 film of the same name):
+
+- **A film of the same name from another time is a different film.** The guide's year is
+  now also read from a description that starts with it ("1953. Drama. ...") or has it in
+  brackets near the start. With a year, a TMDB film more than three years away is never
+  chosen; a film-length programme with a year is searched as a film of that year first.
+  Kept matches are asked again (cache key `find3`).
+- **"On TV" marks are checked.** On the cast member page and in the any-title search they
+  went by title alone; each showing is now checked against TMDB, as title pages do.
+- **Cast member page:** a lead role counts for much more than a small part in a big film,
+  and a series counts by how many episodes they are in. On All, what you have seen is a
+  strip of posters at the top and the list below is the rest.
+
 Not built yet: sound track choice, subtitles, reminders.
 
 ## Files

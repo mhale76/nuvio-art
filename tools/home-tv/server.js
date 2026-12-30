@@ -78,7 +78,7 @@ const os = require('os');
 const crypto = require('crypto');
 const { spawn, spawnSync } = require('child_process');
 
-const VERSION = '0.33.0';
+const VERSION = '0.33.1';
 const DISPATCHARR = (process.env.DISPATCHARR_URL || 'http://192.168.1.29:9191').replace(/\/$/, '');
 const PORT = parseInt(process.env.PORT || '8412', 10);
 const REFRESH_MS = parseInt(process.env.REFRESH_MINUTES || '30', 10) * 60000;
@@ -418,6 +418,11 @@ async function cached(key, make, ttl) {
 }
 const yearOf = (d) => (d ? String(d).slice(0, 4) : '');
 
+// Some guides give a film's year only in its description ("1953. Drama. Director: ..."), or as "(1953)" near its start.
+function descYear(d) {
+  const s = String(d || '').slice(0, 80), m = /^\s*\(?((?:19|20)\d\d)\)?\s*[.,:;-]\s/.exec(s) || /\(((?:19|20)\d\d)\)/.exec(s);
+  return m && +m[1] <= new Date().getFullYear() + 1 ? m[1] : '';
+}
 function pickResult(results, title, kind, year, mins) {
   const want = norm(title);
   const ok = (results || []).filter((r) => {
@@ -429,6 +434,11 @@ function pickResult(results, title, kind, year, mins) {
   if (year) {
     const y = ok.find((r) => r.mt === 'movie' && Math.abs(+yearOf(r.release_date) - +year) <= 1);
     if (y) return y;
+    // a film of the same name from another time is a different film (Inferno, 1953, is not Inferno, 2016)
+    const near = ok.filter((r) => !(r.mt === 'movie' && r.release_date && Math.abs(+yearOf(r.release_date) - +year) > 3));
+    if (!near.length) return null;
+    if (!kind) { const pr = near.find((r) => r.mt === (mins >= 70 ? 'movie' : 'tv')); if (pr) return pr; }
+    return near[0];
   }
   if (!kind) {
     const prefer = mins >= 70 ? 'movie' : 'tv';
@@ -1204,18 +1214,25 @@ async function lookup(p, ch) {
   if (!TMDB_KEY) return null;
   const title = cleanTitle(p.t), kind = guessKind(p, ch), mins = (p.e - p.s) / 60000;
   if (norm(title).length < 2) return null;
-  const key = 'find2|' + (kind || 'any') + '|' + norm(title) + '|' + (kind === 'tv' ? '' : p.y || '');   // "find2": misses kept before the near-title rule are asked again
+  const yr = kind === 'tv' ? '' : p.y || descYear(p.d);
+  const key = 'find3|' + (kind || 'any') + '|' + norm(title) + '|' + yr;   // "find3": answers kept before the year rule could be a film of the same name from another time
   const found = await cached(key, async () => {
     const q = encodeURIComponent(title);
-    let res;
-    if (kind === 'movie') res = await tmdbGet('/search/movie?language=en-GB&query=' + q + (p.y ? '&year=' + p.y : ''));
+    let res, hit = null;
+    if (!kind && yr && mins >= 70) {            // film length and a year: ask for the film of that year first
+      const byYear = await tmdbGet('/search/movie?language=en-GB&query=' + q + '&year=' + yr);
+      if (byYear === undefined) return undefined;
+      hit = pickResult(byYear && byYear.results, title, 'movie', yr, mins);
+      if (hit) return { mt: hit.mt, id: hit.id };
+    }
+    if (kind === 'movie') res = await tmdbGet('/search/movie?language=en-GB&query=' + q + (yr ? '&year=' + yr : ''));
     else if (kind === 'tv') res = await tmdbGet('/search/tv?language=en-GB&query=' + q);
     else res = await tmdbGet('/search/multi?language=en-GB&query=' + q);
     if (res === undefined) return undefined;
-    let hit = pickResult(res && res.results, title, kind, p.y, mins);
-    if (!hit && kind === 'movie' && p.y) {      // guide year can be wrong: try without it
+    hit = pickResult(res && res.results, title, kind, yr, mins);
+    if (!hit && kind === 'movie' && yr) {      // guide year can be a little out: try without it, but not a film from another time
       const again = await tmdbGet('/search/movie?language=en-GB&query=' + q);
-      hit = pickResult(again && again.results, title, kind, '', mins);
+      hit = pickResult(((again && again.results) || []).filter((r) => !r.release_date || Math.abs(+yearOf(r.release_date) - +yr) <= 3), title, kind, '', mins);
     }
     return hit ? { mt: hit.mt, id: hit.id } : null;
   });
@@ -3044,6 +3061,13 @@ async function handle(req, res) {
     res.writeHead(302, { Location: to, 'Cache-Control': 'no-store' });
     return res.end();
   }
+  // "On TV" for a list of titles: each showing is checked against TMDB (a film of the same name is not it). Capped in time;
+  // a title not checked in time gets no mark.
+  const tvMarks = async (list) => {
+    const out = new Map(), todo = list.filter((x) => showingsFor(x.title, x.kind, now).length);
+    await Promise.race([pool(todo, 6, async (x) => { try { const tv = await onTvFor(x, x.kind, now); if (tv) out.set(x.kind + '|' + x.tmdb, tv); } catch (e) { /* no mark */ } }), new Promise((r) => setTimeout(r, 6000))]);
+    return out;
+  };
   if (p === '/api/find') {
     // Any film or series, on TV or not, from TMDB. The guide search stays at /api/search.
     const raw = String(url.searchParams.get('q') || '').trim().slice(0, 80), q = norm(raw);
@@ -3055,17 +3079,15 @@ async function handle(req, res) {
         year: Number(yearOf(x.release_date || x.first_air_date)) || 0, poster: x.poster_path || '', desc: String(x.overview || ''), rating: x.vote_count > 20 ? Math.round(x.vote_average * 10) / 10 : 0, votes: x.vote_count || 0 }));
     }, 86400000);
     const seenF = new Set(me.films.map((x) => x.tmdb).filter(Boolean)), seenS = new Set(me.shows.map((x) => x.tmdb).filter(Boolean)), wl = new Set(me.watchlist.map((x) => x.kind + '|' + x.tmdb));
-    return json(res, 200, { now, img: TMDB_IMG, list: (found || []).map((x) => {
-      const on = showingsFor(x.title, x.kind, now)[0];
-      return Object.assign({}, x, { seen: (x.kind === 'tv' ? seenS : seenF).has(x.tmdb), listed: wl.has(x.kind + '|' + x.tmdb),
-        tv: on ? { ch: on.c.id, num: on.c.num, name: on.c.name, s: on.p.s, on: on.p.s <= now, loop: isLoop(on.c) } : null });
-    }) });
+    const marks = await tvMarks(found || []);
+    return json(res, 200, { now, img: TMDB_IMG, list: (found || []).map((x) => Object.assign({}, x, { seen: (x.kind === 'tv' ? seenS : seenF).has(x.tmdb), listed: wl.has(x.kind + '|' + x.tmdb),
+      tv: marks.get(x.kind + '|' + x.tmdb) || null })) });
   }
   if (p === '/api/person') {
     // One cast member: what they have been in, best known first, marked with what he has seen, listed, or can see on TV.
     const id = Number(url.searchParams.get('id')) || 0;
     if (!TMDB_KEY || !id) return json(res, 404, { error: 'not found' });
-    const d = await cached('person|' + id, async () => {
+    const d = await cached('person2|' + id, async () => {
       const r = await tmdbGet('/person/' + id + '?language=en-GB&append_to_response=combined_credits');
       if (!r) return r;
       const acting = !/direct|writ|creat|produc/i.test(r.known_for_department || ''), cc = r.combined_credits || {}, by = new Map();
@@ -3073,23 +3095,21 @@ async function handle(req, res) {
         if ((x.media_type !== 'movie' && x.media_type !== 'tv') || !(x.title || x.name)) return;
         if (x.media_type === 'tv' && ((x.genre_ids || []).some((g) => g === 10767 || g === 10763) || /^(self|himself|herself|themselves|host)\b/i.test(role || ''))) return;   // chat shows, news, appearing as themselves
         const k = x.media_type + '|' + x.id, votes = x.vote_count || 0;
-        const score = Math.log10(1 + votes) * w * (x.media_type === 'tv' ? Math.min(1.2, 0.6 + (x.episode_count || 1) / 20) : 1);
+        const score = Math.log10(1 + votes) * w * (x.media_type === 'tv' ? Math.min(1.6, 0.5 + (x.episode_count || 1) / 15) : 1);   // a series counts by how much of it they are in
         const o = by.get(k);
         if (!o || score > o.score) by.set(k, { kind: x.media_type, tmdb: x.id, title: String(x.title || x.name), year: Number(yearOf(x.release_date || x.first_air_date)) || 0, poster: x.poster_path || '',
           role: String(role || '').slice(0, 60), rating: votes > 20 ? Math.round(x.vote_average * 10) / 10 : 0, votes, eps: x.episode_count || 0, score });
       };
-      for (const x of cc.cast || []) add(x, x.character, x.media_type === 'movie' ? (x.order == null ? 1 : x.order < 3 ? 1.3 : x.order < 8 ? 1 : 0.7) : 1);
+      for (const x of cc.cast || []) add(x, x.character, x.media_type === 'movie' ? (x.order == null ? 0.8 : x.order < 2 ? 1.6 : x.order < 4 ? 1.2 : x.order < 8 ? 0.8 : 0.5) : 1);   // a lead counts for much more than a small part in a big film
       for (const x of cc.crew || []) if (/^(Director|Screenplay|Writer|Creator|Novel|Story)$/.test(x.job || '')) add(x, x.job, acting ? 0.6 : 1.3);
       return { id: r.id, name: String(r.name || ''), photo: r.profile_path || '', known: String(r.known_for_department || ''), born: r.birthday || '', died: r.deathday || '', place: String(r.place_of_birth || ''),
         bio: String(r.biography || '').slice(0, 600), list: [...by.values()].sort((a, b) => b.score - a.score).slice(0, 80).map((x) => { delete x.score; return x; }) };
     }, 7 * 86400000);
     if (!d) return json(res, d === null ? 404 : 502, { error: d === null ? 'not found' : 'TMDB could not be reached' });
     const seenF = new Set(me.films.map((x) => x.tmdb).filter(Boolean)), seenS = new Set(me.shows.map((x) => x.tmdb).filter(Boolean)), wl = new Set(me.watchlist.map((x) => x.kind + '|' + x.tmdb));
-    return json(res, 200, Object.assign({ now, img: TMDB_IMG }, d, { list: d.list.map((x) => {
-      const on = showingsFor(x.title, x.kind, now)[0];
-      return Object.assign({}, x, { seen: (x.kind === 'tv' ? seenS : seenF).has(x.tmdb), listed: wl.has(x.kind + '|' + x.tmdb),
-        tv: on ? { ch: on.c.id, num: on.c.num, name: on.c.name, s: on.p.s, on: on.p.s <= now, loop: isLoop(on.c) } : null });
-    }) }));
+    const marks = await tvMarks(d.list);
+    return json(res, 200, Object.assign({ now, img: TMDB_IMG }, d, { list: d.list.map((x) => Object.assign({}, x, { seen: (x.kind === 'tv' ? seenS : seenF).has(x.tmdb), listed: wl.has(x.kind + '|' + x.tmdb),
+      tv: marks.get(x.kind + '|' + x.tmdb) || null })) }));
   }
   if (p === '/api/title') {
     const kind = url.searchParams.get('kind') === 'tv' ? 'tv' : 'movie';

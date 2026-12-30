@@ -338,10 +338,15 @@ window.htvPic = function (u, logoId, esc) {
       const tabs = [['all', 'All', all.length], ['new', 'Not seen', all.length - seen], ['seen', 'Seen', seen], ['movie', 'Films', all.filter((x) => x.kind === 'movie').length], ['tv', 'Series', all.filter((x) => x.kind === 'tv').length],
         ['ontv', 'On TV', all.filter((x) => x.tv).length]].filter((t) => t[0] === 'all' || t[2]);
       const pick = tabs.some((t) => t[0] === P1.f) ? P1.f : 'all';
-      const list = all.filter((x) => pick === 'all' || (pick === 'new' ? !x.seen : pick === 'seen' ? x.seen : pick === 'ontv' ? !!x.tv : x.kind === pick));
+      // On All, what he has seen is a short strip at the top and the list below is the rest.
+      const strip = pick === 'all' ? all.filter((x) => x.seen) : [];
+      const list = all.filter((x) => (pick === 'all' ? !x.seen || !strip.length : pick === 'new' ? !x.seen : pick === 'seen' ? x.seen : pick === 'ontv' ? !!x.tv : x.kind === pick));
       view.innerHTML = '<div class="page pers">' + back + '<div class="phead">' + (j.photo ? '<img src="' + esc(j.img + 'w185' + j.photo) + '" alt="">' : '<span class="ini" aria-hidden="true">' + esc(ini) + '</span>') +
         '<div><h1>' + esc(j.name) + '</h1><div class="mu">' + esc([j.known === 'Acting' ? 'Actor' : j.known, age, seen ? 'you have seen ' + seen + ' of ' + all.length : ''].filter(Boolean).join(' \u00b7 ')) + '</div></div></div>' +
         '<div class="chips ptabs">' + tabs.map((t) => '<button class="chip' + (t[0] === pick ? ' on' : '') + '" data-pf="' + t[0] + '">' + t[1] + ' ' + t[2] + '</button>').join('') + '</div>' +
+        (strip.length ? '<h2 class="dh pseenh">You\u2019ve seen</h2><div class="pseen">' + strip.map((x) => '<a class="pcard" href="#/title/' + x.kind + '/' + x.tmdb + '">' +
+          (x.poster ? '<img src="' + esc(j.img + 'w185' + x.poster) + '" alt="" loading="lazy">' : '<span class="pno" aria-hidden="true"></span>') + '<b>' + esc(x.title) + '</b><span>' + esc(x.role ? 'as ' + x.role : (x.kind === 'tv' ? 'Series' : 'Film')) + '</span></a>').join('') +
+          '</div><h2 class="dh pseenh">Not seen</h2>' : '') +
         '<div class="shows hits">' + list.map((x) => '<a class="showrow prow" href="#/title/' + x.kind + '/' + x.tmdb + '">' +
           (x.poster ? '<img src="' + esc(j.img + 'w92' + x.poster) + '" alt="" loading="lazy">' : '<span class="pno" aria-hidden="true"></span>') +
           '<span class="mid"><b>' + esc(x.title) + '</b><span>' + esc([x.kind === 'tv' ? 'Series' : 'Film', x.year || '', x.rating ? 'rated ' + x.rating : '', x.kind === 'tv' && x.eps ? x.eps + ' episodes' : ''].filter(Boolean).join(' \u00b7 ')) + '</span>' +
