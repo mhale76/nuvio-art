@@ -496,6 +496,46 @@ way the programme page always did. The For you hero has an info icon beside the 
 that opens the title's full page (the title itself was the only way in), and on a phone
 the date above "For you" is shortened so four icons fit.
 
+New in 0.29.0: the For you hero follows the time of day, and a viewing log is started
+(Mark, 30 Dec: "more clever, so it changes through out the day, and learns").
+
+- **Slots.** Part of the day (morning 05 to 11, daytime 11 to 17, evening 17 to 22, late
+  22 to 05, the small hours belonging to the evening before) by weekday, weekend or
+  holiday. Holiday is a UK bank holiday (read once a day from gov.uk's public list,
+  `BANK_URL`; empty turns that off), Christmas week (24 Dec to 1 Jan), or the per-device
+  switch in Settings > Your viewing ("Today counts as: Auto / Holiday", sent as `?hol=1`).
+- **Candidates**, each scored for the slot: carry on, next episode, next film, a
+  watchlist title on TV, new on a service (as before), plus what is on TV now or within
+  the hour: a regular live programme (`live`), a main channel's well-rated or followed
+  programme (`poplive`), a film TMDB knows (`filmtv`), and live sport (`sport`).
+- **Score** = a starting weight for the kind in this part of the day (`PRIOR`, from what
+  Mark said he watches when) x what the history says. For a title: how much more than
+  usual it is watched in this slot (0.3 to 2.5; 1 when there is too little to tell). For
+  on-demand kinds as a whole: how much on-demand viewing happens in this part of the day.
+  History is MDBList's watch times plus the viewing log, each halving in weight every
+  180 days. Watch times shared by three or more entries, or with no time of day, were
+  marked in bulk and are left out.
+- **Starting habits** until the log has evidence: `FY_SEEDS`, default
+  `morning:Good Morning Britain|Everybody Loves Raymond`.
+- **Live sport** is a programme on a sports channel whose title starts "Live" (Sky's own
+  convention), an hour or longer, not a studio show ("Live: Sky Sports ..."). It counts
+  as big when the same event is on two or more channels, on Sky Sports Main Event, or on
+  channels 101 to 105. `FY_SPORT` (comma-separated words: sports, competitions, teams)
+  favours matches. The event channels (1000 to 1999) are not used: their names carry a
+  fixture and a time but no date.
+- **Not teaching itself.** At most two picks of a kind, six scored picks, and a seventh,
+  "Something different", chosen per slot from unseen titles further down the service rows
+  and the watchlist. A press on a hero button is logged, and a watch that follows one
+  counts half when habits are worked out. Near-ties take turns from day to day.
+- **A live pick** (on now, or within two hours) has Watch live as the hero's main button
+  and Nuvio as the labelled second, as on the programme page.
+- **Viewing log**, `VIEW_FILE` (default `/data/viewing.json`): programmes watched through
+  Home TV for five minutes or more (channel, programme, minutes, whether the hero
+  suggested it) and hero button presses. TVs watching through TiviMate are not in it yet:
+  that needs the Dispatcharr sign-in settings.
+- `/api/fy/debug` shows the slot, the habit figures and the scored candidates. `/health`
+  has `viewing_log`. `FY_ORDER=fixed` puts the hero back to its old set order.
+
 Not built yet: sound track choice, subtitles, reminders.
 
 ## Files

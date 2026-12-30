@@ -78,7 +78,7 @@ const os = require('os');
 const crypto = require('crypto');
 const { spawn, spawnSync } = require('child_process');
 
-const VERSION = '0.28.3';
+const VERSION = '0.29.0';
 const DISPATCHARR = (process.env.DISPATCHARR_URL || 'http://192.168.1.29:9191').replace(/\/$/, '');
 const PORT = parseInt(process.env.PORT || '8412', 10);
 const REFRESH_MS = parseInt(process.env.REFRESH_MINUTES || '30', 10) * 60000;
@@ -1298,6 +1298,7 @@ let letGoAt = 0;
 const SOON_MS = 9000, AGAIN_MS = 2000;
 function endSession(sess, why) {
   if (sess.rq && why !== 'no free connection') letGoAt = Date.now();
+  if (why !== 'no free connection') try { logPlay(sess, Date.now()); } catch (e) { log('viewing log:', e.message); }
   if (sessions.get(sess.ch) === sess) sessions.delete(sess.ch);
   for (const c of sess.viewers.keys()) ended.set(c, { why, at: Date.now(), ch: sess.ch });
   sess.viewers.clear();
@@ -1940,8 +1941,195 @@ async function nextFilms(now) {
   }
   return out.sort((p, q) => q.last - p.last).slice(0, 12);
 }
-async function forYou(now) {
-  if (fy.body && now - fy.at < 60000) return fy.body;
+
+// ---------------------------------------------------------------------------------------------
+// What is watched when. A viewing log on the NAS, and hero picks that follow the time of day:
+// each candidate is scored for the slot it is being offered in (part of the day, and weekday,
+// weekend or holiday), from starting weights and from what the history says about that slot.
+// ---------------------------------------------------------------------------------------------
+const VIEW_FILE = process.env.VIEW_FILE || '/data/viewing.json';
+const BANK_URL = process.env.BANK_URL === undefined ? 'https://www.gov.uk/bank-holidays.json' : process.env.BANK_URL;
+const FY_SPORT = (process.env.FY_SPORT || '').split(',').map((s) => norm(s)).filter(Boolean);   // sports, competitions or teams to favour
+// Starting habits, in the viewer's own words (30 Dec 2026), used until the log has evidence: "part:Title|Title;part:Title".
+const FY_SEEDS = (() => {
+  const out = {}, src = process.env.FY_SEEDS === undefined ? 'morning:Good Morning Britain|Everybody Loves Raymond' : process.env.FY_SEEDS;
+  for (const seg of src.split(';')) { const i = seg.indexOf(':'); if (i > 0) out[seg.slice(0, i).trim()] = seg.slice(i + 1).split('|').map((t) => norm(t)).filter(Boolean); }
+  return out;
+})();
+const FY_ORDER = process.env.FY_ORDER === 'fixed' ? 'fixed' : 'slots';   // 'fixed' puts the hero back to its set order
+const VIEW_MIN_MS = +process.env.VIEW_MIN_MS || 5 * 60000;   // a play shorter than this is not logged
+const view = { plays: [], taps: [], dirty: false };
+try { const j = JSON.parse(fs.readFileSync(VIEW_FILE, 'utf8')); if (j && Array.isArray(j.plays)) { view.plays = j.plays; view.taps = Array.isArray(j.taps) ? j.taps : []; } } catch (e) { /* none yet */ }
+function saveView() {
+  if (!view.dirty) return;
+  view.dirty = false;
+  try { fs.writeFileSync(VIEW_FILE + '.tmp', JSON.stringify({ v: 1, plays: view.plays, taps: view.taps })); fs.renameSync(VIEW_FILE + '.tmp', VIEW_FILE); } catch (e) { log('viewing log not saved:', e.code || e.message); }
+}
+setInterval(saveView, 30000).unref();
+// A hero button was pressed: kept so that a watch the hero itself suggested counts for less (it must not teach itself).
+function logTap(k, t, why, now) {
+  view.taps.push({ at: now, k: String(k || '').slice(0, 80), t: String(t || '').slice(0, 120), why: String(why || '').slice(0, 20) });
+  if (view.taps.length > 3000) view.taps.splice(0, view.taps.length - 3000);
+  view.dirty = true;
+}
+const tapNear = (test, at, before) => view.taps.some((x) => x.at <= at + 60000 && at - x.at < before && test(x));
+// A stream played through Home TV has ended: one line per programme watched for five minutes or more.
+function logPlay(sess, end) {
+  const c = state.byId.get(sess.ch), from = sess.startedAt;
+  if (!c || end - from < VIEW_MIN_MS) return;
+  const hero = tapNear((x) => x.k === 'ch:' + c.id, from, 3 * 60000) ? 1 : 0;
+  let any = false;
+  for (const p of progsFor(c)) {
+    if (p.e <= from) continue;
+    if (p.s >= end) break;
+    const a = Math.max(from, p.s), b = Math.min(end, p.e);
+    if (b - a < VIEW_MIN_MS) continue;
+    any = true;
+    view.plays.push({ at: a, min: Math.round((b - a) / 60000), ch: c.id, num: c.num, name: c.name, t: cleanTitle(p.t), src: 'hometv', hero });
+  }
+  if (!any) view.plays.push({ at: from, min: Math.round((end - from) / 60000), ch: c.id, num: c.num, name: c.name, t: '', src: 'hometv', hero });
+  if (view.plays.length > 30000) view.plays.splice(0, view.plays.length - 30000);
+  view.dirty = true;
+}
+const PART_OF = (h) => (h >= 5 && h < 11 ? 'morning' : h >= 11 && h < 17 ? 'daytime' : h >= 17 && h < 22 ? 'evening' : 'late');
+const bank = { at: 0, days: new Set() };
+async function bankDays(now) {
+  if (!BANK_URL || now - bank.at < 86400000) return;
+  bank.at = now;
+  try { const j = await getJson(BANK_URL), ev = j && j['england-and-wales'] && j['england-and-wales'].events; if (ev) bank.days = new Set(ev.map((e) => e.date)); }
+  catch (e) { bank.at = now - 82800000; }   // not reached: try again in an hour
+}
+// Which slot a moment falls in. The small hours belong to the evening before; Christmas week counts as holiday.
+function slotOf(t, hol) {
+  const part = PART_OF(new Date(t).getHours()), d = new Date(t - 5 * 3600000);
+  const ymd = d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'), md = ymd.slice(5);
+  const day = hol || bank.days.has(ymd) || md >= '12-24' || md <= '01-01' ? 'holiday' : (d.getDay() === 0 || d.getDay() === 6 ? 'weekend' : 'weekday');
+  return { part, day, ymd };
+}
+// Habits: how much each title and channel is watched in each slot, recent months counting most (half as much every 180 days).
+// A watch time shared by three or more entries, or with no time of day, was marked in bulk and says nothing about when.
+const habit = { at: 0, meAt: -1, plays: -1, taps: -1, by: new Map(), events: 0, bulk: 0 };
+function buildHabits(now) {
+  if (habit.meAt === me.at && habit.plays === view.plays.length && habit.taps === view.taps.length && now - habit.at < 3600000) return;
+  const raw = [], minute = new Map(), by = new Map();
+  for (const f of me.films) if (f.at) raw.push([norm(f.title), f.at]);
+  for (const s of me.shows) for (const at of Object.values(s.eps || {})) if (at) raw.push([norm(s.title), at]);
+  for (const r of raw) { const m = Math.floor(r[1] / 60000); minute.set(m, (minute.get(m) || 0) + 1); }
+  const add = (key, slot, w) => {
+    let o = by.get(key);
+    if (!o) { o = { n: 0, p: {}, pd: {} }; by.set(key, o); }
+    o.n += w; o.p[slot.part] = (o.p[slot.part] || 0) + w; o.pd[slot.part + '|' + slot.day] = (o.pd[slot.part + '|' + slot.day] || 0) + w;
+  };
+  let events = 0, bulk = 0;
+  const take = (k, ch, at, w0, kind) => {
+    const age = (now - at) / 86400000;
+    if (age < 0 || age > 730) return;
+    const w = w0 * Math.pow(0.5, age / 180), slot = slotOf(at, false);
+    events++;
+    if (k) add('t|' + k, slot, w);
+    if (ch) add('c|' + ch, slot, w);
+    add('*' + kind, slot, w); add('*all', slot, w);
+  };
+  for (const r of raw) {
+    if (minute.get(Math.floor(r[1] / 60000)) >= 3 || r[1] % 3600000 === 0) { bulk++; continue; }
+    take(r[0], '', r[1], tapNear((x) => norm(x.t) === r[0], r[1], 6 * 3600000) ? 0.5 : 1, 'od');
+  }
+  for (const p of view.plays) take(norm(p.t), p.ch, p.at, (p.hero ? 0.5 : 1) * Math.min(1, (p.min || 0) / 20), 'live');
+  Object.assign(habit, { at: now, meAt: me.at, plays: view.plays.length, taps: view.taps.length, by, events, bulk });
+}
+const clamp = (x, lo, hi) => Math.max(lo, Math.min(hi, x));
+// How much more (or less) than usual this title or channel is watched in this slot. 1 when there is too little to tell.
+function affinity(key, slot) {
+  const o = habit.by.get(key), b = habit.by.get('*all');
+  if (!o || o.n < 1.5) return { f: 1, strong: false, n: o ? o.n : 0 };
+  const inPart = o.p[slot.part] || 0, share = inPart / o.n, bShare = b && b.n ? (b.p[slot.part] || 0) / b.n : 0.25;
+  let f = (share + 0.08) / (bShare + 0.08);
+  if (inPart >= 1.5) {
+    const dShare = (o.pd[slot.part + '|' + slot.day] || 0) / inPart, bPart = b ? b.p[slot.part] || 0 : 0, bd = bPart ? (b.pd[slot.part + '|' + slot.day] || 0) / bPart : 0.33;
+    f *= clamp((dShare + 0.15) / (bd + 0.15), 0.6, 1.5);
+  }
+  return { f: clamp(f, 0.3, 2.5), strong: share >= 0.5 && inPart >= 2, n: o.n };
+}
+// How much on-demand viewing happens in this part of the day, against an even spread. 1 until there is enough history.
+function odBoost(slot) {
+  const b = habit.by.get('*od');
+  return b && b.n >= 20 ? clamp(((b.p[slot.part] || 0) / b.n) / 0.25, 0.45, 1.5) : 1;
+}
+// Starting weights per part of the day, from what the viewer said he watches when.
+const PRIOR = {
+  morning: { live: 1.0, poplive: 0.5, sport: 0.4, filmtv: 0.3, resume: 0.6, next: 0.5, nextfilm: 0.15, tonight: 0.7, fresh: 0.35 },
+  daytime: { live: 0.6, poplive: 0.4, sport: 1.0, filmtv: 0.95, resume: 0.6, next: 0.5, nextfilm: 0.7, tonight: 0.7, fresh: 0.45 },
+  evening: { live: 0.8, poplive: 0.85, sport: 0.8, filmtv: 0.55, resume: 1.0, next: 0.95, nextfilm: 0.6, tonight: 0.8, fresh: 0.8 },
+  late: { live: 0.4, poplive: 0.3, sport: 0.4, filmtv: 0.45, resume: 0.9, next: 0.85, nextfilm: 0.4, tonight: 0.5, fresh: 0.55 } };
+const FY_CAP = { resume: 2, next: 2, nextfilm: 1, tonight: 2, fresh: 2, live: 2, poplive: 1, sport: 2, filmtv: 2 };
+const partWord = { morning: 'morning', daytime: 'daytime', evening: 'evening', late: 'late-night' };
+const hash32 = (s) => { let h = 2166136261; for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); } return h >>> 0; };
+// What is on TV now, or about to start, that could lead the page: regular live programmes, live sport, films, and
+// the main channels' bigger programmes. Returns candidates without a score for the history; liveCands scores timing only.
+async function liveCands(now, slot, card, seenShow) {
+  const raw = [], sport = new Map(), seeds = FY_SEEDS[slot.part] || [];
+  const timing = (p) => (p.s > now ? 0.95 : (p.e - now) / (p.e - p.s) >= 0.3 ? 1 : 0.4);
+  const mainNum = (c) => typeof c.num === 'number' && c.num >= 101 && c.num <= 105;
+  for (const c of state.channels) {
+    if (c.empty || c.group === LIVE_GROUP || isLoop(c) || /timeshift/i.test(c.group || '')) continue;
+    const nn = nowNext(c, now), sporty = /sport/i.test(c.group || '');
+    for (const p of [nn.cur, nn.next]) {
+      if (!p || p.e - now < 10 * 60000 || p.s - now > (sporty ? 60 : 45) * 60000) continue;
+      const t = cleanTitle(p.t), k = norm(t), mins = (p.e - p.s) / 60000;
+      if (k.length < 2) continue;
+      const liveEvent = /^live\b/i.test(t) && !/^live:?\s+sky sports\b/i.test(t) && (sporty || /sport/i.test(p.c || '')) && mins >= 60;
+      if (liveEvent) { let o = sport.get(k); if (!o) { o = { t, k, list: [] }; sport.set(k, o); } o.list.push({ c, p }); continue; }
+      if (sporty) continue;
+      const seed = seeds.some((s) => k === s || k.startsWith(s)), aT = affinity('t|' + k, slot), aC = affinity('c|' + c.id, slot), known = seenShow.has(k);
+      if (isFilm(p, c)) { if (p.s > now || (now - p.s) / (p.e - p.s) <= 0.35) raw.push({ why: 'filmtv', c, p, t, k, base: timing(p) }); continue; }
+      if (seed || aT.strong || (aT.n >= 1.5 && aT.f > 1.2) || (aC.strong && aC.f > 1.2)) {
+        raw.push({ why: 'live', c, p, t, k, base: timing(p) * (seed ? 1.5 : 1) * Math.max(aT.f, aC.strong ? aC.f : 0, 1), seed, strong: aT.strong || aC.strong });
+      } else if (mainNum(c) && mins >= 25) raw.push({ why: 'poplive', c, p, t, k, base: timing(p) * (known ? 1.3 : 1), known });
+    }
+  }
+  // the same title once, on its lowest channel number
+  const num = (c) => (typeof c.num === 'number' ? c.num : 1e9), once = new Map();
+  for (const x of raw.sort((a, b) => num(a.c) - num(b.c))) if (!once.has(x.why + '|' + x.k)) once.set(x.why + '|' + x.k, x);
+  const list = [...once.values()];
+  const films = list.filter((x) => x.why === 'filmtv').slice(0, 14), pops = list.filter((x) => x.why === 'poplive').slice(0, 10), lives = list.filter((x) => x.why === 'live').slice(0, 10);
+  const look = films.concat(pops, lives);
+  if (TMDB_KEY) await Promise.race([pool(look, 6, async (x) => { try { x.tm = await lookup(x.p, x.c); } catch (e) { x.tm = null; } }), new Promise((r) => setTimeout(r, 5000))]);
+  const tvOfP = (x) => ({ ch: x.c.id, num: x.c.num, name: x.c.name, s: x.p.s, e: x.p.e, on: x.p.s <= now, loop: false });
+  const chan = (x) => ({ id: x.c.id, num: x.c.num, name: x.c.name, logo: !!x.c.logo, t: x.t, s: x.p.s, e: x.p.e, img: artFor(x.p), on: x.p.s <= now });
+  const asCard = (x, kind) => (x.tm && x.tm.id && (x.tm.kind === 'tv') === (kind === 'tv')
+    ? card(kind, { title: x.tm.title, year: x.tm.year || 0, poster: x.tm.poster || '', backdrop: x.tm.backdrop || '', imdb: x.tm.imdb || '', tmdb: x.tm.id }, { tv: tvOfP(x), live: true, desc: x.tm.overview || x.p.d || '', rating: x.tm.rating || 0 })
+    : { chan: chan(x), title: x.t, kind: 'ch' });
+  const when = (x) => (x.p.s <= now ? 'on now' : 'at ' + hhmm(x.p.s)), out = [];
+  for (const x of films) {
+    if (!x.tm || x.tm.kind !== 'movie') continue;                     // a film TMDB knows: there is artwork and a Nuvio link
+    const r = x.tm.rating || 0;
+    out.push({ why: 'filmtv', score: x.base * (r >= 7.5 ? 1.25 : r >= 6.5 ? 1 : r ? 0.7 : 0.6), x: asCard(x, 'movie'), reason: 'Film ' + when(x) });
+  }
+  for (const x of pops) {
+    const r = x.tm && x.tm.kind === 'tv' ? x.tm.rating || 0 : 0;
+    if (!x.known && r < 7) continue;                                  // something he follows, or well rated
+    out.push({ why: 'poplive', score: x.base * (r >= 8 ? 1.2 : r >= 7 ? 1 : 0.8), x: asCard(x, 'tv'), reason: x.p.s <= now ? 'On now' : 'On at ' + hhmm(x.p.s) });
+  }
+  for (const x of lives) {
+    out.push({ why: 'live', score: x.base, x: asCard(x, x.tm && x.tm.kind === 'movie' ? 'movie' : 'tv'),
+      reason: x.strong ? 'A ' + (slot.day === 'weekday' ? 'weekday ' : slot.day === 'weekend' ? 'weekend ' : '') + partWord[slot.part] + ' regular' : x.seed ? 'Your ' + partWord[slot.part] + ' pick' : (x.p.s <= now ? 'On now' : 'On at ' + hhmm(x.p.s)) });
+  }
+  // Live sport: one pick per event. "Big" is the same event on two or more channels, on Sky Sports Main Event, or on a main channel.
+  for (const o of sport.values()) {
+    o.list.sort((a, b) => num(a.c) - num(b.c));
+    const first = o.list[0], big = o.list.length >= 2 || o.list.some((y) => /main event/i.test(y.c.name) || mainNum(y.c));
+    const pref = FY_SPORT.some((s) => o.k.includes(s)) || affinity('t|' + o.k, slot).n >= 1.5 || o.list.some((y) => affinity('c|' + y.c.id, slot).n >= 1.5);
+    out.push({ why: 'sport', score: timing(first.p) * (big ? 1.25 : 0.8) * (pref ? 1.6 : 1), x: { chan: chan({ c: first.c, p: first.p, t: o.t }), title: o.t, kind: 'ch' },
+      reason: 'Live sport ' + when(first), big, pref });
+  }
+  return out;
+}
+async function forYou(now, hol) {
+  const fyKey = hol ? 'hol' : 'auto';
+  if (fy.body && fy.key === fyKey && now - fy.at < 60000) return fy.body;
+  await Promise.race([bankDays(now), new Promise((r) => setTimeout(r, 3000))]);
+  const slot = slotOf(now, hol);
+  buildHabits(now);
   // What is also on TV, worked out first for every title that will be on the page (most are not in the guide at all).
   const tvOf = new Map(), tvKey = (kind, m) => kind + '|' + meKey(m);
   const wanted = [];
@@ -2017,9 +2205,42 @@ async function forYou(now) {
     nextfilm: (x) => 'Next film, after ' + x.after,
     tonight: (x) => 'On your watchlist, ' + (x.tv.on ? 'on now' : 'on at ' + whenShort(x.tv.s)),
     fresh: (x) => 'New on ' + x.svc };
-  const picks = [], took = new Set();
-  const take = (why, x) => { const k = x && (x.kind + '|' + meKey(x)); if (x && !took.has(k) && picks.length < 7) { took.add(k); picks.push(Object.assign({}, x, { reason: reason[why](x), why })); } };
-  for (let i = 0; i < 2; i++) { take('resume', resume[i]); take('next', nextReady[i]); if (i === 0) take('nextfilm', nextFilm[0]); take('tonight', tonight[i]); take('fresh', fresh[i]); }
+  // Every candidate is scored for this slot; the best lead, at most two of a kind, and one pick is always something different.
+  const pr = Object.assign({}, PRIOR[slot.part]), od = odBoost(slot), cands = [];
+  if (slot.day !== 'weekday') { pr.filmtv *= 1.15; pr.sport *= 1.15; if (slot.part === 'morning') pr.live *= 0.9; }
+  const keyOf = (x) => (x.chan ? 'ch|' + x.chan.id : x.kind + '|' + meKey(x));
+  const regular = (x, base) => { const a = affinity('t|' + norm(x.title), slot); return { f: a.f, reason: a.strong ? base + ', ' + (/^[aeiou]/.test(partWord[slot.part]) ? 'an ' : 'a ') + partWord[slot.part] + ' regular' : base }; };
+  resume.slice(0, 6).forEach((x, i) => { const a = regular(x, reason.resume(x)); cands.push({ why: 'resume', score: pr.resume * od * a.f * Math.pow(0.92, i), x, reason: a.reason }); });
+  nextReady.slice(0, 10).forEach((x, i) => { const a = regular(x, 'Next episode'), age = (now - (x.last || 0)) / 86400000;
+    cands.push({ why: 'next', score: pr.next * od * a.f * (age <= 14 ? 1.2 : age > 60 ? 0.7 : 1) * Math.pow(0.95, i), x, reason: a.reason }); });
+  nextFilm.slice(0, 3).forEach((x, i) => cands.push({ why: 'nextfilm', score: pr.nextfilm * od * Math.pow(0.9, i), x, reason: reason.nextfilm(x) }));
+  tonight.slice(0, 6).forEach((x) => { const soon = x.tv.on || x.tv.s - now < 2 * 3600000;
+    cands.push({ why: 'tonight', score: pr.tonight * (x.tv.on ? 1.2 : soon ? 1 : 0.45), x: soon ? Object.assign({}, x, { live: true }) : x, reason: reason.tonight(x) }); });
+  fresh.slice(0, 6).forEach((x, i) => cands.push({ why: 'fresh', score: pr.fresh * od * Math.pow(0.93, i), x, reason: reason.fresh(x) }));
+  let liveDone = false;
+  await Promise.race([liveCands(now, slot, card, seenTitle.tv).then((l) => { for (const c of l) { c.score *= pr[c.why]; cands.push(c); } liveDone = true; }, (e) => { liveDone = true; log('live picks failed:', e && e.message); }), new Promise((r) => setTimeout(r, 7000))]);
+  // a small shuffle that holds for the slot, so near-ties take turns from day to day
+  for (const c of cands) c.score *= 1 + 0.1 * ((hash32(keyOf(c.x) + slot.ymd + slot.part) % 1000) / 1000 - 0.5);
+  cands.sort((a, b) => b.score - a.score);
+  const picks = [], took = new Set(), per = {};
+  if (FY_ORDER === 'fixed') {          // the rule before 0.29.0: one of each kind in a set order, whatever the time
+    const take = (why, x) => { const k = x && keyOf(x); if (x && !took.has(k) && picks.length < 7) { took.add(k); picks.push(Object.assign({}, x, { reason: reason[why](x), why })); } };
+    for (let i = 0; i < 2; i++) { take('resume', resume[i]); take('next', nextReady[i]); if (i === 0) take('nextfilm', nextFilm[0]); take('tonight', tonight[i]); take('fresh', fresh[i]); }
+  }
+  for (const c of FY_ORDER === 'fixed' ? [] : cands) {
+    const k = keyOf(c.x);
+    if (picks.length >= 6 || took.has(k) || (per[c.why] || 0) >= FY_CAP[c.why]) continue;
+    took.add(k); per[c.why] = (per[c.why] || 0) + 1;
+    picks.push(Object.assign({}, c.x, { reason: c.reason, why: c.why, score: Math.round(c.score * 100) / 100 }));
+  }
+  // Something different: not what the pattern would offer. Unseen titles further down the service rows and the watchlist,
+  // one chosen per slot (the same one all morning, another in the afternoon).
+  const diffPool = svcRows.flatMap((r) => r.items.slice(1, 8).filter((x) => !x.seen && x.backdrop)).concat(wlRest.filter((x) => !x.seen && x.backdrop).slice(0, 30)).filter((x) => !took.has(keyOf(x)));
+  if (diffPool.length && FY_ORDER !== 'fixed') {
+    const x = diffPool[hash32('different' + slot.ymd + slot.part) % diffPool.length];
+    picks.splice(Math.min(3, picks.length), 0, Object.assign({}, x, { reason: 'Something different', why: 'different', score: 0 }));
+  }
+  fy.debug = { slot, od: Math.round(od * 100) / 100, different_pool: diffPool.length, cands: cands.slice(0, 30).map((c) => ({ why: c.why, title: c.x.title, score: Math.round(c.score * 100) / 100, reason: c.reason })) };
   // New episodes coming: the next episode of any series followed to its latest or previous run, due within 45 days.
   const soonKeys = new Set(), soonAll = [];
   const addSoon = (x) => { const k = meKey(x); if (!soonKeys.has(k)) { soonKeys.add(k); soonAll.push(x); } };
@@ -2030,10 +2251,10 @@ async function forYou(now) {
     addSoon(card('tv', Object.assign({}, sh, { backdrop: sh.backdrop || a.backdrop, poster: sh.poster || a.poster }), { s: a.next.s, e: a.next.e, epTitle: a.next.name, still: a.next.still, soon: a.next.air, last: sh.last, tmdb: sh.tmdb || a.id }));
   }
   soonAll.sort((x, y) => (x.soon < y.soon ? -1 : x.soon > y.soon ? 1 : 0));
-  const body = { now, img: TMDB_IMG, me: { status: meStatus(), connected: !!me.at, user: me.user, read_at: me.at || null, counts: meCounts() },
+  const body = { now, slot: { part: slot.part, day: slot.day }, img: TMDB_IMG, me: { status: meStatus(), connected: !!me.at, user: me.user, read_at: me.at || null, counts: meCounts() },
     picks, resume, next: nextReady, nextFilm, soon: soonAll.slice(0, 30), watchlistOnTv: wlTv, yoursOnTv, services: svcRows,
     watchlist: wlRest, watchlistMore: Math.max(0, wl.filter((x) => !x.tv).length - wlRest.length), recent };
-  if (done && arted && tvDone && svcDone && airDone && filmsDone) { fy.at = now; fy.body = body; }
+  if (done && arted && tvDone && svcDone && airDone && filmsDone && liveDone) { fy.at = now; fy.body = body; fy.key = fyKey; }
   return body;
 }
 
@@ -2265,6 +2486,7 @@ async function handle(req, res) {
       tv_priority: !tv.on ? 'off: ' + tv.error : tv.error ? 'error: ' + tv.error : tv.cursor ? 'on' : 'starting',
       tv_given: tv.yields, tv_last: tv.last,
       mdblist: meStatus(), mdblist_counts: MDB_KEY ? meCounts() : undefined,
+      viewing_log: { plays: view.plays.length, taps: view.taps.length },
       addon: { requests: ad.hits, streams_asked: ad.streams, last_request: ad.last || null, last_stream: ad.lastStream || null },
       channels_noted: tracks.size, with_subtitles: [...tracks.values()].filter((t) => t.subs.length).length,
       with_two_sound_tracks: [...tracks.values()].filter((t) => t.audio.length > 1).length });
@@ -2274,7 +2496,25 @@ async function handle(req, res) {
 
   if (p.startsWith('/addon/')) return adHandle(req, res, p, now);
 
-  if (p === '/api/foryou') return json(res, 200, await forYou(now));
+  // FY_TEST=1 (tests only) lets a request say what time it is, to see another slot.
+  const fyNow = process.env.FY_TEST === '1' && +url.searchParams.get('at') ? +url.searchParams.get('at') : now;
+  if (p === '/api/foryou') return json(res, 200, await forYou(fyNow, url.searchParams.get('hol') === '1'));
+  if (p === '/api/fy/tap' && req.method === 'POST') {
+    let raw = '';
+    for await (const chunk of req) { raw += chunk; if (raw.length > 2000) return json(res, 413, { error: 'too long' }); }
+    let b = {};
+    try { b = JSON.parse(raw); } catch (e) { return json(res, 400, { error: 'bad request' }); }
+    logTap(b.k, b.t, b.why, now);
+    return json(res, 200, { ok: true });
+  }
+  if (p === '/api/fy/debug') {
+    if (fyNow !== now) fy.at = 0;
+    await forYou(fyNow, url.searchParams.get('hol') === '1');
+    const share = (key) => { const o = habit.by.get(key), out = {}; if (o && o.n) for (const part of Object.keys(PRIOR)) out[part] = Math.round(100 * (o.p[part] || 0) / o.n); return out; };
+    const days = (key) => { const o = habit.by.get(key), out = {}; if (o && o.n) for (const [k, v] of Object.entries(o.pd)) { const d = k.split('|')[1]; out[d] = Math.round(((out[d] || 0) + 100 * v / o.n) * 10) / 10; } return out; };
+    return json(res, 200, Object.assign({ habits: { events_used: habit.events, bulk_ignored: habit.bulk, on_demand_by_part_pct: share('*od'), live_by_part_pct: share('*live'), on_demand_by_day_pct: days('*od'), titles: habit.by.size },
+      log: { plays: view.plays.length, taps: view.taps.length, first: view.plays.length ? view.plays[0].at : null }, aff: url.searchParams.get('title') ? affinity('t|' + norm(url.searchParams.get('title')), slotOf(fyNow, url.searchParams.get('hol') === '1')) : undefined, bank_holidays: bank.days.size, seeds: FY_SEEDS, sport: FY_SPORT }, fy.debug || {}));
+  }
   if (p === '/go') {
     const kind = url.searchParams.get('kind') === 'tv' ? 'tv' : 'movie', svc = String(url.searchParams.get('svc') || '').toLowerCase();
     const id = Number(url.searchParams.get('tmdb')) || 0;
@@ -2557,6 +2797,7 @@ http.createServer((req, res) => {
 function shutdown() {
   for (const s of [...sessions.values()]) endSession(s, 'shutdown');
   if (links.dirty) try { fs.writeFileSync(LINKS_FILE, JSON.stringify({ v: 1, titles: links.titles })); } catch (e) { /* best effort */ }
+  saveView();
   if (state.channels.length) { archive(Date.now()); saveHistory(); }
   process.exit(0);
 }
