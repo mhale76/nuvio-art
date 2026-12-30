@@ -481,6 +481,15 @@ right-align a value that wraps; Back and the top-right icons line up with the te
 column; the times beside the progress bar in the hero are readable over artwork; a
 row of series chips that runs off the side opens on the chosen series.
 
+Changed in 0.28.2 (Mark, 30 Dec: the live option was not obvious, and the ring had gone):
+on the programme page of something that is on now, **Watch live is the main button**, in
+the live red, and Nuvio is the labelled second button ("Nuvio", "Nuvio: S3 E5" when the
+history gives the episode, "Nuvio: resume"); the services follow as round buttons. A
+programme that is not on now keeps Nuvio as the main button with the channel as a round
+button. For you and the title page are unchanged (Nuvio first), but a channel that is on
+now gets its red ring back, drawn over the logo this time (0.28.1 drew it under), and a
+LIVE tag on the button's bottom edge.
+
 Not built yet: sound track choice, subtitles, reminders.
 
 ## Files

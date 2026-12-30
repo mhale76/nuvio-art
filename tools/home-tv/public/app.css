@@ -547,11 +547,20 @@ a.fyarr { text-decoration: none; }
 .fyhero .nhbtns { flex-wrap: nowrap; align-items: center; gap: 8px; }
 .fyhero .nhbtn { text-decoration: none; white-space: nowrap; }
 .fyhero .nhbtn.nhmain { flex: 0 0 auto; max-width: none; }
-.fysrc { position: relative; flex: none; width: 46px; height: 46px; border-radius: 23px; overflow: hidden; background: rgba(255, 255, 255, 0.18); color: #F2F4F7; display: flex; align-items: center; justify-content: center; text-decoration: none; font-size: 13px; font-weight: 600; }
-.fysrc img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; background: #F2F4F7; }
+.fysrc { position: relative; flex: none; width: 46px; height: 46px; border-radius: 23px; background: rgba(255, 255, 255, 0.18); color: #F2F4F7; display: flex; align-items: center; justify-content: center; text-decoration: none; font-size: 13px; font-weight: 600; }
+.fysrc img { position: absolute; inset: 0; width: 100%; height: 100%; border-radius: 50%; object-fit: cover; background: #F2F4F7; }
 .fysrc img[src^="/logo/"] { object-fit: contain; padding: 7px; box-sizing: border-box; background: #161B24; }
 .fysrc svg { width: 22px; height: 22px; }
-.fysrc.live { outline: 2px solid #FF5A5F; outline-offset: -2px; }
+/* A channel that is on now: a red ring drawn over the logo, and a LIVE tag on the bottom edge. */
+.fysrc.live::after { content: ''; position: absolute; inset: 0; z-index: 1; border-radius: 50%; box-shadow: inset 0 0 0 2px #FF5A5F; pointer-events: none; }
+.fysrc.live::before { content: 'LIVE'; position: absolute; left: 50%; bottom: -6px; z-index: 2; transform: translateX(-50%); width: auto; height: auto; padding: 0 5px; border-radius: 6px;
+  background: #D7263D; color: #FFFFFF; font: 700 8px/12px var(--head); letter-spacing: 0.06em; }
+/* The programme page of something on now: Watch live leads in the live red, Nuvio is the labelled second button. */
+.fyhero .nhbtns .nhbtn.dlive { background: #D7263D; color: #FFFFFF; }
+.fyhero .nhbtn.dnuvio { display: block; flex: 0 1 auto; min-width: 0; padding: 0 16px; line-height: 46px; font-size: 14px; text-align: center; text-decoration: none; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+@media (max-width: 429px) { .fyhero .nhbtns.two .fysrc:nth-of-type(n+5), .fyhero .nhbtns.two.long .fysrc:nth-of-type(n+4) { display: none; } }
+@media (max-width: 379px) { .fyhero .nhbtns.two .nhbtn.nhmain { padding: 0 16px; } .fyhero .nhbtns.two .nhbtn.dnuvio { padding: 0 12px; } }
+@media (max-width: 339px) { .fyhero .nhbtns.two.long .fysrc { display: none; } }
 /* The old full-width Watch button's size and top gap must not reach the hero's buttons. */
 .fyhero .nhbtns .dwatch { margin-top: 0; min-width: 0; }
 .fyhero .nhbtns .fysrc.dwatch { width: 46px; height: 46px; padding: 0; }

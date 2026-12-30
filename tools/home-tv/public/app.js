@@ -1103,9 +1103,19 @@ window.htvPic = function (u, logoId, esc) {
     const heroImg = t && t.backdrop ? img(t.backdrop, 'w1280') : hero;
     const chBtn = p.e > now ? { label: (on ? 'Watch live on ' : 'Go to ') + chLab, href: '#/watch/' + c.id, img: '/logo/' + c.id, text: c.num == null ? 'TV' : String(c.num), live: on, cls: 'dwatch' } : null;
     const svc = (w ? w.list : []).filter((x) => !x.ep).slice(0, 4).map((x) => ({ label: 'Open on ' + x.name, href: x.url, ext: true, img: x.logo ? img(x.logo, 'w92') : '', text: x.name.slice(0, 2) }));
-    const main = w && w.nuvio ? { label: fyNuvioLabel({}, mine, ''), href: w.nuvio }
-      : chBtn ? { label: on ? 'Watch live' : 'Go to channel', href: chBtn.href, cls: 'dwatch' } : null;
-    const src = (w && w.nuvio && chBtn ? [chBtn] : []).concat(svc);
+    // On now: the page was opened on a live programme, so Watch live leads (in the live red) and Nuvio is the labelled
+    // second button. Not on now: Nuvio leads and the channel is a round button.
+    const nuLabel = w && w.nuvio ? fyNuvioLabel({}, mine, '') : '';
+    let main, second = null, src;
+    if (on && chBtn) {
+      main = { label: 'Watch live', href: chBtn.href, cls: 'dwatch dlive' };
+      if (nuLabel) second = { label: /^Resume S\d/.test(nuLabel) ? 'Nuvio: ' + nuLabel.slice(7) : /^Resume/.test(nuLabel) ? 'Nuvio: resume' : 'Nuvio', href: w.nuvio,
+        say: /^Resume S\d/.test(nuLabel) ? nuLabel + ' in Nuvio' : nuLabel };
+      src = svc;
+    } else {
+      main = nuLabel ? { label: nuLabel, href: w.nuvio } : chBtn ? { label: 'Go to channel', href: chBtn.href, cls: 'dwatch' } : null;
+      src = (nuLabel && chBtn ? [chBtn] : []).concat(svc);
+    }
     let h = '<div class="detail"><section class="nhspot fyhero dtop">' + (heroImg ? '<img class="nhspotart" src="' + esc(heroImg) + '" alt="" onerror="this.remove()">' : '') + '<div class="nhshade"></div>' +
       '<button class="fyarr fyback" data-back aria-label="Back">' + fyIcon.prev + '</button>' +
       '<div class="fyctl">' + (j.trailer ? '<a class="fyarr fytr" href="' + esc(j.trailer) + '" target="_blank" rel="noopener" aria-label="Play trailer" title="Trailer">' + fyIcon.film + '</a>' : '') +
@@ -1114,7 +1124,9 @@ window.htvPic = function (u, logoId, esc) {
       '<h1 class="nht">' + esc(t ? t.title : p.t) + '</h1>' + (plain.length ? '<div class="nhmeta dmeta">' + plain.join(' \u00b7 ') + '</div>' : '') +
       '<div class="dnow">' + (on ? '<span class="span"><span>' + hm(p.s) + '</span><span class="bar"><i style="width:' + pct(p, now).toFixed(0) + '%"></i></span><span>' + hm(p.e) + '</span></span><span>' + minsLeft(p, now) + ' min left</span>'
         : '<span>' + dayLabel(p.s) + ', ' + hm(p.s) + ' to ' + hm(p.e) + (p.e <= now ? ', already shown' : '') + '</span>') + '</div>' +
-      (main || src.length ? '<div class="nhbtns">' + (main ? fyLink(main, 'nhbtn nhmain', fyIcon.play + esc(main.label)) : '') + src.map(fySrc).join('') + '</div>' : '') + '</div></section>' +
+      (main || src.length ? '<div class="nhbtns' + (second ? ' two' + (second.label.length > 6 ? ' long' : '') : '') + '">' + (main ? fyLink(main, 'nhbtn nhmain', fyIcon.play + esc(main.label)) : '') +
+        (second ? '<a class="nhbtn dnuvio" href="' + esc(second.href) + '" aria-label="' + esc(second.say) + '" title="' + esc(second.say) + '">' + esc(second.label) + '</a>' : '') +
+        src.map(fySrc).join('') + '</div>' : '') + '</div></section>' +
       '<div class="page dbody"><div class="dmain">';
     // What the viewing history says: seen or not, and the episode Nuvio will offer.
     if (mine) {
