@@ -5,6 +5,8 @@ import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.Intent;
 import android.content.SharedPreferences;
+import android.content.pm.ActivityInfo;
+import android.content.pm.PackageInfo;
 import android.content.pm.PackageManager;
 import android.content.pm.ResolveInfo;
 import android.net.Uri;
@@ -271,6 +273,11 @@ public class MainActivity extends Activity {
                 String pkg = app.getKey();
                 if (start(new Intent(Intent.ACTION_VIEW, uri).setPackage(pkg))) return "link, given to " + pkg;
                 tried.put(pkg + " does not take the link");
+                // Some TV apps (the Shield's iPlayer) have a screen made for links that they do not announce. Try it by name.
+                for (String act : deepLinkScreens(pm, pkg)) {
+                    if (start(new Intent(Intent.ACTION_VIEW, uri).setClassName(pkg, act))) return "link, sent to " + act;
+                    tried.put(act + " would not start");
+                }
                 Intent launch = pm.getLeanbackLaunchIntentForPackage(pkg);
                 if (launch == null) launch = pm.getLaunchIntentForPackage(pkg);
                 if (launch != null && start(launch)) {
@@ -309,6 +316,23 @@ public class MainActivity extends Activity {
         return out;
     }
 
+    /** An app's screens that other apps may open, by name. With only true, just those whose name says they are for links. */
+    private List<String> screens(PackageManager pm, String pkg, boolean linksOnly) {
+        List<String> out = new ArrayList<>();
+        try {
+            PackageInfo pi = pm.getPackageInfo(pkg, PackageManager.GET_ACTIVITIES);
+            if (pi.activities != null) for (ActivityInfo a : pi.activities) {
+                if (!a.exported || !a.enabled) continue;
+                if (!linksOnly || a.name.toLowerCase(Locale.ROOT).contains("deeplink")) out.add(a.name);
+            }
+        } catch (Exception ignored) { }
+        return out;
+    }
+
+    private List<String> deepLinkScreens(PackageManager pm, String pkg) {
+        return screens(pm, pkg, true);
+    }
+
     /** The apps on this TV's home screen: package name to the name shown. */
     private Map<String, String> tvApps(PackageManager pm) {
         Map<String, String> out = new LinkedHashMap<>();
@@ -342,6 +366,16 @@ public class MainActivity extends Activity {
                 probes.put(link, new JSONArray(who));
             }
             note.put("opens", probes);
+            // for the services' own apps: the screens other apps may open (to find one that takes a link)
+            JSONObject acts = new JSONObject();
+            for (Map.Entry<String, String> a : tvApps(pm).entrySet()) {
+                String name = a.getValue().toLowerCase(Locale.ROOT);
+                for (String[] rule : SERVICE_APPS) {
+                    if (!name.matches(rule[1]) || acts.has(a.getKey())) continue;
+                    acts.put(a.getKey(), new JSONArray(screens(pm, a.getKey(), false)));
+                }
+            }
+            note.put("screens", acts);
             report(note);
         } catch (Exception ignored) { }
     }
