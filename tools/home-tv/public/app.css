@@ -666,3 +666,43 @@ a.cm:active img, a.cm:active .ini { opacity: .7; }
 .tvrow .tvfychips { margin: 0 0 14px; flex-wrap: nowrap; }
 .tvrow .tvfychips .tvchip { height: 44px; padding: 0 18px; font-size: 20px; }
 .tvsearch[readonly] { caret-color: transparent; }
+
+/* ---------- on a TV: the web pages, driven by a remote (html.tvw) ---------- */
+html.tvw { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }   /* a TV browser laying a wide page out must not enlarge some of the text by itself */
+html.tvw .app { height: var(--tvh, 100dvh); }
+html.tvw :focus { outline: none; }
+html.tvw .tvf { outline: 3px solid var(--tx); outline-offset: 3px; box-shadow: 0 0 0 9px color-mix(in srgb, var(--acc) 50%, transparent); }   /* seen from the sofa: a ring, and a glow in the highlight colour */
+html.tvw .nhspot .tvf, html.tvw .stage .tvf, html.tvw .chlist .tvf { outline-color: #F2F4F7; }
+html.tvw .tabs a.tvf { outline-offset: -3px; box-shadow: none; }
+html.tvw .nhcard.tvf { outline: none; box-shadow: none; }
+html.tvw .pg.tvf, html.tvw .clrow.tvf { box-shadow: none; outline-offset: -3px; }
+html.tvw .nhcard.tvf .nhart { box-shadow: 0 0 0 3px var(--tx); }
+html.tvw .nhcard.tvf.fysel .nhart { box-shadow: 0 0 0 3px var(--tx), 0 0 0 6px var(--acc); }
+html.tvw .nhtrack { padding-top: 8px; padding-bottom: 8px; margin-top: -8px; scroll-padding: 0 28px; }
+html.tvw .nhcard { scroll-margin: 46px 0 14px; }                 /* the row's heading comes into view with its card */
+html.tvw main { scroll-padding: 14px 0 18px; }
+/* For you (html.tvfy): the hero stays at the top, showing the card in focus; the rows move under it */
+html.tvw .fyp { padding-top: 0; }
+html.tvw .fyp .fyhero { min-height: calc(var(--tvh, 720px) * 0.55); margin-top: 0; }
+html.tvw.tvfy .fyp .fyhero { position: sticky; top: 0; z-index: 3; min-height: 0; height: calc(var(--tvh, 720px) * 0.5); box-shadow: 0 -30px 0 var(--bg); outline: 18px solid var(--bg); }   /* the outline hides the rows passing behind its rounded corners and just below it */
+html.tvw.tvfy .fyp .fyhero .nhspottext { padding-top: 0; gap: 6px; }
+/* Extra large text: the page is only 540 high, so the hero is a little shorter and drops its description, and a row keeps
+   its heading and its service chips in view above its cards. */
+html.tvw.tvshort.tvfy .fyp .fyhero { height: calc(var(--tvh, 540px) * 0.47); }
+html.tvw.tvshort.tvfy .fyp .fyhero p { display: none; }
+html.tvw.tvshort.tvfy .fyp .fyhero .nht { font-size: 36px; line-height: 40px; }
+html.tvw.tvshort.tvfy main { scroll-padding-top: calc(var(--tvh, 540px) * 0.47 + 6px); }
+html.tvw .fychips ~ .nhtrack .nhcard { scroll-margin-top: 104px; }
+html.tvw .fypin { display: none; }
+html.tvw.tvfy .fyp .fytop b { display: none; }                     /* the side menu already says where we are; the date and time stay */
+html.tvw.tvfy main { scroll-padding-top: calc(var(--tvh, 720px) * 0.5 + 6px); }
+/* The player fills the screen, with no side panel and no side menu */
+html.tvw .app:has(.content.watching) .tabs { display: none; }
+html.tvw .content.watching { display: block; position: relative; }
+html.tvw .content.watching main { display: none; }
+html.tvw .player.full { position: absolute; inset: 0; }
+html.tvw .player.full .stage { aspect-ratio: auto; max-height: none; width: 100%; height: 100%; }
+html.tvw .hud [data-full], html.tvw .hud [data-pip], html.tvw .hud [data-lock] { display: none; }
+html.tvw .find[readonly] { caret-color: transparent; }
+html.tvw .grid { scroll-padding: 44px 32px 16px calc(var(--chw, 180px) + 12px); }   /* clear of the channel names and the times, which stay put */
+html.tvw .wadd, html.tvw .adrow { display: none; }                      /* pasting or copying an address is not a job for a remote */

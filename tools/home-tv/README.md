@@ -734,6 +734,42 @@ tab?"). The menu is Home, Guide, Search, Settings, as on the phone and PC. In th
 on a channel's name plays it; OK on a programme opens its panel, with Watch live in focus
 when it is on now.
 
+### 0.36.0: one set of pages for web and TV (30 Dec)
+
+Mark, 30 Dec: "we need one code set, built around the Web app, which looks better, acts
+better, has more features all round, including the player". So the pages a phone and a PC
+use can now be driven by a remote. The old TV page stays, and stays the default, until he
+picks the new one.
+
+- **Where.** `/tvw` is always the web pages in TV mode. `/tv` shows the old TV page until
+  the TV chooses otherwise: Settings (old page) > Big screen version > New. From then on
+  that TV's `/tv` is the web pages. The way back is Settings > This TV > Old TV page, or
+  the address `/tv?old`. The choice is kept per TV (`hometv.tvui`).
+- **What changes on a TV, and nothing else.** A TV layer at the end of the first part of
+  `app.js` (`if (TVW)`), and one block of `html.tvw` rules at the end of `app.css`. The
+  pages themselves are the same code, so a change to the web version reaches the TV.
+- **Size.** The page is laid out at a fixed width and fitted to the screen: 1280 Normal,
+  1120 Large (the default), 960 Extra large. The TV app (0.1.4 on) honours the page's own
+  width; a browser that does not is zoomed instead. Settings > This TV > Text size.
+- **Moving.** Arrows move to the nearest thing that way, within the part of the page the
+  focus is in first (side menu, hero, rows). Left from the first thing goes to the side
+  menu. Where there is nothing to land on, Up and Down scroll the page.
+- **For you.** The hero is pinned to the top half and shows whatever card the focus is on.
+  OK on a card goes up to the hero's buttons (Nuvio first, then the services, then the
+  full page); Down or Back returns to the card. Left and Right at the ends of the hero's
+  buttons step through the picks.
+- **Back.** Ends typing; closes the channel list, the options or a programme panel; leaves
+  the player (and stops the stream: there is no small player on a TV); otherwise goes back
+  a page, to the thing the remote was on. On Home it goes to the top, then says "top" so
+  the app can ask before leaving.
+- **Typing.** A box takes typing only after OK is pressed on it, as on the old TV page.
+- **Player.** Fills the screen. Up and Down (and the channel keys) change channel while the
+  controls are hidden; OK shows the controls; Channels opens the list.
+- **Not on a TV.** "Paste a link" and the add-on address row are hidden. A TV starts dark
+  and on For you.
+- The old TV page gains one row at the top of its Settings, Big screen version, and both
+  versions report the screen size they found to `/api/app/log`.
+
 
 Not built yet: sound track choice, subtitles, reminders.
 

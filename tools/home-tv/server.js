@@ -78,7 +78,7 @@ const os = require('os');
 const crypto = require('crypto');
 const { spawn, spawnSync } = require('child_process');
 
-const VERSION = '0.35.1';
+const VERSION = '0.36.0';
 const DISPATCHARR = (process.env.DISPATCHARR_URL || 'http://192.168.1.29:9191').replace(/\/$/, '');
 const PORT = parseInt(process.env.PORT || '8412', 10);
 const REFRESH_MS = parseInt(process.env.REFRESH_MINUTES || '30', 10) * 60000;
@@ -3364,7 +3364,7 @@ async function handle(req, res) {
   }
 
   // pages. /tv is the big-screen version: the same files, drawn for a television and a remote.
-  const rel = p === '/' || p === '/tv' ? 'index.html' : p.replace(/^\/+/, '');
+  const rel = p === '/' || p === '/tv' || p === '/tvw' ? 'index.html' : p.replace(/^\/+/, '');
   const file = path.join(PUBLIC, rel);
   if (!file.startsWith(PUBLIC + path.sep)) return send(res, 403, 'no', 'text/plain');
   sendFile(res, file);

@@ -22,8 +22,17 @@ window.htvPic = function (u, logoId, esc) {
   const TV_UA = /Android TV|GoogleTV|Google TV|SHIELD|BRAVIA|\bAFT[A-Z0-9]{1,6}\b|Smart-?TV|SMART-TV|Tizen|Web0S|webOS|HbbTV|CrKey|\bTV\b/;
   const tvMode = () => { try { const v = JSON.parse(localStorage.getItem('hometv.tvmode')); return v === 'on' || v === 'off' ? v : 'auto'; } catch (e) { return 'auto'; } };
   const wantsTv = () => tvMode() === 'on' || (tvMode() === 'auto' && TV_UA.test(navigator.userAgent));
-  if (location.pathname !== '/tv' && wantsTv()) { location.replace('/tv'); return; }
-  if (location.pathname === '/tv') return;   // the big-screen version, at the end of this file, takes over
+  // Two big-screen versions for now. The new one is these same pages, driven by a remote (the TV layer further down).
+  // The old one is the separate TV page at the end of this file. /tv shows whichever the TV has chosen in Settings
+  // (the old one until then); /tvw always shows the new one.
+  // A way back that needs no menu: /tv?old opens the old page and makes it this TV's choice again.
+  if (location.pathname === '/tv' && /[?&]old\b/.test(location.search)) { try { localStorage.setItem('hometv.tvui', JSON.stringify('classic')); } catch (e) { /* private mode */ } }
+  const TVW = location.pathname === '/tvw' || (location.pathname === '/tv' && (() => { try { return JSON.parse(localStorage.getItem('hometv.tvui')) === 'web'; } catch (e) { return false; } })());
+  window.htvTvw = TVW;
+  if (!TVW) {
+    if (location.pathname !== '/tv' && wantsTv()) { location.replace('/tv'); return; }
+    if (location.pathname === '/tv') return;   // the old big-screen page, at the end of this file, takes over
+  }
   const view = document.getElementById('view');
   const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const store = {
@@ -60,7 +69,7 @@ window.htvPic = function (u, logoId, esc) {
 
   // ---------- look ----------
   function applyLook() {
-    const theme = store.get('theme', 'auto');
+    const theme = store.get('theme', TVW ? 'dark' : 'auto');
     const light = theme === 'light' || (theme === 'auto' && window.matchMedia('(prefers-color-scheme: light)').matches);
     const a = ACCENTS.find((x) => x.id === store.get('accent', 'amber')) || ACCENTS[0];
     const r = document.documentElement;
@@ -146,7 +155,7 @@ window.htvPic = function (u, logoId, esc) {
   // ---------- home ----------
   // Three versions. "Discover" is the one shown. "For you" (built from what has been watched) and the
   // channel list version are chosen in Settings > Home page.
-  const homeStyle = () => { const v = store.get('homestyle', 'discover'); return v === 'classic' || v === 'foryou' ? v : 'discover'; };
+  const homeStyle = () => { const v = store.get('homestyle', TVW ? 'foryou' : 'discover'); return v === 'classic' || v === 'foryou' ? v : 'discover'; };   // a TV starts on For you
   function home() { const s = homeStyle(); if (s === 'classic') homeClassic(); else if (s === 'foryou') homeForYou(); else homeDiscover(); }
 
   const H = { j: null, at: 0, busy: false, x: {}, y: 0, moved: 0 };
@@ -740,7 +749,7 @@ window.htvPic = function (u, logoId, esc) {
     document.getElementById('content').classList.toggle('watching', mode === 'full');
     if (!v) return;
     if (mode !== 'full') { setLock(false); setOpts(false); }
-    v.controls = mode === 'full' && !W.locked;
+    v.controls = mode === 'full' && !W.locked && !TVW;
     pauseInfo();
     if (mode !== 'full') {
       if (W.open) setList(false);
@@ -1331,9 +1340,16 @@ window.htvPic = function (u, logoId, esc) {
     setTimeout(again, 2500);
   }
   async function settings() {
-    const theme = store.get('theme', 'auto'), accent = store.get('accent', 'amber');
+    const theme = store.get('theme', TVW ? 'dark' : 'auto'), accent = store.get('accent', 'amber');
     const a = ACCENTS.find((x) => x.id === accent) || ACCENTS[0];
-    let h = '<div class="page"><div class="top"><h1>Settings</h1></div><div class="sec" style="margin-top:0"><h2>Appearance</h2></div><div class="card">' +
+    // On a TV, the two choices that are about this TV come first, where the remote lands.
+    const tvCard = !TVW ? '' : '<div class="sec" style="margin-top:0"><h2>This TV</h2></div><div class="card">' +
+        '<div class="mu" style="font-size:13px;margin-bottom:8px">Text size on this TV</div><div class="seg" role="group" aria-label="Text size on this TV">' +
+        [['normal', 'Normal'], ['large', 'Large'], ['larger', 'Extra large']].map((t) => '<button data-tvsize="' + t[0] + '" aria-pressed="' + (store.get('tvwsize', 'large') === t[0]) + '" class="' + (store.get('tvwsize', 'large') === t[0] ? 'on' : '') + '">' + t[1] + '</button>').join('') + '</div>' +
+        '<div class="mu" style="font-size:13px;margin:16px 0 8px">Big screen version</div><div class="seg" role="group" aria-label="Big screen version">' +
+        '<button aria-pressed="true" class="on">New</button><button data-tvold="1" aria-pressed="false">Old TV page</button></div>' +
+        '<div class="mu" style="font-size:12px;margin-top:8px">New is these pages, the same as on a phone or a PC, driven by the remote. Old TV page is the separate one from before, kept until this one does everything it did.</div>' + '</div>';
+    let h = '<div class="page"><div class="top"><h1>Settings</h1></div>' + tvCard + '<div class="sec"' + (TVW ? '' : ' style="margin-top:0"') + '><h2>Appearance</h2></div><div class="card">' +
       '<div class="mu" style="font-size:13px;margin-bottom:8px">Theme</div><div class="seg" role="group" aria-label="Theme">' +
       [['dark', 'Dark'], ['light', 'Light'], ['auto', 'Match device']].map((t) => '<button data-th="' + t[0] + '" aria-pressed="' + (theme === t[0]) + '" class="' + (theme === t[0] ? 'on' : '') + '">' + t[1] + '</button>').join('') + '</div>' +
       '<div style="display:flex;justify-content:space-between;margin:16px 0 10px;font-size:13px"><span class="mu">Highlight colour</span><b>' + a.label + '</b></div><div class="sw">' +
@@ -1348,9 +1364,10 @@ window.htvPic = function (u, logoId, esc) {
       '<div class="mu" style="font-size:13px;margin:16px 0 8px">Rows on the For you page</div><div class="fyrows" role="group" aria-label="Rows on the For you page">' +
       FY_ROWS.map((r) => '<button class="chip' + (fyOff()[r[0]] ? '' : ' on') + '" data-fyrow="' + r[0] + '" aria-pressed="' + !fyOff()[r[0]] + '">' + r[1] + '</button>').join('') + '</div>' +
       '<div class="mu" style="font-size:12px;margin-top:8px">Tap a row to hide it on this device, and again to bring it back.</div>' +
-      '<div class="mu" style="font-size:13px;margin:16px 0 8px">Big screen layout</div><div class="seg" role="group" aria-label="Big screen layout">' +
+      (TVW ? ''
+      : '<div class="mu" style="font-size:13px;margin:16px 0 8px">Big screen layout</div><div class="seg" role="group" aria-label="Big screen layout">' +
       [['auto', 'Auto'], ['on', 'On'], ['off', 'Off']].map((t) => '<button data-tvm="' + t[0] + '" aria-pressed="' + (tvMode() === t[0]) + '" class="' + (tvMode() === t[0] ? 'on' : '') + '">' + t[1] + '</button>').join('') + '</div>' +
-      '<div class="mu" style="font-size:12px;margin-top:8px">Auto uses the big screen layout on TVs only. On opens it on this device, for use with a remote or the arrow keys.</div>' +
+      '<div class="mu" style="font-size:12px;margin-top:8px">Auto uses the big screen layout on TVs only. On opens it on this device, for use with a remote or the arrow keys.</div>') +
       '<div class="mu" style="font-size:13px;margin:16px 0 8px">Empty event channels</div><div class="seg" role="group" aria-label="Empty event channels">' +
       [['1', 'Hide'], ['0', 'Show']].map((t) => '<button data-he="' + t[0] + '" aria-pressed="' + ((hideEmpty() ? '1' : '0') === t[0]) + '" class="' + ((hideEmpty() ? '1' : '0') === t[0] ? 'on' : '') + '">' + t[1] + '</button>').join('') + '</div>' +
       '<div class="mu" style="font-size:12px;margin-top:8px">Live Sport channels with no event on them, going by their name.</div></div>' +
@@ -1411,6 +1428,9 @@ window.htvPic = function (u, logoId, esc) {
     else home();
     if (name !== 'watch') view.scrollTop = name === 'home' && homeStyle() !== 'classic' ? H.y : 0;   // Home keeps its place, so Back from a film returns to the same row
   }
+  // Everything on the pages that a press lands on, by its marker. The TV layer uses the same list to know what the
+  // remote's focus may rest on.
+  const CLICK = '[data-back],[data-leave],[data-prev],[data-more],[data-fit],[data-sleep],[data-lock],[data-dfav],[data-season],[data-ep],[data-list],[data-listclose],[data-tune],[data-lg],[data-group],[data-sub],[data-empties],[data-he],[data-shift],[data-ch],[data-close],[data-retry],[data-stopwait],[data-tap],[data-fav],[data-pip],[data-upd],[data-adcopy],[data-pers],[data-fyrow],[data-hol],[data-full],[data-hs],[data-tvm],[data-day],[data-th],[data-accent],[data-ask],[data-verdict],[data-askclose],[data-paste],[data-savelink],[data-tvsize],[data-tvold]';
   document.getElementById('content').addEventListener('click', (ev) => {
     if (W.mode === 'mini' && ev.target.closest('#player')) {
       if (ev.target.closest('[data-ministop]')) stopPlay();
@@ -1418,7 +1438,7 @@ window.htvPic = function (u, logoId, esc) {
       ev.preventDefault(); return;
     }
     if (W.opts && !ev.target.closest('#opts,[data-more]')) setOpts(false);   // a tap anywhere else closes the options
-    const t = ev.target.closest('[data-back],[data-leave],[data-prev],[data-more],[data-fit],[data-sleep],[data-lock],[data-dfav],[data-season],[data-ep],[data-list],[data-listclose],[data-tune],[data-lg],[data-group],[data-sub],[data-empties],[data-he],[data-shift],[data-ch],[data-close],[data-retry],[data-stopwait],[data-tap],[data-fav],[data-pip],[data-upd],[data-adcopy],[data-pers],[data-fyrow],[data-hol],[data-full],[data-hs],[data-tvm],[data-day],[data-th],[data-accent],[data-ask],[data-verdict],[data-askclose],[data-paste],[data-savelink]');
+    const t = ev.target.closest(CLICK);
     if (!t) return;
     const d = t.dataset;
     if ('back' in d) { if (history.length > 1) history.back(); else location.hash = '#/guide'; }
@@ -1467,6 +1487,8 @@ window.htvPic = function (u, logoId, esc) {
     else if ('hol' in d) { store.set('hol', d.hol); F.at = 0; settings(); }
     else if ('hs' in d) { store.set('homestyle', d.hs); H.x = {}; H.y = 0; settings(); }
     else if ('tvm' in d) { store.set('tvmode', d.tvm); if (wantsTv()) location.href = '/tv'; else settings(); }
+    else if ('tvsize' in d) { store.set('tvwsize', d.tvsize); if (window.htvFit) window.htvFit(); settings(); }
+    else if ('tvold' in d) { store.set('tvui', 'classic'); location.href = '/tv'; }
     else if ('th' in d) { store.set('theme', d.th); applyLook(); settings(); }
     else if ('accent' in d) { store.set('accent', d.accent); applyLook(); settings(); }
   });
@@ -1509,6 +1531,243 @@ window.htvPic = function (u, logoId, esc) {
     if (name === 'watch' && W.open) renderList();
   }, 60000);
 
+
+  // ---------- on a TV: the same pages, driven by a remote ----------
+  // Nothing here draws a page. It lets a remote do what a finger or a mouse does on the pages above: the arrows move
+  // a focus ring over whatever is on the screen, OK presses it, Back goes back. And it sizes the pages for a sofa.
+  // So a change to any page above is a change on the TV as well.
+  if (TVW) (() => {
+    const root = document.documentElement;
+    root.classList.add('tvw');
+    const T = { from: '', mem: new Map(), last: null, edit: null };
+
+    // ----- size. The page is laid out at a fixed width and fitted to the screen: a narrower layout is bigger text.
+    const WIDTH = { normal: 1280, large: 1120, larger: 960 };
+    function fit() {
+      const want = WIDTH[store.get('tvwsize', 'large')] || WIDTH.large;
+      const m = document.querySelector('meta[name="viewport"]');
+      if (m && m.getAttribute('content') !== 'width=' + want) m.setAttribute('content', 'width=' + want);
+      // Where the browser keeps its own width whatever the page asks (a PC browser, the TV app before 0.1.4): zoom instead.
+      const z = Math.abs(window.innerWidth - want) > 8 ? window.innerWidth / want : 1;
+      root.style.zoom = z === 1 ? '' : String(z);
+      root.style.setProperty('--tvh', Math.round(window.innerHeight / z) + 'px');
+      root.classList.toggle('tvshort', window.innerHeight / z < 600);       // Extra large text leaves a short page: the hero drops its second line of text
+    }
+    window.htvFit = fit;
+    fit(); window.addEventListener('resize', fit);
+    setTimeout(() => { try { fetch('/api/app/log', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ kind: 'screen', ui: 'web', w: window.innerWidth, h: window.innerHeight, dpr: window.devicePixelRatio, zoom: root.style.zoom || '1', size: store.get('tvwsize', 'large'), ua: navigator.userAgent }) }).catch(() => {}); } catch (e) { /* best effort */ } }, 3000);
+
+    // ----- what the focus may rest on: links, buttons, boxes, and anything a press lands on (the CLICK list)
+    const NATIVE = 'a[href], button, input, select, textarea';
+    const EXTRA = CLICK + ',[data-pf],[data-tseason],[data-tep],[data-fystep],[data-fysvc],[data-fyback],[data-ministop]';
+    function tag(scope) {   // press targets that are not links or buttons get a place in the focus order
+      scope.querySelectorAll(EXTRA).forEach((el) => { if (!el.matches(NATIVE) && !el.hasAttribute('tabindex')) { el.tabIndex = 0; el.setAttribute('role', 'button'); } });
+    }
+    const usable = (el) => {
+      if (el.disabled || el.tabIndex < 0 || el.type === 'hidden') return false;
+      if (el.closest('[hidden], [aria-hidden="true"], [inert]')) return false;
+      if (!el.getClientRects().length) return false;
+      const cs = getComputedStyle(el);
+      return cs.visibility !== 'hidden' && cs.pointerEvents !== 'none';
+    };
+    const focusables = (scope) => [...scope.querySelectorAll(NATIVE + ', [tabindex]')].filter(usable);
+    // Where the remote is working: the channel list or the options when open, the player when it fills the screen,
+    // the programme sheet when one is up, otherwise the whole page.
+    function scope() {
+      const st = document.getElementById('stage');
+      if (W.mode === 'full' && st) return W.open ? document.getElementById('chlist') : W.opts ? document.getElementById('opts') : st;
+      const sheet = document.getElementById('sheet');
+      if (sheet && sheet.firstElementChild) return sheet;
+      return document.querySelector('.app');
+    }
+    const onForYou = () => S.page === 'home' && !!document.getElementById('fybar');           // the For you home page, whose hero is pinned
+    const zone = (el) => (el.closest('nav.tabs') ? 'rail' : onForYou() && el.closest('#fyhero') ? 'hero' : 'body');
+    // A name for a thing on the page that survives the page being drawn again (so not its classes, which change with state).
+    const sig = (el) => { if (el.dataset.fy) return 'fy:' + el.dataset.fy; if (el.id) return '#' + el.id;
+      const d = Object.keys(el.dataset).filter((k) => !/^tv/.test(k) || k === 'tvsize' || k === 'tvold').sort().map((k) => k + '=' + el.dataset[k]).join('&'), h = el.getAttribute('href') || '';
+      const kind = String(el.className).split(' ').filter((c) => c && !/^(on|tvf|fysel|pgpast|open|sel|now)$/.test(c))[0] || '';   // two links to the same place (a title and its info button) differ by what they are
+      return el.tagName + '.' + kind + '|' + h + '|' + d + (h || d ? '' : '|' + (el.textContent || '').trim().slice(0, 30)); };
+    const bySig = (s, sc) => (s ? focusables(sc || scope()).find((e) => sig(e) === s) : null) || null;
+
+    function focus(el, soft) {        // soft: a default landing place, not somewhere the remote was moved to, so not remembered
+      if (!el) return false;
+      T.mine = !soft;
+      try { el.focus({ preventScroll: true }); } finally { T.mine = false; }
+      if (!el.closest('nav.tabs') && zone(el) !== 'hero') el.scrollIntoView({ block: 'nearest', inline: 'nearest' });   // the page's own scroll-padding keeps it clear of the pinned hero
+      return true;
+    }
+    // Where to start on a page: where the remote was last time on this page, else its main button, else the first thing.
+    function land() {
+      const sc = scope();
+      if (W.mode === 'full') return;                       // the player takes keys with nothing in focus
+      const all = focusables(sc), inView = all.filter((e) => view.contains(e) || (sc !== document.querySelector('.app')));
+      const rem = bySig(T.mem.get(location.hash), sc);
+      const el = rem || inView.find((e) => e.matches('.nhmain, .dwatch')) || inView.find((e) => e.matches('.pg.on')) || inView.find((e) => !e.matches('[data-back],[data-fyback]')) || inView[0] || all[0];
+      if (el) focus(el, !rem);
+    }
+
+    // ----- moving. Within the part of the page the focus is in first (the side menu, the hero, the rows); only when
+    // there is nothing that way does it cross to another part.
+    function nearest(cands, cur, dir) {
+      const a = cur.getBoundingClientRect(), ax = a.left + a.width / 2, ay = a.top + a.height / 2;
+      let best = null, score = Infinity;
+      if (dir === 'left' || dir === 'right') {
+        for (const e of cands) {
+          const b = e.getBoundingClientRect(), over = Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top);
+          if (over < Math.min(a.height, b.height) * 0.5) continue;              // not on this line
+          const d = dir === 'right' ? b.left + b.width / 2 - ax : ax - (b.left + b.width / 2);
+          if (d > 2 && d < score) { score = d; best = e; }
+        }
+        return best;
+      }
+      const c = [];
+      for (const e of cands) {
+        const b = e.getBoundingClientRect(), by = b.top + b.height / 2, d = dir === 'down' ? by - ay : ay - by;
+        if (d <= Math.min(a.height, b.height) * 0.5) continue;                  // not above or below
+        c.push({ e, d, dx: ax < b.left ? b.left - ax : ax > b.right ? ax - b.right : 0 });
+      }
+      if (!c.length) return null;
+      const near = Math.min(...c.map((x) => x.d));
+      for (const x of c) if (x.d <= near + 24 && x.dx < score) { score = x.dx; best = x.e; }   // the nearest line, then the nearest thing on it
+      return best;
+    }
+    function heroMain() { const h = document.getElementById('fyhero'); return h && (h.querySelector('.nhbtns a') || h.querySelector('a, button')); }
+    function move(dir) {
+      T.arrive = 0;
+      const sc = scope(), all = focusables(sc), cur = document.activeElement;
+      if (!cur || !sc.contains(cur) || !all.includes(cur)) { land(); return; }
+      const z = zone(cur), same = all.filter((e) => e !== cur && zone(e) === z);
+      let best = nearest(same, cur, dir);
+      if (!best && sc === document.querySelector('.app')) {
+        const side = dir === 'left' || dir === 'right';
+        if (z === 'hero' && side && onForYou() && cur.closest('.nhbtns') && !(dir === 'left' && F.picks.indexOf(F.sel) <= 0)) {
+          fyStep(dir === 'right' ? 1 : -1); T.from = ''; focus(heroMain()); return;             // past the hero's last button: the next pick
+        }
+        if (z === 'rail') { if (dir === 'right') best = (T.last && document.contains(T.last) && usable(T.last) ? T.last : null) || (land(), null); }
+        else if (dir === 'left') best = document.querySelector('nav.tabs a.on') || document.querySelector('nav.tabs a');
+        else if (z === 'hero' && dir === 'down') best = bySig(T.from) || all.find((e) => zone(e) === 'body');
+        else if (z === 'body' && dir === 'up' && onForYou()) best = heroMain();
+      }
+      // Reading: where the next thing is a long way off, or there is nothing more to land on, Up and Down move the
+      // page itself, so text with no buttons in it (a description, a list of facts) can still be read.
+      if ((dir === 'up' || dir === 'down') && sc === document.querySelector('.app') && z !== 'rail' && !onForYou()) {
+        const v = view.getBoundingClientRect(), b = best && view.contains(best) ? best.getBoundingClientRect() : null;
+        const far = b ? (dir === 'down' ? b.top - v.bottom : v.top - b.bottom) > v.height * 0.25 : !best;
+        if (far) { const was = view.scrollTop; view.scrollTop += (dir === 'down' ? 1 : -1) * view.clientHeight * 0.6; if (Math.abs(view.scrollTop - was) > 1) return; }
+      }
+      if (best) focus(best);
+    }
+
+    // ----- typing. A box takes typing only after OK is pressed on it, so the TV's keyboard does not come up just
+    // because the focus landed there. Enter (the keyboard's search key), Back, Up or Down end the typing.
+    const isBox = (el) => !!el && el.matches && el.matches('input[type="search"], input[type="text"], input:not([type]), textarea') && !el.dataset.tvfixed;
+    function edit(el, on) {
+      if (!el) return;
+      const had = document.activeElement === el;
+      el.blur(); el.readOnly = !on; T.edit = on ? el : null;
+      if (on || had) el.focus({ preventScroll: true });
+      try { if (window.HomeTVApp && HomeTVApp.keyboard) HomeTVApp.keyboard(!!on); } catch (e) { /* not in the TV app */ }
+    }
+    document.addEventListener('focusin', (ev) => {
+      const el = ev.target;
+      if (!el || !el.classList) return;
+      el.classList.add('tvf');
+      if (el.matches('input, textarea')) { if (el.readOnly && T.edit !== el && !el.dataset.tvseen) el.dataset.tvfixed = '1'; el.dataset.tvseen = '1'; if (isBox(el) && T.edit !== el) el.readOnly = true; }
+      // Remember where the remote was moved to on this page. Only moves made here count: a page that puts the focus in its
+      // own box as it draws (Search) must not wipe the place the remote is about to be returned to.
+      if (T.mine && view.contains(el) && !el.closest('#sheet')) { T.last = el; T.lastSig = sig(el); T.mem.set(location.hash, T.lastSig); }
+      if (el.dataset.fy && onForYou() && F.sel !== el.dataset.fy) fySelect(el.dataset.fy);     // the hero shows the card the focus is on
+      H.moved = Date.now();
+    });
+    document.addEventListener('focusout', (ev) => { const el = ev.target; if (el && el.classList) el.classList.remove('tvf'); if (isBox(el) && T.edit === el) { el.readOnly = true; T.edit = null; } });
+
+    // ----- Back. True when it did something; false at the top of Home, where the TV app then offers to leave.
+    function goBack() {
+      if (T.edit) { edit(T.edit, false); return true; }
+      if (W.mode === 'full') {
+        if (W.open) { setList(false); return true; }
+        if (W.opts) { setOpts(false); return true; }
+        stopPlay();                                           // on a TV, leaving the player stops the stream: no small player left running
+        if (history.length > 1) history.back(); else location.replace('#/home');
+        return true;
+      }
+      const sheet = document.getElementById('sheet');
+      if (sheet && sheet.firstElementChild) { sheet.innerHTML = ''; lift(0); focus(bySig(T.lastSig, document.querySelector('.app'))) || land(); return true; }   // the programme sheet: back to the programme it came from
+      const cur = document.activeElement;
+      if (S.page === 'home') {
+        if (cur && zone(cur) === 'hero' && T.from && focus(bySig(T.from))) { T.from = ''; return true; }   // OK took us up to the hero: Back returns to the card
+        if (view.scrollTop > 4 || (cur && cur.closest && zone(cur) !== 'hero' && view.contains(cur))) { view.scrollTop = 0; T.from = ''; focus(heroMain()) || land(); return true; }
+        return false;
+      }
+      if (S.page === 'guide' || S.page === 'search' || S.page === 'settings') location.hash = '#/home';   // the four main pages: Back is Home
+      else if (history.length > 1) history.back(); else location.hash = '#/home';
+      return true;
+    }
+    window.hometvBack = goBack;
+    window.hometvStop = () => { if (!S.play) return false; stopPlay(); if (S.page === 'watch') { if (history.length > 1) history.back(); else location.replace('#/home'); } return true; };
+
+    // ----- keys
+    const BACK = ['Escape', 'GoBack', 'BrowserBack'];
+    const DIR = { ArrowLeft: 'left', ArrowRight: 'right', ArrowUp: 'up', ArrowDown: 'down' };
+    window.addEventListener('keydown', (ev) => {
+      const k = ev.key, el = document.activeElement;
+      if (ev.ctrlKey || ev.metaKey || ev.altKey) return;
+      // typing in a box
+      if (isBox(el)) {
+        const typing = T.edit === el;
+        if (k === 'Enter') { ev.preventDefault(); if (typing) { edit(el, false); move('down'); } else edit(el, true); return; }
+        if (typing && (k === 'ArrowDown' || k === 'ArrowUp')) { ev.preventDefault(); edit(el, false); move(DIR[k]); return; }
+        if (typing && BACK.includes(k)) { ev.preventDefault(); edit(el, false); return; }
+        if (typing) return;                                                       // letters, Backspace, Left and Right belong to the box
+        if (k.length === 1) { el.readOnly = false; T.edit = el; return; }          // a real keyboard: just start typing
+      }
+      // the player, filling the screen
+      if (W.mode === 'full' && !W.open && !W.opts) {
+        const st = document.getElementById('stage'), hud = !!st && st.classList.contains('show') && !!el && st.contains(el) && el.matches('button, a');
+        if (k === 'ChannelUp' || k === 'PageUp') { ev.preventDefault(); ev.stopImmediatePropagation(); zap(1); return; }
+        if (k === 'ChannelDown' || k === 'PageDown') { ev.preventDefault(); ev.stopImmediatePropagation(); zap(-1); return; }
+        if (k === 'MediaPlayPause' || k === 'MediaPlay' || k === 'MediaPause') { const v = document.getElementById('v'); if (v) { ev.preventDefault(); if (v.paused) v.play().catch(() => {}); else v.pause(); } return; }
+        if (!hud) {
+          if (el && st && st.contains(el)) el.blur();
+          if (k === 'ArrowUp') { ev.preventDefault(); zap(1); return; }
+          if (k === 'ArrowDown') { ev.preventDefault(); zap(-1); return; }
+          if (k === 'Enter' || k === ' ' || k === 'ArrowLeft' || k === 'ArrowRight') { ev.preventDefault(); poke(); const b = st && ([...st.querySelectorAll('.over button, .over a')].find(usable) || st.querySelector('.hud [data-list]') || st.querySelector('.hud button')); if (b) b.focus({ preventScroll: true }); return; }   // a stopped stream's Try again first, else the controls
+        } else {
+          poke();                                                                 // the controls stay while they are in use
+          if (k === 'ArrowDown') { ev.preventDefault(); clearTimeout(W.hide); st.classList.remove('show'); el.blur(); return; }   // Down puts them away
+        }
+      }
+      if (DIR[k]) { ev.preventDefault(); move(DIR[k]); return; }
+      if (BACK.includes(k)) { ev.preventDefault(); ev.stopImmediatePropagation(); goBack(); return; }
+      if (k === 'Enter' || k === ' ') {
+        if (!el || el === document.body) { ev.preventDefault(); land(); return; }
+        if (view.contains(el) && !el.closest('#sheet')) { T.last = el; T.lastSig = sig(el); T.mem.set(location.hash, T.lastSig); }   // the thing that was pressed is where to come back to
+        // On For you, OK on a card goes up to the hero, which now shows that card with all its ways to watch.
+        if (el.dataset.fy && onForYou()) { ev.preventDefault(); if (F.sel !== el.dataset.fy) fySelect(el.dataset.fy); T.from = sig(el); focus(heroMain()); return; }
+        if (!el.matches(NATIVE) || (k === ' ' && el.matches('a[href]'))) { ev.preventDefault(); el.click(); }   // not a link or a button, so OK does not press it by itself
+      }
+    }, true);
+
+    // ----- after anything is drawn: give press targets a place in the focus order, and put the focus back if the
+    // thing that had it has been redrawn (the pages redraw themselves every minute).
+    let due = 0;
+    const settle = () => {
+      due = 0;
+      root.classList.toggle('tvfy', onForYou());
+      tag(document.querySelector('.app'));
+      const el = document.activeElement, sc = scope();
+      if (W.mode === 'full') { if (W.open && !sc.contains(el)) focus(sc.querySelector('.clrow.on') || sc.querySelector('.cltabs .on') || focusables(sc)[0]); else if (W.opts && !sc.contains(el)) focus(focusables(sc)[0]); return; }
+      // Arriving on a page (Back from a details page, say): return to where the remote was last time there. The page
+      // may still be filling in (search results, the guide), so keep looking for a few seconds.
+      if (T.arrive) { const back = Date.now() < T.arrive ? bySig(T.mem.get(location.hash), sc) : null; if (back) { T.arrive = 0; if (back !== el) focus(back); return; } if (Date.now() >= T.arrive) T.arrive = 0; }
+      if (el && el !== document.body && document.contains(el) && sc.contains(el) && usable(el)) return;
+      land();
+    };
+    new MutationObserver(() => { if (!due) due = setTimeout(settle, 60); }).observe(document.querySelector('.app'), { childList: true, subtree: true, attributes: true, attributeFilter: ['class', 'hidden', 'aria-hidden'] });
+    window.addEventListener('hashchange', () => { T.from = ''; T.arrive = T.mem.has(location.hash) ? Date.now() + 4000 : 0; if (!due) due = setTimeout(settle, 60); });
+    if (!due) due = setTimeout(settle, 60);
+  })();
+
   applyLook();
   route();
   loadChannels().then(() => { if (!S.play) route(); });
@@ -1519,7 +1778,7 @@ window.htvPic = function (u, logoId, esc) {
    move the focus, OK chooses, Back goes back. A mouse or a finger works too. */
 (function () {
   'use strict';
-  if (location.pathname !== '/tv') return;
+  if (location.pathname !== '/tv' || window.htvTvw) return;
   document.documentElement.classList.add('tv');
   const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const hm = (t) => new Date(t).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
@@ -1573,6 +1832,8 @@ window.htvPic = function (u, logoId, esc) {
     return changed;
   }
   window.addEventListener('resize', () => { if (fit() && T.chans.length && !T.play) draw(true); }); fit();
+  // Tell the server what size of screen this is (once per load): used to size the pages for the TVs.
+  setTimeout(() => { try { fetch('/api/app/log', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ kind: 'screen', ui: 'classic', w: window.innerWidth, h: window.innerHeight, dpr: window.devicePixelRatio, size: textSize(), ua: navigator.userAgent }) }).catch(() => {}); } catch (e) { /* best effort */ } }, 3000);
   // Full screen hides a browser's own bar where the browser allows it. Tried once, on the first press of a key
   // (a browser only allows it from a press). Settings can switch it on and off.
   const fsOn = () => ls.get('tvfs', ISTV ? 'on' : 'off') === 'on';
@@ -1985,6 +2246,7 @@ window.htvPic = function (u, logoId, esc) {
       opts.map((o) => '<button class="f tvchip' + (cur === o[0] ? ' on' : '') + '" data-k="set:' + name + ':' + o[0] + '" data-set="' + name + '" data-v="' + o[0] + '" aria-pressed="' + (cur === o[0]) + '">' + o[1] + '</button>').join('') + '</div></div>';
     const canFs = !!(document.documentElement.requestFullscreen || document.documentElement.webkitRequestFullscreen);
     scroll.innerHTML = '<div class="tvpage tvsetpage"><h1>Settings</h1>' +
+      row('Big screen version', 'New is the same pages as on a phone or a PC, driven by the remote: the one being worked on. This page is the old one, kept for now. Settings on the new one brings you back.', 'tvui', 'classic', [['classic', 'This one'], ['web', 'New']]) +
       row('Home page', 'For you follows what you watch and the time of day. Classic is the page as it was.', 'tvhome', tvHomeStyle(), [['foryou', 'For you'], ['classic', 'Classic']]) +
       row('Text size', 'Makes everything on the big screen bigger or smaller.', 'tvtext', textSize(), SIZES.map((z) => [z[0], z[1]])) +
       row('Full screen', canFs ? (inFs() ? 'On now: the browser\u2019s own bar is hidden.' : 'Hides the browser\u2019s own bar, where the browser allows it. Press OK on On to try it now.') : 'This browser does not offer full screen to web pages.', 'tvfs', fsOn() ? 'on' : 'off', [['on', 'On'], ['off', 'Off']]) +
@@ -2233,6 +2495,7 @@ window.htvPic = function (u, logoId, esc) {
       else if (d.set === 'tvfs') { if (d.v === 'on') goFull(); else leaveFull(); }
       else if (d.set === 'hideempty') { tvApplyHide(); T.g.gy = 0; }
       else if (d.set === 'tvhome' && d.v === 'foryou' && !T.fy) loadFy();
+      else if (d.set === 'tvui' && d.v === 'web') { location.reload(); return; }
       draw(true);
     }
     else if ('page' in d) {
