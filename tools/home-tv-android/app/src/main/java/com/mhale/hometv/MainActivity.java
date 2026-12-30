@@ -233,12 +233,14 @@ public class MainActivity extends Activity {
                 i.addCategory(Intent.CATEGORY_BROWSABLE);
                 i.setComponent(null);
                 i.setSelector(null);
-                i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK);
                 startActivity(i);
                 opened = "intent";
             } else if (!scheme.equals("http") && !scheme.equals("https")) {
                 // an app's own kind of link (nuvio: and the like): whichever app owns it
-                startActivity(new Intent(Intent.ACTION_VIEW, uri).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+                // Started afresh each time: an app that is already open (Nuvio on an earlier title) otherwise comes
+                // back showing what it had, not the title asked for (seen on the Shield, 30 Dec).
+                startActivity(new Intent(Intent.ACTION_VIEW, uri).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK));
                 opened = "own link";
             } else {
                 opened = openWebLink(uri, tried);
@@ -261,7 +263,7 @@ public class MainActivity extends Activity {
         // 1. an app that says it opens this very link (not a browser, not this app)
         for (String pkg : handlers(pm, uri)) {
             if (pkg.equals(getPackageName()) || browsers.contains(pkg)) continue;
-            if (start(new Intent(Intent.ACTION_VIEW, uri).setPackage(pkg))) return "link, claimed by " + pkg;
+            if (start(new Intent(Intent.ACTION_VIEW, uri).setPackage(pkg).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TASK))) return "link, claimed by " + pkg;
             tried.put("claimed by " + pkg + " but would not start");
         }
         // 2. the service's own app: offer it the link; if it will not take it, open the app at least
@@ -271,11 +273,11 @@ public class MainActivity extends Activity {
             for (Map.Entry<String, String> app : tvApps(pm).entrySet()) {
                 if (!app.getValue().toLowerCase(Locale.ROOT).matches(rule[1])) continue;
                 String pkg = app.getKey();
-                if (start(new Intent(Intent.ACTION_VIEW, uri).setPackage(pkg))) return "link, given to " + pkg;
+                if (start(new Intent(Intent.ACTION_VIEW, uri).setPackage(pkg).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TASK))) return "link, given to " + pkg;
                 tried.put(pkg + " does not take the link");
                 // Some TV apps (the Shield's iPlayer) have a screen made for links that they do not announce. Try it by name.
                 for (String act : deepLinkScreens(pm, pkg)) {
-                    if (start(new Intent(Intent.ACTION_VIEW, uri).setClassName(pkg, act))) return "link, sent to " + act;
+                    if (start(new Intent(Intent.ACTION_VIEW, uri).setClassName(pkg, act).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TASK))) return "link, sent to " + act;
                     tried.put(act + " would not start");
                 }
                 Intent launch = pm.getLeanbackLaunchIntentForPackage(pkg);
