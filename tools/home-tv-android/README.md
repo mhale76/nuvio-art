@@ -45,3 +45,5 @@ GitHub builds it (`.github/workflows/home-tv-android.yml`) when this folder chan
 Updating is the same third step.
 
 Plain Java, one activity, no libraries. Android 5.1 (API 22) and later.
+
+First build: 30 Dec 2026.
