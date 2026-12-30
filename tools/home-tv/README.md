@@ -655,6 +655,14 @@ to 105; one left part-way on a TV stays. And the shows that the `FY_SKIP_GROUPS`
 are for (the channel names, so Gavin & Stacey, The IT Crowd, Modern Family, Ghosts) are
 kept out of **every** For you list by title, not just off Live now.
 
+0.32.2: **the same event on two channels is one pick.** Channels word a title differently
+("Live 3rd Women's T20 SA v IND" on one, "Live Women's 3rd T20 - SA v IND" on another), so
+live titles are compared as sets of words in any order (seven in ten shared is the same),
+and a fixture "X v Y" also matches when both sides match however the rest is worded or
+shortened ("Perth.S v Sydney.T", "Perth Scorchers v Sydney Thunder"). The two showings
+must also overlap in time. The lowest channel number is kept; a pick's `also` lists the
+other channel numbers. Applies to the hero's picks and the Live now row.
+
 Not built yet: sound track choice, subtitles, reminders.
 
 ## Files

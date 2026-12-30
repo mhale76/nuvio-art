@@ -78,7 +78,7 @@ const os = require('os');
 const crypto = require('crypto');
 const { spawn, spawnSync } = require('child_process');
 
-const VERSION = '0.32.1';
+const VERSION = '0.32.2';
 const DISPATCHARR = (process.env.DISPATCHARR_URL || 'http://192.168.1.29:9191').replace(/\/$/, '');
 const PORT = parseInt(process.env.PORT || '8412', 10);
 const REFRESH_MS = parseInt(process.env.REFRESH_MINUTES || '30', 10) * 60000;
@@ -1975,6 +1975,31 @@ const FY_SPORT = (process.env.FY_SPORT || '').split(',').map((s) => norm(s)).fil
 // Horse racing is left out of the picks unless it is one of the big races (FY_SPORT naming it brings it back).
 const RACING = /\bracing\b|\braces\b/i, NOT_HORSE = /\b(motor|touring|cars?|trucks?|bikes?|motogp|cycling|drag|speedway|formula|nascar|indycar|rally|sailing|rowing|boat)\b/i;
 const BIG_RACE = /grand national|gold cup|\bderby\b|royal ascot|cheltenham festival|king george|champion hurdle|champion chase|guineas|st\.? leger|\boaks\b|champions day/i;
+// The same event on two channels is one pick. Channels word a title differently ("Live 3rd Women's T20 SA v IND",
+// "Live Women's 3rd T20 - SA v IND"), so titles are compared as sets of words, whatever their order: the same set, or
+// nearly (seven words in ten shared), is the same event when the two showings also overlap in time.
+const EV_STOP = new Set(['live', 'the', 'a', 'of', 'and', 'v', 'vs', 'at', 'from', 'in', 'day', 'coverage']);
+const evWords = (t) => [...new Set(norm(t).split(' ').filter((w) => w && !EV_STOP.has(w) && (w.length > 1 || /\d/.test(w))))].sort();
+// A fixture ("X v Y") is also the same when both sides match, however the rest is worded or shortened
+// ("Perth.S v Sydney.T" and "Perth Scorchers v Sydney Thunder"): the word nearest the "v" on each side must be among the
+// two words the other title has on that side.
+function evSides(t) {
+  const w = norm(t).split(' '), i = w.indexOf('v') >= 0 ? w.indexOf('v') : w.indexOf('vs'), ok = (x) => (x.length > 1 || /\d/.test(x)) && !EV_STOP.has(x);
+  if (i < 1 || i >= w.length - 1) return null;
+  const before = w.slice(0, i).filter(ok).slice(-2), after = w.slice(i + 1).filter(ok).slice(0, 2);
+  return before.length && after.length ? { before, after } : null;
+}
+function sameEvent(a, b) {
+  const A = evWords(a), B = new Set(evWords(b));
+  if (!A.length || !B.size) return false;
+  const both = A.filter((w) => B.has(w)).length;
+  if (both / (A.length + B.size - both) >= 0.7) return true;
+  const x = evSides(a), y = evSides(b);
+  if (!x || !y) return false;
+  const nb = (s) => s.before[s.before.length - 1], na = (s) => s.after[0];
+  return (y.before.includes(nb(x)) || x.before.includes(nb(y))) && (y.after.includes(na(x)) || x.after.includes(na(y)));
+}
+const overlaps = (p, q) => Math.min(p.e, q.e) - Math.max(p.s, q.s) >= 0.5 * Math.min(p.e - p.s, q.e - q.s);
 const dullRacing = (t, c, d) => ((RACING.test(t) && !NOT_HORSE.test(t)) || /\bracing\b/i.test(c.name || '')) && !BIG_RACE.test(t + ' ' + (d || '')) && !FY_SPORT.some((s) => norm(t).includes(s));
 // Channel groups kept off the For you page: the viewer knows these are there (his own Plex-built show channels).
 const FY_SKIP_GROUPS = (process.env.FY_SKIP_GROUPS === undefined ? 'Plex Shows' : process.env.FY_SKIP_GROUPS).split(',').map((s) => s.trim().toLowerCase()).filter(Boolean);
@@ -2409,7 +2434,7 @@ async function liveCands(now, slot, card, seenShow) {
       const t = cleanTitle(p.t), k = norm(t), mins = (p.e - p.s) / 60000;
       if (k.length < 2 || dullRacing(t, c, p.d)) continue;
       const liveEvent = /^live\b/i.test(t) && !/^live:?\s+sky sports\b/i.test(t) && (sporty || /sport/i.test(p.c || '')) && mins >= 60;
-      if (liveEvent) { let o = sport.get(k); if (!o) { o = { t, k, list: [] }; sport.set(k, o); } o.list.push({ c, p }); continue; }
+      if (liveEvent) { let o = [...sport.values()].find((y) => y.k === k || (sameEvent(y.t, t) && overlaps(y.list[0].p, p))); if (!o) { o = { t, k, list: [] }; sport.set(k, o); } o.list.push({ c, p, t }); continue; }
       if (sporty) continue;
       const seed = seeds.some((s) => k === s || k.startsWith(s)), aT = affinity('t|' + k, slot), aC = affinity('c|' + c.id, slot), known = seenShow.has(k);
       if (isFilm(p, c)) { if (p.s > now || (now - p.s) / (p.e - p.s) <= 0.35) raw.push({ why: 'filmtv', c, p, t, k, base: timing(p) }); continue; }
@@ -2420,7 +2445,7 @@ async function liveCands(now, slot, card, seenShow) {
   }
   // the same title once, on its lowest channel number
   const num = (c) => (typeof c.num === 'number' ? c.num : 1e9), once = new Map();
-  for (const x of raw.sort((a, b) => num(a.c) - num(b.c))) if (!once.has(x.why + '|' + x.k)) once.set(x.why + '|' + x.k, x);
+  for (const x of raw.sort((a, b) => num(a.c) - num(b.c))) if (!once.has(x.why + '|' + x.k) && ![...once.values()].some((y) => y.why === x.why && sameEvent(y.t, x.t) && overlaps(y.p, x.p))) once.set(x.why + '|' + x.k, x);
   const list = [...once.values()];
   const films = list.filter((x) => x.why === 'filmtv').slice(0, 14), pops = list.filter((x) => x.why === 'poplive').slice(0, 10), lives = list.filter((x) => x.why === 'live').slice(0, 10);
   const look = films.concat(pops, lives);
@@ -2449,9 +2474,10 @@ async function liveCands(now, slot, card, seenShow) {
   for (const o of sport.values()) {
     o.list.sort((a, b) => num(a.c) - num(b.c));
     const first = o.list[0], big = o.list.length >= 2 || o.list.some((y) => /main event/i.test(y.c.name) || mainNum(y.c));
+    if (first.t) o.t = first.t;                                   // the wording of the channel that is kept (the lowest number)
     const pref = FY_SPORT.some((s) => o.k.includes(s)) || affinity('t|' + o.k, slot).n >= 1.5 || o.list.some((y) => affinity('c|' + y.c.id, slot).n >= 1.5);
     out.push({ why: 'sport', score: timing(first.p) * (big ? 1.25 : 0.8) * (pref ? 1.6 : 1), x: { chan: chan({ c: first.c, p: first.p, t: o.t }), title: o.t, kind: 'ch' },
-      reason: 'Live sport ' + when(first), big, pref });
+      reason: 'Live sport ' + when(first), big, pref, also: o.list.slice(1).map((y) => y.c.num) });
   }
   return out;
 }
@@ -2628,7 +2654,7 @@ async function forYou(now, hol) {
   const tookTitle = new Set();      // a programme once, whether it came as a title or as a channel
   for (const c of FY_ORDER === 'fixed' ? [] : cands) {
     const k = keyOf(c.x), tk = norm(c.x.title || '');
-    if (picks.length >= 6 || took.has(k) || (tk && tookTitle.has(tk)) || (per[c.why] || 0) >= FY_CAP[c.why]) continue;
+    if (picks.length >= 6 || took.has(k) || (tk && tookTitle.has(tk)) || (per[c.why] || 0) >= FY_CAP[c.why] || (c.x.chan && picks.some((y) => y.chan && sameEvent(y.title || '', c.x.title || '') && overlaps(y.chan, c.x.chan)))) continue;
     took.add(k); tookTitle.add(tk); per[c.why] = (per[c.why] || 0) + 1;
     picks.push(Object.assign({}, c.x, { reason: c.reason, why: c.why, score: Math.round(c.score * 100) / 100 }));
   }
@@ -2649,7 +2675,7 @@ async function forYou(now, hol) {
   }
   // Live now: what is on at this moment that is his (watchlist, series he watches) or worth a look (the live picks). Films have their own row.
   const liveNow = [], lnSeen = new Set();
-  const addLive = (x, why, why2) => { const k = norm(x.title || ''); if (!k || lnSeen.has(k) || liveNow.length >= 14) return; lnSeen.add(k); liveNow.push(Object.assign({}, x, { reason: why, why: why2, live: true })); };
+  const addLive = (x, why, why2) => { const k = norm(x.title || ''); if (!k || lnSeen.has(k) || liveNow.length >= 14 || liveNow.some((y) => sameEvent(y.title || '', x.title || ''))) return; lnSeen.add(k); liveNow.push(Object.assign({}, x, { reason: why, why: why2, live: true })); };
   wlTv.filter((x) => x.tv.on && !x.tv.loop).forEach((x) => addLive(x, 'On your watchlist, on now', 'tonight'));
   liveAll.filter((c) => c.why !== 'filmtv' && (c.x.chan ? c.x.chan.on : c.x.tv && c.x.tv.on)).sort((a, b) => b.score - a.score).slice(0, 10).forEach((c) => addLive(c.x, c.reason, c.why));
   yoursOnTv.filter((x) => x.tv.on).forEach((x) => addLive(x, 'You watch this series, on now', 'live'));
@@ -2975,6 +3001,7 @@ async function handle(req, res) {
     const days = (key) => { const o = habit.by.get(key), out = {}; if (o && o.n) for (const [k, v] of Object.entries(o.pd)) { const d = k.split('|')[1]; out[d] = Math.round(((out[d] || 0) + 100 * v / o.n) * 10) / 10; } return out; };
     const q = url.searchParams, extra = {};
     if (process.env.FY_TEST === '1' && q.get('film')) extra.film_out = await filmOut(Number(q.get('film')) || 0, q.get('date') || '', fyNow);
+    if (process.env.FY_TEST === '1' && q.get('same')) extra.same_event = sameEvent(q.get('same'), q.get('as') || '');
     if (process.env.FY_TEST === '1' && q.get('racing')) extra.racing_left_out = dullRacing(q.get('racing'), { name: q.get('chan') || '' }, q.get('desc') || '');
     return json(res, 200, Object.assign(extra, { habits: { events_used: habit.events, bulk_ignored: habit.bulk, on_demand_by_part_pct: share('*od'), live_by_part_pct: share('*live'), on_demand_by_day_pct: days('*od'), titles: habit.by.size },
       log: { plays: view.plays.length, taps: view.taps.length, first: view.plays.length ? view.plays[0].at : null }, aff: url.searchParams.get('title') ? affinity('t|' + norm(url.searchParams.get('title')), slotOf(fyNow, url.searchParams.get('hol') === '1')) : undefined, bank_holidays: bank.days.size, seeds: FY_SEEDS, sport: FY_SPORT }, fy.debug || {}));
