@@ -648,6 +648,13 @@ services, Films on TV, **Catch up**, New episodes coming, Watched lately, Watchl
   falls back to the showing's page in Home TV.
 - **Any row can be switched off** on a device: Settings > Layout > Rows on the For you page.
 
+0.32.1: **Catch up is first run only.** A series TMDB knows is kept only if it had a new
+episode in the fortnight before the showing, so repeats of older series (the comedies on
+E4 and the like) drop out; a programme TMDB does not know is kept only from channels 101
+to 105; one left part-way on a TV stays. And the shows that the `FY_SKIP_GROUPS` channels
+are for (the channel names, so Gavin & Stacey, The IT Crowd, Modern Family, Ghosts) are
+kept out of **every** For you list by title, not just off Live now.
+
 Not built yet: sound track choice, subtitles, reminders.
 
 ## Files

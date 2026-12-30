@@ -78,7 +78,7 @@ const os = require('os');
 const crypto = require('crypto');
 const { spawn, spawnSync } = require('child_process');
 
-const VERSION = '0.32.0';
+const VERSION = '0.32.1';
 const DISPATCHARR = (process.env.DISPATCHARR_URL || 'http://192.168.1.29:9191').replace(/\/$/, '');
 const PORT = parseInt(process.env.PORT || '8412', 10);
 const REFRESH_MS = parseInt(process.env.REFRESH_MINUTES || '30', 10) * 60000;
@@ -1979,6 +1979,17 @@ const dullRacing = (t, c, d) => ((RACING.test(t) && !NOT_HORSE.test(t)) || /\bra
 // Channel groups kept off the For you page: the viewer knows these are there (his own Plex-built show channels).
 const FY_SKIP_GROUPS = (process.env.FY_SKIP_GROUPS === undefined ? 'Plex Shows' : process.env.FY_SKIP_GROUPS).split(',').map((s) => s.trim().toLowerCase()).filter(Boolean);
 const fySkip = (c) => FY_SKIP_GROUPS.indexOf(String((c && c.group) || '').toLowerCase()) >= 0;
+// ... and the shows those channels are for, by title, are kept out of every For you list: he knows he has them.
+function fySkipTitles(now) {
+  const out = new Set();
+  for (const c of state.channels) {
+    if (!fySkip(c)) continue;
+    out.add(norm(cleanTitle(c.name)));
+    const cur = nowNext(c, now).cur; if (cur) out.add(norm(cleanTitle(cur.t)));
+  }
+  out.delete('');
+  return out;
+}
 // Starting habits, in the viewer's own words (30 Dec 2026), used until the log has evidence: "part:Title|Title;part:Title".
 const FY_SEEDS = (() => {
   const out = {}, src = process.env.FY_SEEDS === undefined ? 'morning:Good Morning Britain|Everybody Loves Raymond' : process.env.FY_SEEDS;
@@ -2447,7 +2458,10 @@ async function liveCands(now, slot, card, seenShow) {
 // Catch up: programmes shown in the days kept, on channels whose broadcaster has a catch-up app, best first. "Key" is:
 // recent, prime time, on a main channel, a series he follows or has watched live, left part-way on a TV, well rated.
 // It learns from use: a programme or a channel he has caught up on from this row before counts for more.
-async function catchUps(now, seenShow, tvPart) {
+// First run only: a series TMDB knows must have had a new episode in the fortnight before the showing (so repeats of
+// older series drop out); a programme TMDB does not know is kept only from a main channel. One left part-way on a TV stays.
+const catchKept = { at: 0, list: [] };
+async function catchUps(now, seenShow, tvPart, hide) {
   if (!HISTORY_DAYS) return [];
   const num = (c) => (typeof c.num === 'number' ? c.num : 1e9), best = new Map();
   const taps = view.taps.filter((x) => x.why === 'catch'), tapT = new Map(), tapC = new Map();
@@ -2465,27 +2479,42 @@ async function catchUps(now, seenShow, tvPart) {
     for (const p of progsFor(c)) {
       if (p.e > now) break;
       const mins = (p.e - p.s) / 60000, t = cleanTitle(p.t), k = norm(t), hour = new Date(p.s).getHours();
-      if (mins < 25 || k.length < 2 || /\b(news|weather|newsnight)\b/i.test(p.t) || isFilm(p, c) || dullRacing(t, c, p.d) || full.has(c.id + '|' + p.s)) continue;
+      if (mins < 25 || k.length < 2 || (hide && hide.has(k)) || /\b(news|weather|newsnight)\b/i.test(p.t) || isFilm(p, c) || dullRacing(t, c, p.d) || full.has(c.id + '|' + p.s)) continue;
       const mine = seenShow.has(k), lv = liveN.get(k) || 0, pw = part.has(c.id + '|' + p.s);
       if (hour < 18 && !mine && lv < 2 && !pw) continue;                       // daytime only when it is his
       const days = (now - p.e) / 86400000, main = num(c) >= 101 && num(c) <= 105;
       const score = (1 / (1 + days / 2)) * (main ? 1.25 : 1) * (hour >= 19 && hour <= 21 ? 1.2 : 1) * (mine ? 1.8 : 1) * (lv >= 2 ? 1.5 : 1) * (pw ? 2 : 1)
         * (1 + 0.4 * Math.min(3, tapT.get(k) || 0)) * (1 + 0.15 * Math.min(4, tapC.get('ch:' + c.id) || 0));
       const o = best.get(k);
-      if (!o || score > o.score) best.set(k, { c, p, t, k, svc: b[1], score, why: pw ? 'Part-watched on TV' : mine ? 'You watch this series' : lv >= 2 ? 'You watch this live' : (tapT.get(k) ? 'You caught up on this before' : '') });
+      if (!o || score > o.score) best.set(k, { c, p, t, k, svc: b[1], score, pw, main, why: pw ? 'Part-watched on TV' : mine ? 'You watch this series' : lv >= 2 ? 'You watch this live' : (tapT.get(k) ? 'You caught up on this before' : '') });
     }
   }
-  const top = [...best.values()].sort((a, b) => b.score - a.score).slice(0, 36);
-  if (TMDB_KEY) await Promise.race([pool(top, 6, async (x) => { try { x.tm = await lookup(x.p, x.c); } catch (e) { x.tm = null; } }), new Promise((r) => setTimeout(r, 4000))]);
-  for (const x of top) { const r = x.tm && x.tm.kind === 'tv' ? x.tm.rating || 0 : 0; x.score *= r >= 8 ? 1.25 : r >= 7 ? 1.1 : r ? 0.95 : 0.9; }
+  const top = [...best.values()].sort((a, b) => b.score - a.score).slice(0, 70);
+  let looked = !TMDB_KEY;
+  if (TMDB_KEY) await Promise.race([pool(top, 8, async (x) => {
+    try { x.tm = await lookup(x.p, x.c); } catch (e) { x.tm = null; }
+    if (x.tm && x.tm.kind === 'tv' && x.tm.id) { try { x.air = await showAir({ tmdb: x.tm.id, title: x.tm.title }); } catch (e) { x.air = null; } }
+    x.done = true;
+  }).then(() => { looked = true; }), new Promise((r) => setTimeout(r, 7000))]);
+  if (!looked && catchKept.list.length && now - catchKept.at < 6 * 3600000) return catchKept.list;      // TMDB slow: the last good row, not a half-checked one
+  const firstRun = (x) => {
+    if (x.pw) return true;
+    if (TMDB_KEY && !x.done) return false;                                   // not checked in time
+    if (x.tm && x.tm.kind === 'tv') { const last = x.air && x.air.last; return !!(last && last.air >= dayStr(x.p.s - 14 * 86400000)); }
+    if (x.tm && x.tm.kind === 'movie') return false;
+    return x.main;
+  };
+  const fresh = top.filter(firstRun);
+  for (const x of fresh) { const r = x.tm && x.tm.kind === 'tv' ? x.tm.rating || 0 : 0; x.score *= r >= 8 ? 1.25 : r >= 7 ? 1.1 : r ? 0.95 : 0.9; }
   const per = new Map(), out = [];
-  for (const x of top.sort((a, b) => b.score - a.score)) {
+  for (const x of fresh.sort((a, b) => b.score - a.score)) {
     const n = per.get(x.c.id) || 0;
     if (n >= 4) continue;
     per.set(x.c.id, n + 1);
     out.push({ ch: x.c.id, num: x.c.num, name: x.c.name, logo: !!x.c.logo, s: x.p.s, e: x.p.e, t: x.t, img: artFor(x.p), wide: (x.tm && x.tm.backdrop) || '', svc: x.svc, why: x.why, score: Math.round(x.score * 100) / 100 });
     if (out.length >= 20) break;
   }
+  if (looked) { catchKept.at = now; catchKept.list = out; }
   return out;
 }
 async function forYou(now, hol) {
@@ -2494,6 +2523,8 @@ async function forYou(now, hol) {
   await Promise.race([bankDays(now), new Promise((r) => setTimeout(r, 3000))]);
   const slot = slotOf(now, hol);
   buildHabits(now);
+  // The shows his own Plex-built channels are for: kept out of every list on this page (series only, by title).
+  const hideT = fySkipTitles(now), hid = (x) => x.kind !== 'movie' && hideT.has(norm(x.title || ''));
   // What is also on TV, worked out first for every title that will be on the page (most are not in the guide at all).
   const tvOf = new Map(), tvKey = (kind, m) => kind + '|' + meKey(m);
   const wanted = [];
@@ -2504,7 +2535,7 @@ async function forYou(now, hol) {
   await Promise.race([pool(wanted, 6, async (w) => { tvOf.set(w[0], await onTvFor(w[2], w[1], now, fySkip)); }).then(() => { tvDone = true; }), new Promise((r) => setTimeout(r, 6000))]);
   const card = (kind, m, extra) => Object.assign({ kind, title: m.title, year: m.year || 0, poster: m.poster || '', backdrop: m.backdrop || '', imdb: m.imdb, tmdb: m.tmdb,
     nuvio: nuvioLink(kind, m), tv: tvOf.get(tvKey(kind, m)) || null }, extra);
-  const resume = me.playback.filter((x) => x.pct >= 1 && x.pct < 95).slice(0, 20)
+  const resume = me.playback.filter((x) => x.pct >= 1 && x.pct < 95 && !hid(x)).slice(0, 20)
     .map((x) => card(x.kind, x, { pct: x.pct, at: x.at, s: x.s, e: x.e, epTitle: x.epTitle, left: x.runtime ? Math.max(1, Math.round(x.runtime * (100 - x.pct) / 100)) : 0 }));
   const inPlay = new Set(me.playback.filter((x) => x.kind === 'tv').map(meKey));
   let films2 = [], filmsDone = !TMDB_KEY;
@@ -2524,14 +2555,14 @@ async function forYou(now, hol) {
     new Promise((r) => setTimeout(r, 6000))]);
   for (const sh of recentShows) {
     const n = sh._n; delete sh._n;
-    if (!n) continue;
+    if (!n || hid(sh)) continue;
     next.push(card('tv', sh, { s: n.s, e: n.e, epTitle: n.name, still: n.still || '', soon: n.soon || '', last: sh.last, tmdb: sh.tmdb || n.tmdb }));
   }
   const seenFilm = new Set(me.films.map(meKey)), seenShow = new Set(me.shows.map(meKey));
-  const wl = me.watchlist.slice(0, 120).map((m) => card(m.kind, m, { desc: m.desc || '', seen: (m.kind === 'tv' ? seenShow : seenFilm).has(meKey(m)) }));
+  const wl = me.watchlist.slice(0, 120).filter((m) => !hid(m)).map((m) => card(m.kind, m, { desc: m.desc || '', seen: (m.kind === 'tv' ? seenShow : seenFilm).has(meKey(m)) }));
   const wlTv = wl.filter((x) => x.tv).sort((a, b) => (a.tv.loop - b.tv.loop) || a.tv.s - b.tv.s);
   const recent = me.films.slice(0, 30).map((m) => card('movie', m, { at: m.at }))
-    .concat(me.shows.slice(0, 30).map((s) => card('tv', s, { at: s.last }))).sort((a, b) => b.at - a.at).slice(0, 24);
+    .concat(me.shows.slice(0, 30).filter((s) => !hid(s)).map((s) => card('tv', s, { at: s.last }))).sort((a, b) => b.at - a.at).slice(0, 24);
   const wlRest = wl.filter((x) => !x.tv).slice(0, 60);
   let arted = !TMDB_KEY;
   if (TMDB_KEY) {
@@ -2541,7 +2572,7 @@ async function forYou(now, hol) {
   }
   // Series from the viewing history that are on TV in the next two days (not the always-on channels).
   const wlKeys = new Set(wlTv.map((x) => x.kind + '|' + meKey(x)));
-  const yoursOnTv = me.shows.slice(0, 40).map((sh) => card('tv', sh, { last: sh.last })).filter((x) => x.tv && !x.tv.loop && x.tv.s - now < 48 * 3600000 && !wlKeys.has('tv|' + meKey(x)))
+  const yoursOnTv = me.shows.slice(0, 40).filter((s) => !hid(s)).map((sh) => card('tv', sh, { last: sh.last })).filter((x) => x.tv && !x.tv.loop && x.tv.s - now < 48 * 3600000 && !wlKeys.has('tv|' + meKey(x)))
     .sort((a, b) => a.tv.s - b.tv.s).slice(0, 12);
   // One "New on" row per service: films already seen are left out, series already started are marked.
   const seenTmdb = { movie: new Set(me.films.map((x) => x.tmdb).filter(Boolean)), tv: new Set(me.shows.map((x) => x.tmdb).filter(Boolean)) };
@@ -2553,7 +2584,7 @@ async function forYou(now, hol) {
       const items = (await fyService(svc, now)) || [];
       const cards = items.map((m) => {
         const seen = seenTmdb[m.kind].has(m.tmdb) || seenTitle[m.kind].has(m.kind === 'tv' ? norm(m.title) : norm(m.title) + '|' + m.year);
-        return m.kind === 'movie' && seen ? null : card(m.kind, m, { desc: m.desc, rating: m.rating, svc: svc.name, seen });
+        return (m.kind === 'movie' && seen) || hid(m) ? null : card(m.kind, m, { desc: m.desc, rating: m.rating, svc: svc.name, seen });
       }).filter(Boolean).slice(0, 14);
       if (cards.length) services[i] = { id: svc.id, name: svc.name, items: cards };
     }).then(() => { svcDone = true; }), new Promise((r) => setTimeout(r, 7000))]);
@@ -2571,7 +2602,7 @@ async function forYou(now, hol) {
     fresh: (x) => 'New on ' + x.svc };
   // Every candidate is scored for this slot; the best lead, at most two of a kind, and one pick is always something different.
   const pr = Object.assign({}, PRIOR[slot.part]), od = odBoost(slot), lv = liveBoost(slot), cands = [];
-  const tvPart = livePart(now);
+  const tvPart = livePart(now).filter((x) => !hid(x));
   for (const x of tvPart) { const p = progsFor(state.byId.get(x.chan.id)).find((q) => q.s === x.chan.s); x.chan.img = p ? artFor(p) : ''; }
   tvPart.slice(0, 2).forEach((x, i) => cands.push({ why: 'tvpart', score: pr.resume * (x.chan.on ? 1.1 : 0.85) * Math.pow(0.9, i), x, reason: x.chan.on ? 'Still on, ' + x.left + ' min left' : 'Part-watched on TV' }));
   if (slot.day !== 'weekday') { pr.filmtv *= 1.15; pr.sport *= 1.15; if (slot.part === 'morning') pr.live *= 0.9; }
@@ -2585,7 +2616,7 @@ async function forYou(now, hol) {
     cands.push({ why: 'tonight', score: pr.tonight * (x.tv.on ? 1.2 : soon ? 1 : 0.45), x: soon ? Object.assign({}, x, { live: true }) : x, reason: reason.tonight(x) }); });
   fresh.slice(0, 6).forEach((x, i) => cands.push({ why: 'fresh', score: pr.fresh * od * Math.pow(0.93, i), x, reason: reason.fresh(x) }));
   let liveDone = false, liveAll = [];
-  await Promise.race([liveCands(now, slot, card, seenTitle.tv).then((l) => { liveAll = l; for (const c of l) { c.score *= pr[c.why] * lv; cands.push(c); } liveDone = true; }, (e) => { liveDone = true; log('live picks failed:', e && e.message); }), new Promise((r) => setTimeout(r, 7000))]);
+  await Promise.race([liveCands(now, slot, card, seenTitle.tv).then((l0) => { const l = l0.filter((c) => !hid(c.x)); liveAll = l; for (const c of l) { c.score *= pr[c.why] * lv; cands.push(c); } liveDone = true; }, (e) => { liveDone = true; log('live picks failed:', e && e.message); }), new Promise((r) => setTimeout(r, 7000))]);
   // a small shuffle that holds for the slot, so near-ties take turns from day to day
   for (const c of cands) c.score *= 1 + 0.1 * ((hash32(keyOf(c.x) + slot.ymd + slot.part) % 1000) / 1000 - 0.5);
   cands.sort((a, b) => b.score - a.score);
@@ -2634,12 +2665,12 @@ async function forYou(now, hol) {
       const q = f.rating >= 7.5 ? 1.3 : f.rating >= 6.5 ? 1 : f.rating ? 0.7 : 0.6, v = f.tmdb ? stand.get('movie|' + f.tmdb) || 0 : 0, seen = !!f.tmdb && seenTmdb.movie.has(f.tmdb);
       return Object.assign({}, f, { seen, listed: v > 0, score: Math.round(100 * time * q * (1 + Math.min(1, v) * 0.5) * (seen ? 0.7 : 1)) / 100 });
     }).sort((a, b) => b.score - a.score || a.s - b.s);
-    catchUp = await Promise.race([catchUps(now, seenTitle.tv, tvPart), new Promise((r) => setTimeout(() => r([]), 5000))]);
+    catchUp = await Promise.race([catchUps(now, seenTitle.tv, tvPart, hideT), new Promise((r) => setTimeout(() => r(catchKept.list), 9000))]);
   } catch (e) { log('films and catch-up rows failed:', e && e.message); }
   fy.debug = { slot, od: Math.round(od * 100) / 100, live: Math.round(lv * 100) / 100, different_pool: diffPool.length, cands: cands.slice(0, 30).map((c) => ({ why: c.why, title: c.x.title, score: Math.round(c.score * 100) / 100, reason: c.reason })) };
   // New episodes coming: the next episode of any series followed to its latest or previous run, due within 45 days.
   const soonKeys = new Set(), soonAll = [];
-  const addSoon = (x) => { const k = meKey(x); if (!soonKeys.has(k)) { soonKeys.add(k); soonAll.push(x); } };
+  const addSoon = (x) => { const k = meKey(x); if (!hid(x) && !soonKeys.has(k)) { soonKeys.add(k); soonAll.push(x); } };
   next.filter((x) => x.soon).forEach(addSoon);
   for (const sh of me.shows) {
     const a = airOf.get(sh);
