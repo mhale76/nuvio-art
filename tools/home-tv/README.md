@@ -603,6 +603,13 @@ yet: `/api/lists/survey` shows the result (`?part=rows|folded|all|titles|franchi
   one in the franchise's own order. Where one franchise sits inside another and both
   offer the same next title, the smaller one speaks for it and names the bigger.
 
+Fixed in 0.31.1: the first real read stopped after about 40 requests: four at a time with
+no gap was refused by MDBList. The catalogue is now read one request at a time, 300 ms
+apart (`LISTS_GAP_MS`), and a refusal (429) is waited out and tried again, up to four
+times. A seed list MDBList no longer has is noted as not found for a week, not counted as
+a failure and not asked for again each time. `/api/lists/survey` `state` says how many
+were slowed, failed or not found.
+
 Not built yet: sound track choice, subtitles, reminders.
 
 ## Files

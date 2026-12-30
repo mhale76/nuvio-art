@@ -78,7 +78,7 @@ const os = require('os');
 const crypto = require('crypto');
 const { spawn, spawnSync } = require('child_process');
 
-const VERSION = '0.31.0';
+const VERSION = '0.31.1';
 const DISPATCHARR = (process.env.DISPATCHARR_URL || 'http://192.168.1.29:9191').replace(/\/$/, '');
 const PORT = parseInt(process.env.PORT || '8412', 10);
 const REFRESH_MS = parseInt(process.env.REFRESH_MINUTES || '30', 10) * 60000;
@@ -2015,11 +2015,32 @@ const FRANCHISE_SEED = 'marvel-cinematic-universe star-wars-universe batman-all-
 // Left out whatever their score: not for this household, or about discs and picture formats, not about what to watch.
 const LIST_SKIP = [[/anime/i, 'anime'], [/k-?drama/i, 'Korean drama'], [/\bhulu\b/i, 'not a UK service'], [/remux|blu-?ray|\buhd\b|\b4k\b|dolby|atmos|physical/i, 'about discs and formats'],
   [/sexploitation|exploitation|grindhouse|\badult\b/i, 'adult or exploitation'], [/wolfmax|películas|ultimas series/i, 'not in English']];
-const lists = { at: 0, busy: false, error: null, step: '', done: 0, total: 0, requests: 0, cat: new Map(), quota: null, scoredAt: 0, scoredMe: -1, result: null };
+const lists = { at: 0, busy: false, error: null, step: '', done: 0, total: 0, requests: 0, slowed: 0, failed: 0, firstFail: '', missing: {}, cat: new Map(), quota: null, scoredAt: 0, scoredMe: -1, result: null };
 try {
   const j = JSON.parse(fs.readFileSync(LISTS_FILE, 'utf8'));
-  if (j && j.v === 1 && Array.isArray(j.cat)) { lists.cat = new Map(j.cat.map((l) => [l.key, l])); lists.at = j.at || 0; }
+  if (j && j.v === 1 && Array.isArray(j.cat)) { lists.cat = new Map(j.cat.map((l) => [l.key, l])); lists.at = j.at || 0; lists.missing = j.missing || {}; }
 } catch (e) { /* none yet */ }
+const LISTS_GAP_MS = process.env.LISTS_GAP_MS === undefined ? 300 : +process.env.LISTS_GAP_MS;
+let listChain = Promise.resolve();
+function listGet(pathq, query) {
+  const run = async () => {
+    for (let attempt = 0; ; attempt++) {
+      const u = new URL(MDB + pathq);
+      for (const [k, v] of Object.entries(query || {})) u.searchParams.set(k, v);
+      u.searchParams.set('apikey', MDB_KEY);
+      const r = await fetch(u, { headers: { Accept: 'application/json', 'User-Agent': UA }, signal: AbortSignal.timeout(20000) });
+      lists.requests++;
+      if (r.status === 429 && attempt < 4) { lists.slowed++; const wait = Math.min(60, Math.max(2, +r.headers.get('retry-after') || 5 * (attempt + 1))); await new Promise((res) => setTimeout(res, wait * 1000 * (LISTS_GAP_MS ? 1 : 0.01))); continue; }
+      if (r.status === 401 || r.status === 403) throw new Error('key rejected');
+      if (r.status === 404) { const e = new Error('not found'); e.missing = true; throw e; }
+      if (!r.ok) throw new Error('MDBList answered ' + r.status);
+      return r.json();
+    }
+  };
+  const next = listChain.then(() => new Promise((res) => setTimeout(res, LISTS_GAP_MS))).then(run);
+  listChain = next.catch(() => {});
+  return next;
+}
 const listKey = (owner, slug) => String(owner).toLowerCase() + '/' + String(slug).toLowerCase();
 function listMeta(l, owner) {
   return { id: l.id, key: listKey(owner || l.user_name, l.slug), owner: owner || l.user_name, slug: l.slug, name: String(l.name || '').trim(), desc: String(l.description || '').slice(0, 200),
@@ -2027,49 +2048,57 @@ function listMeta(l, owner) {
 }
 const listItem = (x, kind) => ({ k: kind, t: Number(x.id) || 0, i: /^tt\d+$/.test(x.imdb_id || '') ? x.imdb_id : '', n: String(x.title || ''), y: x.release_year || 0, d: x.release_date || '', r: x.rank || 0 });
 async function listItems(l) {
-  const j = l.official ? await mdbGet('/lists/official/' + l.slug + '/items', { mediatype: l.media, limit: String(LISTS_TOP_N) }) : await mdbGet('/lists/' + l.id + '/items', { limit: String(LISTS_TOP_N) });
-  lists.requests++;
+  const j = l.official ? await listGet('/lists/official/' + l.slug + '/items', { mediatype: l.media, limit: String(LISTS_TOP_N) }) : await listGet('/lists/' + l.id + '/items', { limit: String(LISTS_TOP_N) });
+ 
   const all = (j.movies || []).map((x) => listItem(x, 'movie')).concat((j.shows || []).map((x) => listItem(x, 'tv'))).filter((x) => x.t || x.i);
   return all.sort((a, b) => (a.r || 1e9) - (b.r || 1e9)).slice(0, LISTS_TOP_N);
 }
 // Read the catalogue. Dynamic lists are read again after a day, the rest after a week. Stops short if the day's API allowance is low.
 async function refreshLists(force) {
   if (!MDB_KEY || !LISTS_ON || lists.busy) return;
-  lists.busy = true; lists.error = null; lists.requests = 0;
+  lists.busy = true; lists.error = null; lists.requests = 0; lists.slowed = 0; lists.failed = 0; lists.firstFail = '';
   const now = Date.now();
   try {
     lists.step = 'allowance';
-    const u = await mdbGet('/user'); lists.requests++;
+    const u = await listGet('/user');
     lists.quota = { day: u.api_requests || 0, used: u.api_requests_count || 0, supporter: !!u.is_supporter };
     if (lists.quota.day && lists.quota.day - lists.quota.used < 800) throw new Error('too little of the day\'s MDBList allowance left (' + (lists.quota.day - lists.quota.used) + ')');
     const cat = new Map([...lists.cat].map(([k, l]) => [k, Object.assign({}, l, { kinds: [] })]));
     const put = (m, kind, extra) => { const old = cat.get(m.key); const l = Object.assign(old || { items: null, readAt: 0 }, m, extra || {}); l.kinds = (old ? old.kinds : []).filter((x) => x !== kind).concat(kind); cat.set(m.key, l); return l; };
-    lists.step = 'popular'; for (const l of await mdbGet('/lists/top')) put(listMeta(l), 'popular'); lists.requests++;
-    lists.step = 'curated'; for (const l of await mdbGet('/lists/curated')) put(listMeta(l), 'curated'); lists.requests++;
+    lists.step = 'popular'; for (const l of await listGet('/lists/top')) put(listMeta(l), 'popular');
+    lists.step = 'curated'; for (const l of await listGet('/lists/curated')) put(listMeta(l), 'curated');
     lists.step = 'official';
-    for (const media of ['movie', 'show']) { for (const l of await mdbGet('/lists/official', { mediatype: media })) put(Object.assign(listMeta(l, 'official'), { key: 'official/' + media + '/' + l.slug, media }), 'official', { official: true }); lists.requests++; }
+    for (const media of ['movie', 'show']) { for (const l of await listGet('/lists/official', { mediatype: media })) put(Object.assign(listMeta(l, 'official'), { key: 'official/' + media + '/' + l.slug, media }), 'official', { official: true }); }
     lists.step = 'most used';
-    await pool(USED_SEED, 4, async ([owner, slug, people]) => {
+    const gone = (key) => lists.missing[key] && now - lists.missing[key] < 7 * 86400000 && !force;
+    const tryJob = (label, job) => async (x) => { try { await job(x); } catch (e) { if (e.missing) return; lists.failed++; lists.firstFail = lists.firstFail || label + ' ' + (Array.isArray(x) ? x.slice(0, 2).join('/') : '') + ': ' + e.message; } };
+    await pool(USED_SEED, 4, tryJob('most used', async ([owner, slug, people]) => {
       const key = listKey(owner, slug);
-      if (!cat.has(key) || !cat.get(key).id) { const a = await mdbGet('/lists/' + owner + '/' + slug); lists.requests++; const l = Array.isArray(a) ? a[0] : a; if (!l || !l.id) return; put(listMeta(l, owner), 'used'); }
+      if (!cat.has(key) || !cat.get(key).id) {
+        if (gone(key)) return;
+        let a; try { a = await listGet('/lists/' + owner + '/' + slug); } catch (e) { if (e.missing) lists.missing[key] = now; throw e; }
+        const l = Array.isArray(a) ? a[0] : a; if (!l || !l.id) { lists.missing[key] = now; return; } put(listMeta(l, owner), 'used');
+      }
       else put({ key }, 'used');
       cat.get(key).used = people;
-    });
+    }));
     lists.step = 'franchises';
-    await pool(FRANCHISE_SEED.map((slug, i) => [slug, i]), 4, async ([slug, i]) => {
+    await pool(FRANCHISE_SEED.map((slug, i) => [slug, i]), 4, tryJob('franchise', async ([slug, i]) => {
       const key = 'system/' + slug, old = cat.get(key);
       if (old && old.id && now - (old.infoAt || 0) < 7 * 86400000 && !force) { put({ key }, 'franchise'); return; }
-      const a = await mdbGet('/lists/system/' + slug); lists.requests++;
+      if (gone(key)) return;
+      let a; try { a = await listGet('/lists/system/' + slug); } catch (e) { if (e.missing) lists.missing[key] = now; throw e; }
       const l = Array.isArray(a) ? a[0] : a;
       if (l && l.id) put(listMeta(l, 'system'), 'franchise', { franchise: true, pop: i, infoAt: now });
-    });
+      else lists.missing[key] = now;
+    }));
     for (const [k, l] of cat) if (!l.kinds.length) cat.delete(k);            // no longer in any catalogue
     lists.step = 'items';
     const due = [...cat.values()].filter((l) => force || !l.items || now - (l.readAt || 0) > (l.dynamic || l.official ? 1 : 7) * 86400000);
     lists.total = due.length; lists.done = 0;
-    await pool(due, 4, async (l) => { try { l.items = await listItems(l); l.readAt = Date.now(); } catch (e) { if (/slow down|key rejected/.test(e.message)) throw e; l.err = e.message; } lists.done++; });
-    lists.cat = cat; lists.at = Date.now(); lists.scoredAt = 0; lists.step = 'done';
-    try { fs.writeFileSync(LISTS_FILE + '.tmp', JSON.stringify({ v: 1, at: lists.at, cat: [...cat.values()] })); fs.renameSync(LISTS_FILE + '.tmp', LISTS_FILE); } catch (e) { log('lists not saved:', e.code || e.message); }
+    await pool(due, 4, async (l) => { try { l.items = await listItems(l); l.readAt = Date.now(); delete l.err; } catch (e) { l.err = e.message; lists.failed++; lists.firstFail = lists.firstFail || l.name + ': ' + e.message; } lists.done++; });
+    lists.cat = cat; lists.at = Date.now(); lists.scoredAt = 0; lists.step = lists.failed > Math.max(3, due.length * 0.2) ? 'partly read' : 'done';
+    try { fs.writeFileSync(LISTS_FILE + '.tmp', JSON.stringify({ v: 1, at: lists.at, cat: [...cat.values()], missing: lists.missing })); fs.renameSync(LISTS_FILE + '.tmp', LISTS_FILE); } catch (e) { log('lists not saved:', e.code || e.message); }
     log('MDBList lists read:', cat.size, 'lists,', lists.requests, 'requests');
   } catch (e) { lists.error = e.message; lists.step = 'stopped'; log('MDBList lists:', e.message); }
   finally { lists.busy = false; }
@@ -2793,7 +2822,7 @@ async function handle(req, res) {
   }
   if (p === '/api/lists/survey') {
     if (url.searchParams.get('refresh') === '1' && req.headers['x-home-tv'] === 'lists' && !lists.busy) refreshLists(url.searchParams.get('force') === '1');
-    const state = { on: LISTS_ON && !!MDB_KEY, busy: lists.busy, step: lists.step, done: lists.done, total: lists.total, requests: lists.requests, error: lists.error, read_at: lists.at || null, allowance: lists.quota };
+    const state = { on: LISTS_ON && !!MDB_KEY, busy: lists.busy, step: lists.step, done: lists.done, total: lists.total, requests: lists.requests, slowed: lists.slowed, failed: lists.failed, first_failure: lists.firstFail || undefined, not_found: Object.keys(lists.missing).length, error: lists.error, read_at: lists.at || null, allowance: lists.quota };
     if (!lists.cat.size || lists.busy) return json(res, 200, { state });
     const r = scoreLists(now), part = url.searchParams.get('part');
     return json(res, 200, Object.assign({ state }, part ? { [part]: r[part], counts: r.counts } : r));
