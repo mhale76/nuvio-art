@@ -257,6 +257,9 @@ window.htvPic = function (u, logoId, esc) {
     if (o.ch) {
       const c = o.ch;
       const info = c.s ? { label: 'Programme details', href: '#/prog/' + c.id + '/' + c.s, icon: 'info', text: 'i' } : null;
+      if (c.e && c.e <= S.now) return { img: c.img || '', reason: o.reason, where: chLabel(c), title: c.t || 'No information',
+        meta: 'Shown ' + dayLabel(c.s).toLowerCase() + ', ' + hm(c.s) + (o.part ? ' \u00b7 you watched ' + o.part.watched + ' of ' + Math.round((c.e - c.s) / 60000) + ' min' : ''), desc: '',
+        main: { label: 'Catch up', href: info.href }, src: [], trailer: '', tap: 'ch:' + c.id };
       if (c.s && c.s > S.now) return { img: c.img || '', reason: o.reason, where: chLabel(c), title: c.t || 'No information', meta: 'Starts ' + hm(c.s) + (c.e ? ' \u00b7 until ' + hm(c.e) : ''), desc: '',
         main: { label: 'Details', href: info.href }, src: [{ label: 'Watch ' + chLabel(c) + ' now', href: '#/watch/' + c.id, img: '/logo/' + c.id, text: c.num == null ? 'TV' : String(c.num) }], trailer: '', tap: 'ch:' + c.id };
       return { img: c.img || '', reason: o.reason, where: chLabel(c), title: c.t || 'No information', meta: c.e ? 'Live \u00b7 until ' + hm(c.e) : 'Live', desc: '',
@@ -427,10 +430,13 @@ window.htvPic = function (u, logoId, esc) {
     else if (!j) rows += '<div class="msg mu">Finding what you have been watching</div>';
     else if (!j.me.connected) rows += '<div class="msg mu">' + esc(j.me.status === 'key not set' ? 'MDBList is not connected yet, so there is nothing of your own to show.' : 'MDBList could not be read (' + j.me.status + '). The rows below still work.') + '</div>';
     if (on) {
-      rows += nrow('fycarry', 'Carry on', j.resume.map((x, i) => tcard('carry', x, 'Carry on' + (x.left ? ', ' + x.left + ' min left' : ''), { tag: 'Nuvio', label: x.left ? x.left + ' min left' : Math.round(x.pct) + '% watched', bar: Math.round(x.pct),
+      const partCards = (j.tvPart || []).map((x, i) => { const c = x.chan, why = c.on ? 'Still on, ' + x.left + ' min left' : 'Part-watched on TV';
+        return card(reg('part:ch:' + c.id + ':' + c.s, { ch: c, reason: why, part: x }), { href: c.on ? '#/watch/' + c.id : '#/prog/' + c.id + '/' + c.s, img: c.img || '', logo: c.logo ? c.id : '', tag: 'TV', label: chLabel(c),
+          bar: Math.min(100, Math.round(100 * x.watched / Math.max(1, (c.e - c.s) / 60000))), title: c.t, sub: c.on ? 'Still on, ' + x.left + ' min left' : 'Watched ' + x.watched + ' min, ' + dayLabel(c.s).toLowerCase() }, i); });
+      rows += nrow('fycarry', 'Carry on', partCards.concat(j.resume.map((x, i) => tcard('carry', x, 'Carry on' + (x.left ? ', ' + x.left + ' min left' : ''), { tag: 'Nuvio', label: x.left ? x.left + ' min left' : Math.round(x.pct) + '% watched', bar: Math.round(x.pct),
         title: x.title, sub: [fyEp(x), 'part-watched'].filter(Boolean).join(', ') }, i))
         .concat(j.next.map((x, i) => tcard('next', x, 'Next episode', { img: fyPic(j, x, x.still), tag: 'Nuvio', label: fyEp(x), title: x.title, sub: x.epTitle || 'Next episode' }, i + 2)))
-        .concat((j.nextFilm || []).map((x, i) => tcard('nextfilm', x, 'Next film, after ' + x.after, { tag: 'Nuvio', label: 'Next film', title: x.title, sub: 'After ' + x.after }, i + 5))));
+        .concat((j.nextFilm || []).map((x, i) => tcard('nextfilm', x, 'Next film, after ' + x.after, { tag: 'Nuvio', label: 'Next film', title: x.title, sub: 'After ' + x.after }, i + 5)))));
     }
     const favs = d ? S.favs.map(byId).filter((c) => c && c.now) : [];
     const tvCards = favs.map((c, i) => chcard('tv', c, 'On now, favourite channel', i + 1));
@@ -464,7 +470,7 @@ window.htvPic = function (u, logoId, esc) {
     }
     if (on) rows += nrow('fyrecent', 'Watched lately', j.recent.map((x, i) => tcard('recent', x, 'Watched ' + agoText(x.at, now).toLowerCase(), { tag: x.tv ? 'On TV' : '', title: x.title, sub: agoText(x.at, now) }, i + 3)));
     // The hero's picks: the server's (each with its reason), then channels on now if there are fewer than three.
-    const regPick = (x) => F.picks.push(x.chan ? reg('pick:ch:' + x.chan.id, { ch: x.chan, reason: x.reason, why: x.why }) : reg(fyKey('pick', x), { x, reason: x.reason }));
+    const regPick = (x) => F.picks.push(x.chan ? reg('pick:ch:' + x.chan.id + (x.watched != null ? ':' + x.chan.s : ''), { ch: x.chan, reason: x.reason, why: x.why, part: x.watched != null ? x : null }) : reg(fyKey('pick', x), { x, reason: x.reason }));
     if (j && personal()) (j.picks || []).forEach(regPick);
     else if (j) (j.picks || []).filter((x) => ['fresh', 'filmtv', 'sport', 'poplive'].indexOf(x.why) >= 0).forEach(regPick);
     if (F.picks.length < 3) favs.concat(d ? d.onNow : []).slice(0, 3 - F.picks.length).forEach((c0) => { const c = flat(c0), k = 'pick:ch:' + c.id; if (!F.cards.has(k)) F.picks.push(reg(k, { ch: c, reason: 'On now' })); });
@@ -1322,7 +1328,9 @@ window.htvPic = function (u, logoId, esc) {
       const ms = document.getElementById('mestat'), mc = j.mdblist_counts;
       if (ms) ms.innerHTML = [['MDBList', j.mdblist === 'connected' ? 'Connected' : j.mdblist === 'key not set' ? 'Off. Needs a key in the app settings on the NAS' : j.mdblist === 'key rejected' ? 'The key was not accepted' : j.mdblist || 'unknown']]
         .concat(mc && j.mdblist !== 'key not set' ? [['Watched', mc.films + ' films, ' + mc.episodes + ' episodes of ' + mc.series + ' series'], ['Part-watched', mc.part_watched], ['Watchlist', mc.watchlist], ['Your lists', mc.lists]] : [])
-        .concat(j.viewing_log ? [['Watched through Home TV', j.viewing_log.plays + ' logged']] : [])
+        .concat(j.viewing_log ? [['Watched through Home TV', (j.viewing_log.plays - (j.viewing_log.from_tvs || 0)) + ' logged']] : [])
+        .concat(j.tv_watch ? [['Watched on the TVs', typeof j.tv_watch === 'string' ? (/^off/.test(j.tv_watch) ? 'Off. Needs the Dispatcharr sign-in in the app settings on the NAS' : /^error/.test(j.tv_watch) ? 'Could not read Dispatcharr' : 'Starting')
+          : (j.viewing_log ? j.viewing_log.from_tvs || 0 : 0) + ' logged, ' + j.tv_watch.watching_now + ' on now']] : [])
         .map((r) => '<div class="kv"><span>' + r[0] + '</span><span class="mu">' + esc(r[1]) + '</span></div>').join('');
       const as = document.getElementById('adstat');
       if (as && j.addon) as.textContent = j.addon.requests ? 'Asked ' + j.addon.requests + ' times since the last restart' + (j.addon.last_stream ? '. Last channel asked for: ' + j.addon.last_stream : '') + '.' : 'Not asked by any app since the last restart.';

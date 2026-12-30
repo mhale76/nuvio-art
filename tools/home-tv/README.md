@@ -540,6 +540,30 @@ Fixed in 0.29.1: the first real read led with "Modern Family, on at 09:55" on a 
 channel, which only ever plays that series. Live candidates now come from broadcast
 channels only (not Timeshift, 24/7, Live Sport event channels or the Plex-built groups).
 
+New in 0.30.0: the TVs' viewing goes into the log (Mark, 30 Dec: "so you can see what
+live items we watch for the hero (and for continue watching)"). Needs `DISPATCHARR_USER`
+and `DISPATCHARR_PASS`.
+
+- Once a minute (`TVW_MS`) the app reads Dispatcharr's `/proxy/ts/status`, which names
+  each stream and every device on it. Each device on a channel is a view, from the time
+  Dispatcharr says it connected. A programme is logged when it ends, and the rest when
+  the device leaves: channel, programme, its start and end, minutes watched, the device's
+  address, `src: tv`. Five minutes or more only. Home TV's own streams are not counted
+  here (they are logged when they end, `src: hometv`).
+- The same device, channel and start is one line: a restart reads the same streams again
+  and keeps the longer of the two.
+- **Hero:** TV viewing is "live" history. A title or channel watched in this slot scores
+  up as a live pick, and once there is enough of it the live kinds as a whole follow how
+  much live viewing happens in this part of the day.
+- **Carry on** gets a live side, `tvPart` in `/api/foryou`: a programme left part-way,
+  watched for ten minutes or more. Still on: go back to it (not while a TV is on it).
+  Ended in the last three days with a fair part unseen: "Part-watched on TV", opening
+  that showing's page, where the catch-up links are. Not news, sport, or the rolling
+  daytime shows, and nothing over two and a half hours.
+- A programme is picked once for the hero, whether it came as a title or as a channel.
+- `/health`: `tv_watch` (how many devices are on now) and `viewing_log.from_tvs`.
+- It cannot tell a TV that is on from a TiviMate left running with the screen off.
+
 Not built yet: sound track choice, subtitles, reminders.
 
 ## Files
