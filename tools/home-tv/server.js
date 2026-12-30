@@ -78,7 +78,7 @@ const os = require('os');
 const crypto = require('crypto');
 const { spawn, spawnSync } = require('child_process');
 
-const VERSION = '0.34.1';
+const VERSION = '0.34.2';
 const DISPATCHARR = (process.env.DISPATCHARR_URL || 'http://192.168.1.29:9191').replace(/\/$/, '');
 const PORT = parseInt(process.env.PORT || '8412', 10);
 const REFRESH_MS = parseInt(process.env.REFRESH_MINUTES || '30', 10) * 60000;
@@ -2943,11 +2943,17 @@ async function handle(req, res) {
   const p = url.pathname;
   const now = Date.now();
 
-  // The Android TV app's install file: a short address to type into the Downloader app on a TV. It sends the TV to
-  // the newest build on GitHub.
-  if (p === '/app' || p === '/app.apk') {
-    res.writeHead(302, { Location: process.env.APP_URL || 'https://github.com/mhale76/nuvio-art/releases/latest/download/home-tv.apk', 'Cache-Control': 'no-store' });
-    return res.end();
+  // The Android TV app's install file, built on the NAS by the home-tv-build app into /data/app. /app is the short
+  // address typed into the Downloader app on a TV; /api/app says which build is there.
+  if (p === '/app' || p === '/app.apk' || p === '/api/app') {
+    const dir = process.env.APP_DIR || '/data/app';
+    let info = null, size = 0;
+    try { size = fs.statSync(path.join(dir, 'home-tv.apk')).size; info = JSON.parse(fs.readFileSync(path.join(dir, 'version.json'), 'utf8')); } catch (e) { /* no build yet, or no note beside it */ }
+    if (p === '/api/app') return json(res, 200, { ready: size > 0, version: (info && info.version) || '', at: (info && info.at) || '', size });
+    if (!size) { res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' }); return res.end('The Home TV app has not been built yet.\n'); }
+    res.writeHead(200, { 'Content-Type': 'application/vnd.android.package-archive', 'Content-Length': size, 'Content-Disposition': 'attachment; filename="home-tv.apk"', 'Cache-Control': 'no-store' });
+    if (req.method === 'HEAD') return res.end();
+    return fs.createReadStream(path.join(dir, 'home-tv.apk')).on('error', () => res.destroy()).pipe(res);
   }
   if (p === '/health') {
     const ahead = state.horizon ? Math.round((state.horizon - now) / 360000) / 10 : null;

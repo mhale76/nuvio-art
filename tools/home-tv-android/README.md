@@ -19,21 +19,26 @@ What the app adds:
 Not here yet: the native player for live TV (the page's own player is used for now), and
 launching each catch-up app directly.
 
-## Building
+## Building: on the NAS
 
-GitHub builds it (`.github/workflows/home-tv-android.yml`) when this folder changes on the
-`home-tv-stage1` branch.
+The app is built and signed at home, by a small app on the NAS called `home-tv-build`
+(a Java container that runs `nas-build.sh` from this folder once, then stops). Nothing is
+published anywhere.
 
-- **Signing.** The repository secret `HOMETV_KEY_PASS` holds a long passphrase (20 characters
-  or more). The first build with it makes the signing key and saves it here as
-  `signing/hometv.jks.enc`, locked with that passphrase. Every later build unlocks the same
-  key, so a new build installs over the old one. Lose the passphrase and the key is lost:
-  the app would have to be removed from each TV and installed fresh.
-- **Release.** Each signed build is published as a GitHub Release, the file always named
-  `home-tv.apk`. The newest is at
-  `https://github.com/mhale76/nuvio-art/releases/latest/download/home-tv.apk`, and Home TV
-  itself forwards to it from `http://192.168.1.29:8412/app`.
-- Without the secret, only a test build is made and kept with the run.
+- **Tools.** Gradle (from gradle.org) and the Android build tools and libraries (from
+  Google) are downloaded on the first run into the builder's folder,
+  `/mnt/mainpool/apps/home-tv-build`, about 2 GB, and reused after that.
+- **Signing.** The first run makes the signing key in `signing/` in that folder. It never
+  leaves the NAS. Every build uses the same key, so a new build installs over the old one.
+  Lose that folder and the app has to be removed from each TV and installed fresh.
+- **Result.** `home-tv.apk` and a `version.json` beside it go to
+  `/mnt/mainpool/apps/home-tv/app`, which Home TV serves at `http://192.168.1.29:8412/app`.
+- **Log.** `build.log` and `status.json` in the builder's folder.
+- **A new build:** start the `home-tv-build` app again (TrueNAS > Apps > home-tv-build > Start).
+  It takes the code from the `home-tv-stage1` branch as it is at that moment.
+
+GitHub (`.github/workflows/home-tv-android.yml`) is only a compile check, run by hand. It
+publishes nothing and uses no secret.
 
 ## Installing on a TV
 
@@ -45,5 +50,3 @@ GitHub builds it (`.github/workflows/home-tv-android.yml`) when this folder chan
 Updating is the same third step.
 
 Plain Java, one activity, no libraries. Android 5.1 (API 22) and later.
-
-First build: 30 Dec 2026.
