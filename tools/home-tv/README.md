@@ -536,6 +536,10 @@ New in 0.29.0: the For you hero follows the time of day, and a viewing log is st
 - `/api/fy/debug` shows the slot, the habit figures and the scored candidates. `/health`
   has `viewing_log`. `FY_ORDER=fixed` puts the hero back to its old set order.
 
+Fixed in 0.29.1: the first real read led with "Modern Family, on at 09:55" on a Plex Shows
+channel, which only ever plays that series. Live candidates now come from broadcast
+channels only (not Timeshift, 24/7, Live Sport event channels or the Plex-built groups).
+
 Not built yet: sound track choice, subtitles, reminders.
 
 ## Files

@@ -78,7 +78,7 @@ const os = require('os');
 const crypto = require('crypto');
 const { spawn, spawnSync } = require('child_process');
 
-const VERSION = '0.29.0';
+const VERSION = '0.29.1';
 const DISPATCHARR = (process.env.DISPATCHARR_URL || 'http://192.168.1.29:9191').replace(/\/$/, '');
 const PORT = parseInt(process.env.PORT || '8412', 10);
 const REFRESH_MS = parseInt(process.env.REFRESH_MINUTES || '30', 10) * 60000;
@@ -2071,7 +2071,7 @@ async function liveCands(now, slot, card, seenShow) {
   const timing = (p) => (p.s > now ? 0.95 : (p.e - now) / (p.e - p.s) >= 0.3 ? 1 : 0.4);
   const mainNum = (c) => typeof c.num === 'number' && c.num >= 101 && c.num <= 105;
   for (const c of state.channels) {
-    if (c.empty || c.group === LIVE_GROUP || isLoop(c) || /timeshift/i.test(c.group || '')) continue;
+    if (c.empty || c.group === LIVE_GROUP || isLoop(c) || /timeshift|^plex\b/i.test(c.group || '')) continue;   // broadcast channels only: not the always-on ones, nor the ones built from the Plex library
     const nn = nowNext(c, now), sporty = /sport/i.test(c.group || '');
     for (const p of [nn.cur, nn.next]) {
       if (!p || p.e - now < 10 * 60000 || p.s - now > (sporty ? 60 : 45) * 60000) continue;
