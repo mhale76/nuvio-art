@@ -153,6 +153,10 @@ public class MainActivity extends Activity {
         s.setDomStorageEnabled(true);
         s.setMediaPlaybackRequiresUserGesture(false);
         s.setMixedContentMode(WebSettings.MIXED_CONTENT_ALWAYS_ALLOW);
+        // Let the page choose the width it is laid out at (its viewport tag), then fit that to the screen. The page uses
+        // this for its text size setting: a narrower layout on the same screen is bigger text.
+        s.setUseWideViewPort(true);
+        s.setLoadWithOverviewMode(true);
         s.setUserAgentString(s.getUserAgentString() + " HomeTVApp/" + BuildConfig.VERSION_NAME);
 
         web.addJavascriptInterface(new Bridge(), "HomeTVApp");
