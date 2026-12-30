@@ -688,6 +688,25 @@ directing and writing count. Kept a week. Title answers are re-read once (cache 
   and a series counts by how many episodes they are in. On All, what you have seen is a
   strip of posters at the top and the list below is the rest.
 
+0.34.0, For you on the big screen (`/tv`), the page the Android TV app will show:
+
+- **Home on `/tv` is now For you.** The same rows as the phone page, in the same order,
+  from the same `/api/foryou` answer: For you now (the picks), Live now, Continue
+  watching, Up next, New on your services, Films on TV, Catch up, New episodes coming,
+  Watched lately, Watchlist. The row switches and the personal rows switch from the
+  phone Settings apply here too (same stored settings).
+- **A hero pinned at the top follows the focus.** It has no buttons of its own: it shows
+  the card the remote is on (why it is offered, where, title, details, description).
+  Title details arrive about half a second after a card is focused. The rows move
+  under it, and the row in focus always sits directly below it.
+- **OK on a card:** a channel that is on now plays; a film, a catch-up showing or a later
+  showing opens the programme panel; a title opens its ways to watch (Watch live first
+  when it is on now, otherwise Nuvio, then up to four services, Trailer, Back).
+- **Classic is kept.** Settings on `/tv` has Home page: For you or Classic. Classic is
+  the page as it was (spotlight, On now, Carry on watching, Films, Shown this week,
+  Catch up). Until `/api/foryou` has answered, Classic is what shows.
+- On a short stage (Extra large text) the hero shows one line of description and no hint.
+
 Not built yet: sound track choice, subtitles, reminders.
 
 ## Files

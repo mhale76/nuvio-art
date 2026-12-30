@@ -1542,11 +1542,12 @@ window.htvPic = function (u, logoId, esc) {
   const T = { W: 1920, H: 1080, page: 'home', home: null, chans: [], all: [], sub: '', byId: new Map(), off: 0, group: null, y: 0, play: null, backEl: null, zap: [], stripT: 0, depth: 0,
     u: { st: 'idle', latest: '', ver: '', err: '' },
     g: { group: null, rows: null, start: 0, end: 0, total: 0, gs: 0, gy: 0, at: 0, busy: null, error: false },
-    q: { s: '', res: null, seq: 0, timer: 0 } };
+    q: { s: '', res: null, seq: 0, timer: 0 },
+    fy: null, fyCards: new Map(), fyDet: new Map(), fyKey: '' };
 
   const root = document.createElement('div');
   root.id = 'tv';
-  root.innerHTML = '<div class="tvstage" id="tvstage"><header class="tvmenu" id="tvmenu"></header><div class="tvbody"><div class="tvscroll" id="tvscroll"></div></div>' +
+  root.innerHTML = '<div class="tvstage" id="tvstage"><header class="tvmenu" id="tvmenu"></header><div class="tvbody"><section class="tvspot tvfyhero" id="tvhero" hidden></section><div class="tvscroll" id="tvscroll"></div></div>' +
     '<div class="tvpanel" id="tvpanel" hidden></div>' +
     '<div class="tvplayer" id="tvplayer" hidden><video id="tvv" playsinline></video><div class="tvstrip" id="tvstrip"></div><div class="tvmsg" id="tvmsg" hidden></div></div></div>';
   document.body.appendChild(root);
@@ -1602,12 +1603,126 @@ window.htvPic = function (u, logoId, esc) {
     bar: c.now ? pct(c.now) : null, title: c.now ? c.now.t : 'No information', sub: c.now ? 'Until ' + hm(c.now.e) : '' }, i);
 
   function drawMenu() {
-    menu.className = 'tvmenu' + (T.page === 'home' && T.y === 0 ? ' seethru' : '');
+    menu.className = 'tvmenu' + (T.page === 'home' && (T.y === 0 || fyOn()) ? ' seethru' : '');
     menu.innerHTML = '<span class="tvlogo">Home TV</span>' + MENU.map((m) =>
       '<button class="f tvmi' + (T.page === m.id ? ' on' : '') + '" data-k="menu:' + m.id + '" data-page="' + m.id + '"' + (T.page === m.id ? ' aria-current="page"' : '') + '>' + m.label + '</button>').join('') +
       '<span class="tvright"><span class="tvclock" id="tvclock">' + hm(now()) + '</span></span>';   // Phone layout now lives in Settings
   }
+  // ----- For you on the big screen: the same rows as the phone page, and a hero pinned at the top that shows
+  // whichever card has the focus. OK on a channel that is on plays it; OK on anything else opens its ways to watch.
+  const tvHomeStyle = () => (ls.get('tvhome', 'foryou') === 'classic' ? 'classic' : 'foryou');
+  const fyOn = () => T.page === 'home' && tvHomeStyle() === 'foryou' && !!T.fy && !!T.home;
+  const heroH = () => Math.min(490, Math.round(T.H * 0.5));
+  const fyU = (p, size) => (/^https?:\/\//.test(p || '') ? p : /^\//.test(p || '') ? T.fy.img + size + p : '');
+  const fyEp = (x) => (x.s != null && x.e != null ? 'S' + x.s + ' E' + x.e : '');
+  function fyHome() {
+    const j = T.fy, h = T.home, n = now();
+    T.fyCards = new Map();
+    const personal = ls.get('personal', '1') !== '0' && j.me && j.me.connected, off = String(ls.get('fyoff', '')).split(','), show = (id) => off.indexOf(id) < 0;
+    const reg = (key, o) => { T.fyCards.set(key, o); return key; };
+    const tcard = (rw, x, reason, o, i) => card(Object.assign({ key: reg(rw + ':' + x.kind + ':' + (x.tmdb || x.imdb || x.title), { x, reason }),
+      data: 'data-title="' + esc(x.kind) + '" data-tmdb="' + esc(x.tmdb || '') + '" data-imdb="' + esc(x.imdb || '') + '"', img: fyU(x.backdrop, 'w780') || fyU(x.poster, 'w342'), title: x.title, sub: reason }, o), i);
+    const ccard = (rw, c, reason, o, i) => { const on = c.s <= n && c.e > n;
+      return card(Object.assign({ key: reg(rw + ':ch:' + c.id + ':' + c.s, { ch: c, reason, ways: !on || !!(o && o.ways) }), data: on && !(o && o.ways) ? 'data-play="' + esc(c.id) + '"' : 'data-more="' + esc(c.id) + '" data-s="' + c.s + '"',
+        img: c.img || '', logo: c.logo ? c.id : '', label: chName(c), bar: on ? pct(c) : null, title: c.t || 'No information', sub: reason }, o), i); };
+    const any = (rw, x, i) => (x.chan ? ccard(rw, x.chan, x.reason, { tag: x.chan.s <= n && x.chan.e > n ? 'On now' : '' }, i)
+      : tcard(rw, x, x.reason, { tag: x.live ? 'On now' : '', label: x.live && x.tv ? chName(x.tv) : '' }, i));
+    let s = '';
+    s += row('fypicks', 'For you now', (personal ? j.picks : j.picks.filter((x) => ['fresh', 'filmtv', 'sport', 'poplive'].indexOf(x.why) >= 0)).map((x, i) => any('pick', x, i)));
+    if (show('live')) s += row('fylive', 'Live now', (j.liveNow || []).filter((x) => personal || ['sport', 'poplive'].indexOf(x.why) >= 0).map((x, i) => any('live', x, i + 1)));
+    if (personal && show('continue')) s += row('fycarry', 'Continue watching', (j.tvPart || []).map((x, i) => ccard('part', x.chan, x.chan.on ? 'Still on, ' + x.left + ' min left' : 'Part-watched on TV', { tag: 'TV' }, i))
+      .concat((j.resume || []).map((x, i) => tcard('carry', x, 'Carry on' + (x.left ? ', ' + x.left + ' min left' : ''), { tag: 'Nuvio', label: x.left ? x.left + ' min left' : Math.round(x.pct) + '% watched', bar: Math.round(x.pct),
+        sub: [fyEp(x), 'part-watched'].filter(Boolean).join(', ') }, i + 2))));
+    if (personal && show('upnext')) s += row('fynext', 'Up next', (j.next || []).map((x, i) => tcard('next', x, 'Next episode', { img: fyU(x.still, 'w300') || fyU(x.backdrop, 'w780') || fyU(x.poster, 'w342'), tag: 'Nuvio', label: fyEp(x), sub: x.epTitle || 'Next episode' }, i + 2))
+      .concat((j.nextFilm || []).map((x, i) => tcard('nextfilm', x, 'Next film, after ' + x.after, { tag: 'Nuvio', label: 'Next film', sub: 'After ' + x.after }, i + 5))));
+    if (show('new')) { const items = []; for (let k = 0; k < 4; k++) (j.services || []).forEach((r) => { if (r.items[k]) items.push(r.items[k]); });
+      s += row('fynew', 'New on your services', items.map((x, i) => tcard('new', x, 'New on ' + x.svc, { tag: x.svc, sub: [x.kind === 'tv' ? 'Series' : 'Film', x.year || '', x.rating ? 'rated ' + x.rating : ''].filter(Boolean).join(' \u00b7 ') }, i + 3))); }
+    const asCh = (f) => ({ id: f.ch, num: f.num, name: f.name, logo: f.logo, t: f.t, s: f.s, e: f.e, img: f.wide ? j.img + 'w780' + f.wide : f.img });
+    if (show('films')) s += row('fyfilms', 'Films on TV, today and tomorrow', (j.filmsTv && j.filmsTv.length ? j.filmsTv : h.films).map((f, i) => ccard('film', asCh(f), f.on ? 'Film on now' : 'Film, ' + when(f.s), { ways: true, tag: f.on ? 'On now' : '',
+      sub: (f.on ? 'Until ' + hm(f.e) : when(f.s)) + (f.rating ? ' \u00b7 rated ' + f.rating : '') }, i + 5)));
+    if (show('catch')) s += row('fycatch', 'Catch up', (j.catchUp && j.catchUp.length ? j.catchUp : h.missed || []).map((m, i) => ccard('catch', asCh(m), (personal && m.why) || 'Shown ' + when(m.s), { ways: true, tag: m.svc, sub: when(m.s) }, i + 4)));
+    if (personal && show('soon')) s += row('fysoon', 'New episodes coming', (j.soon || []).map((x, i) => { const day = new Date(x.soon + 'T12:00:00').toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' });
+      return tcard('soon', x, 'New episode on ' + day, { img: fyU(x.still, 'w300') || fyU(x.backdrop, 'w780') || fyU(x.poster, 'w342'), label: fyEp(x), sub: day }, i + 6); }));
+    if (personal && show('recent')) s += row('fyrecent', 'Watched lately', (j.recent || []).map((x, i) => tcard('recent', x, 'Watched lately', { tag: x.tv ? 'On TV' : '', sub: x.kind === 'tv' ? 'Series' : 'Film' }, i + 3)));
+    if (personal && show('watchlist')) s += row('fywl', 'Watchlist', (j.watchlist || []).map((x, i) => tcard('wl', x, 'On your watchlist', { tag: x.seen ? 'Seen' : '', sub: [x.kind === 'tv' ? 'Series' : 'Film', x.year || ''].filter(Boolean).join(' \u00b7 ') }, i + 1)));
+    scroll.innerHTML = s || '<div class="tvpage"><p class="tvmu">Nothing to show yet.</p></div>';
+  }
+  // The hero: what the card in focus is, and why it is offered. Details of a title arrive a moment after it is focused.
+  function fyHero(key) {
+    const el = document.getElementById('tvhero'), o = T.fyCards.get(key);
+    if (!el || !o) return;
+    T.fyKey = key;
+    const n = now();
+    let img = '', where = '', title = '', meta = '', desc = '', hint = '';
+    if (o.ch) {
+      const c = o.ch, on = c.s <= n && c.e > n;
+      img = c.img || ''; where = chName(c); title = c.t || 'No information';
+      meta = on ? 'Live \u00b7 until ' + hm(c.e) + ' \u00b7 ' + Math.max(1, Math.round((c.e - n) / 60000)) + ' min left' : (c.e <= n ? 'Shown ' : '') + when(c.s) + (c.e > n ? ' to ' + hm(c.e) : '');
+      hint = on && !o.ways ? 'OK to watch live' : 'OK for ways to watch';
+    } else {
+      const x = o.x, d = T.fyDet.get(x.kind + '|' + (x.tmdb || x.imdb)) || null;
+      img = fyU((d && d.backdrop) || x.backdrop, 'w1280') || fyU(x.poster, 'w780');
+      where = x.live && x.tv ? chName(x.tv) : x.svc || 'Nuvio'; title = x.title;
+      const mins = d && d.runtime ? (d.runtime >= 60 ? Math.floor(d.runtime / 60) + ' h ' + (d.runtime % 60 ? (d.runtime % 60) + ' min' : '') : d.runtime + ' min').trim() : '';
+      meta = [fyEp(x) + (fyEp(x) && x.epTitle ? ' ' + x.epTitle : ''), x.kind === 'tv' ? 'Series' : 'Film', (d && (d.years || d.year)) || x.year || '', d && d.cert, mins,
+        (d && d.rating) || x.rating ? 'Rated ' + ((d && d.rating) || x.rating) : '', d && d.genres && d.genres.slice(0, 2).join(', ')].filter(Boolean).join(' \u00b7 ');
+      desc = (d && d.overview) || x.desc || '';
+      hint = 'OK for ways to watch';
+    }
+    el.innerHTML = (/^https?:\/\//.test(img) ? '<img class="tvspotart" src="' + esc(img) + '" alt="">' : '<div class="tvspotart plain"></div>') +
+      '<div class="tvspotshade"></div><div class="tvspottext"><div class="tvchips"><span class="tvfyreason">' + esc(o.reason || '') + '</span><span>' + esc(where) + '</span></div>' +
+      '<h1' + (title.length > 22 ? ' class="long"' : '') + '>' + esc(title) + '</h1>' + (meta ? '<div class="tvmeta">' + esc(meta) + '</div>' : '') + (desc ? '<p>' + esc(desc) + '</p>' : '') +
+      '<div class="tvfyhint">' + hint + '</div></div>';
+    const im = el.querySelector('img'); if (im) im.addEventListener('error', () => { const p = document.createElement('div'); p.className = 'tvspotart plain'; im.replaceWith(p); }, { once: true });
+  }
+  let fyTimer = 0;
+  function fyDetails(key) {
+    clearTimeout(fyTimer);
+    const o = T.fyCards.get(key), x = o && o.x;
+    if (!x || (!x.tmdb && !x.imdb) || T.fyDet.has(x.kind + '|' + (x.tmdb || x.imdb))) return;
+    fyTimer = setTimeout(async () => {
+      const k = x.kind + '|' + (x.tmdb || x.imdb);
+      try { T.fyDet.set(k, await api('/api/title?kind=' + x.kind + (x.tmdb ? '&tmdb=' + x.tmdb : '') + (x.imdb ? '&imdb=' + encodeURIComponent(x.imdb) : ''))); } catch (e) { T.fyDet.set(k, null); }
+      if (T.fyKey === key && fyOn() && panel.hidden && !T.play) fyHero(key);
+    }, 450);
+  }
+  stage.addEventListener('focusin', (ev) => { const k = ev.target && ev.target.dataset ? ev.target.dataset.k : ''; if (k && fyOn() && T.fyCards.has(k) && k !== T.fyKey) { fyHero(k); fyDetails(k); } });
+  // A title's ways to watch: live first when it is on now, then Nuvio, then the services that have it.
+  async function titlePanel(kind, tmdb, imdb, from) {
+    T.backEl = from; T.backKey = from && from.dataset.k;
+    push();
+    panel.hidden = false;
+    panel.innerHTML = '<div class="tvpbox"><div class="tvpmain"><p class="tvmu">Loading</p><div class="tvbtns"><button class="f tvbtn" data-close>Back</button></div></div></div>';
+    focus(panel.querySelector('.f'));
+    let d;
+    try { d = await api('/api/title?kind=' + (kind === 'tv' ? 'tv' : 'movie') + (tmdb ? '&tmdb=' + tmdb : '') + (imdb ? '&imdb=' + encodeURIComponent(imdb) : '')); } catch (e) {
+      if (panel.hidden) return;
+      panel.querySelector('.tvmu').textContent = 'That title could not be found.'; return;
+    }
+    if (panel.hidden) return;
+    const tv = d.tv, on = !!(tv && tv.on), mine = d.mine, art = d.poster || d.backdrop ? d.img + 'w780' + (d.poster || d.backdrop) : '';
+    const meta = [d.years || d.year, d.cert, d.runtime ? Math.floor(d.runtime / 60) + ' h ' + (d.runtime % 60) + ' min' : '', d.rating ? 'Rated ' + d.rating : '', (d.genres || []).slice(0, 2).join(', ')].filter(Boolean);
+    const nuvioLabel = mine && mine.next && !mine.next.soon ? 'Nuvio: S' + mine.next.s + ' E' + mine.next.e : mine && mine.pct ? 'Nuvio: resume' : 'Play in Nuvio';
+    const yours = d.seen ? (d.kind === 'tv' ? 'You have watched ' + d.seen.episodes + ' episodes' + (mine && mine.next && !mine.next.soon ? ', and are on S' + mine.next.s + ' E' + mine.next.e : '') : 'You have seen this') : '';
+    panel.innerHTML = '<div class="tvpbox"><div class="tvpart">' + pic(art) + '</div><div class="tvpmain">' +
+      '<h2>' + esc(d.title) + '</h2>' + (meta.length ? '<div class="tvmeta">' + esc(meta.join(' \u00b7 ')) + '</div>' : '') +
+      (tv ? '<div class="tvpwhen">' + esc((on ? 'On now' : when(tv.s)) + ' on ' + chName(tv)) + '</div>' : yours ? '<div class="tvpwhen">' + esc(yours) + '</div>' : '') +
+      '<p>' + esc(d.overview || 'No description.') + '</p>' +
+      '<div class="tvbtns">' + (on ? '<button class="f tvbtn main" data-play="' + esc(tv.ch) + '">' + PLAY + 'Watch live</button>' : '') +
+      (d.nuvio ? '<a class="f tvbtn' + (on ? '' : ' main') + '" href="' + esc(d.nuvio) + '"><span>' + esc(nuvioLabel) + '<small>Opens it in the app</small></span></a>' : '') +
+      (tv && !on ? '<button class="f tvbtn" data-more="' + esc(tv.ch) + '" data-s="' + tv.s + '"><span>On TV<small>' + esc(when(tv.s)) + '</small></span></button>' : '') +
+      ((d.watch && d.watch.list) || []).slice(0, 4).map((w) => '<a class="f tvbtn" href="' + esc(w.go) + '" target="_blank" rel="noopener"><span>' + esc(w.name) + '<small>' + esc(w.kind || 'Opens the service') + '</small></span></a>').join('') +
+      (d.trailer ? '<a class="f tvbtn" href="' + esc(d.trailer) + '" target="_blank" rel="noopener"><span>Trailer<small>YouTube</small></span></a>' : '') +
+      '<button class="f tvbtn" data-close>Back</button></div></div></div>';
+    panel.querySelectorAll('img').forEach((im) => im.addEventListener('error', () => im.remove(), { once: true }));
+    focus(panel.querySelector('.f'));
+  }
+  async function loadFy() {
+    try { T.fy = await api('/api/foryou' + (ls.get('hol', '0') === '1' ? '?hol=1' : '')); } catch (e) { return; }
+    if (T.page === 'home' && panel.hidden && !T.play && T.home) draw(true);
+  }
   function home() {
+    if (fyOn()) return fyHome();
     const h = T.home;
     if (!h) { scroll.innerHTML = '<div class="tvpage"><p class="tvmu">' + (T.error ? 'The channel list could not be loaded. It will be tried again.' : 'Loading') + '</p></div>'; return; }
     let s = '';
@@ -1833,6 +1948,7 @@ window.htvPic = function (u, logoId, esc) {
       opts.map((o) => '<button class="f tvchip' + (cur === o[0] ? ' on' : '') + '" data-k="set:' + name + ':' + o[0] + '" data-set="' + name + '" data-v="' + o[0] + '" aria-pressed="' + (cur === o[0]) + '">' + o[1] + '</button>').join('') + '</div></div>';
     const canFs = !!(document.documentElement.requestFullscreen || document.documentElement.webkitRequestFullscreen);
     scroll.innerHTML = '<div class="tvpage tvsetpage"><h1>Settings</h1>' +
+      row('Home page', 'For you follows what you watch and the time of day. Classic is the page as it was.', 'tvhome', tvHomeStyle(), [['foryou', 'For you'], ['classic', 'Classic']]) +
       row('Text size', 'Makes everything on the big screen bigger or smaller.', 'tvtext', textSize(), SIZES.map((z) => [z[0], z[1]])) +
       row('Full screen', canFs ? (inFs() ? 'On now: the browser\u2019s own bar is hidden.' : 'Hides the browser\u2019s own bar, where the browser allows it. Press OK on On to try it now.') : 'This browser does not offer full screen to web pages.', 'tvfs', fsOn() ? 'on' : 'off', [['on', 'On'], ['off', 'Off']]) +
       row('Empty event channels', 'Live Sport channels with no event on them.', 'hideempty', tvHide() ? '1' : '0', [['1', 'Hide'], ['0', 'Show']]) +
@@ -1850,6 +1966,10 @@ window.htvPic = function (u, logoId, esc) {
     if (!keep) T.y = 0;
     ({ live, guide, search, settings }[T.page] || home)();
     drawMenu();
+    const fyNow = fyOn(), hero = document.getElementById('tvhero');
+    hero.hidden = !fyNow; scroll.classList.toggle('fy', fyNow); stage.style.setProperty('--fyh', heroH() + 'px');
+    hero.classList.toggle('tight', T.H < 780);          // a short stage (Extra large text, or a squat window): one line of description, no hint
+    if (fyNow) { const first = T.fyCards.has(T.fyKey) ? T.fyKey : T.fyCards.keys().next().value; if (first) fyHero(first); } else T.fyKey = '';
     scroll.style.transform = 'translateY(' + -T.y + 'px)';
     if (!panel.hidden || T.play) return;
     const el = (k && [...stage.querySelectorAll('.f')].find((e) => e.dataset.k === k)) || scroll.querySelector('.f') || menu.querySelector('.f');
@@ -1873,11 +1993,14 @@ window.htvPic = function (u, logoId, esc) {
     for (let n = block; n && n !== scroll; n = n.offsetParent) top += n.offsetTop;
     const bottom = top + block.offsetHeight;
     let y = T.y;
-    if (bottom > y + T.H - 30) y = bottom - (T.H - 30);
-    if (top < y + 110) y = Math.max(0, top - 110);
-    if (top < 200) y = 0;
+    if (fyOn()) y = Math.max(0, top - (heroH() + 8));            // For you: the row in focus sits right under the pinned hero
+    else {
+      if (bottom > y + T.H - 30) y = bottom - (T.H - 30);
+      if (top < y + 110) y = Math.max(0, top - 110);
+      if (top < 200) y = 0;
+    }
     T.y = y; scroll.style.transform = 'translateY(' + -y + 'px)';
-    menu.classList.toggle('seethru', T.page === 'home' && y === 0);
+    menu.classList.toggle('seethru', T.page === 'home' && (y === 0 || fyOn()));
   }
   function focus(el) { el.focus({ preventScroll: true }); reveal(el); }
   function move(dir) {
@@ -1934,7 +2057,7 @@ window.htvPic = function (u, logoId, esc) {
   // ----- details: every way to watch one programme
   async function more(ch, s, from) {
     T.backEl = from; T.backKey = from && from.dataset.k;
-    push();
+    if (panel.hidden) push();          // opened from inside another panel: the same step back
     panel.hidden = false;
     panel.innerHTML = '<div class="tvpbox"><div class="tvpmain"><p class="tvmu">Loading</p><div class="tvbtns"><button class="f tvbtn" data-close>Back</button></div></div></div>';
     focus(panel.querySelector('.f'));
@@ -2035,7 +2158,7 @@ window.htvPic = function (u, logoId, esc) {
   });
   stage.addEventListener('click', (ev) => {
     if (T.play && !ev.target.closest('[data-play]')) { const c = T.byId.get(T.play.id); if (c) strip(c); return; }
-    const t = ev.target.closest('[data-page],[data-play],[data-more],[data-open],[data-group],[data-sub],[data-empties],[data-set],[data-upd],[data-close],[data-exit]');
+    const t = ev.target.closest('[data-page],[data-play],[data-more],[data-title],[data-open],[data-group],[data-sub],[data-empties],[data-set],[data-upd],[data-close],[data-exit]');
     if (!t) return;
     const d = t.dataset;
     if ('exit' in d) {   // two presses, so it cannot happen by accident. Settings > Big screen layout brings it back
@@ -2048,6 +2171,7 @@ window.htvPic = function (u, logoId, esc) {
       if (d.set === 'tvtext') { fit(); T.g.rows = null; }                       // the guide is laid out again at the new size
       else if (d.set === 'tvfs') { if (d.v === 'on') goFull(); else leaveFull(); }
       else if (d.set === 'hideempty') { tvApplyHide(); T.g.gy = 0; }
+      else if (d.set === 'tvhome' && d.v === 'foryou' && !T.fy) loadFy();
       draw(true);
     }
     else if ('page' in d) {
@@ -2057,7 +2181,8 @@ window.htvPic = function (u, logoId, esc) {
       T.page = d.page; draw(false); const m = menu.querySelector('.tvmi.on'); if (m) focus(m);
     }
     else if ('play' in d) play(d.play, panel.hidden ? t : T.backEl);
-    else if ('more' in d) more(d.more, +d.s, t);
+    else if ('more' in d) more(d.more, +d.s, panel.hidden ? t : T.backEl);
+    else if ('title' in d) titlePanel(d.title, d.tmdb, d.imdb, t);
     else if ('open' in d) window.open(d.open, '_blank', 'noopener');
     else if ('sub' in d) { T.sub = d.sub; T.g.gy = 0; draw(false); const g = [...scroll.querySelectorAll('.tvcomp')].find((e) => e.dataset.sub === T.sub); if (g) focus(g); }
     else if ('empties' in d) { ls.set('hideempty', d.empties); tvApplyHide(); T.g.gy = 0; draw(false); const g = scroll.querySelector('.tvtog') || scroll.querySelector('.tvchip.on'); if (g) focus(g); }
@@ -2075,6 +2200,7 @@ window.htvPic = function (u, logoId, esc) {
       T.byId = new Map(T.all.map((x) => [x.id, x]));
     } catch (e) { T.error = true; }
     if (first || (panel.hidden && !T.play && T.page !== 'search')) draw(!first);   // a redraw would take the keyboard away from the search box
+    if (tvHomeStyle() === 'foryou') loadFy();
   }
   setInterval(() => { const el = document.getElementById('tvclock'); if (el) el.textContent = hm(now()); }, 20000);
   setInterval(() => load(false), 180000);
