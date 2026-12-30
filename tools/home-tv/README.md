@@ -707,10 +707,12 @@ directing and writing count. Kept a week. Title answers are re-read once (cache 
   Catch up). Until `/api/foryou` has answered, Classic is what shows.
 - On a short stage (Extra large text) the hero shows one line of description and no hint.
 
-0.34.1: `/app` sends a TV to the newest Android TV app build on GitHub (the address to type
-into the Downloader app: `192.168.1.29:8412/app`). `window.hometvBack()` and
-`window.hometvStop()` on `/tv` are for that app (Back, and stopping the stream when the app
-leaves the screen).
+0.34.1 and 0.34.2: `/app` is the Android TV app's install file, the address to type into
+the Downloader app on a TV (`192.168.1.29:8412/app`). 0.34.1 forwarded to GitHub; from
+0.34.2 the file is served from Home TV's own folder (`/data/app/home-tv.apk`), where the
+NAS builder puts it, so nothing is published. `/api/app` says which build is there.
+`window.hometvBack()` and `window.hometvStop()` on `/tv` are for that app (Back, and
+stopping the stream when the app leaves the screen).
 
 Not built yet: sound track choice, subtitles, reminders.
 
