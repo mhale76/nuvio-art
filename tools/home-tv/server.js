@@ -78,7 +78,7 @@ const os = require('os');
 const crypto = require('crypto');
 const { spawn, spawnSync } = require('child_process');
 
-const VERSION = '0.34.0';
+const VERSION = '0.34.1';
 const DISPATCHARR = (process.env.DISPATCHARR_URL || 'http://192.168.1.29:9191').replace(/\/$/, '');
 const PORT = parseInt(process.env.PORT || '8412', 10);
 const REFRESH_MS = parseInt(process.env.REFRESH_MINUTES || '30', 10) * 60000;
@@ -2943,6 +2943,12 @@ async function handle(req, res) {
   const p = url.pathname;
   const now = Date.now();
 
+  // The Android TV app's install file: a short address to type into the Downloader app on a TV. It sends the TV to
+  // the newest build on GitHub.
+  if (p === '/app' || p === '/app.apk') {
+    res.writeHead(302, { Location: process.env.APP_URL || 'https://github.com/mhale76/nuvio-art/releases/latest/download/home-tv.apk', 'Cache-Control': 'no-store' });
+    return res.end();
+  }
   if (p === '/health') {
     const ahead = state.horizon ? Math.round((state.horizon - now) / 360000) / 10 : null;
     return json(res, state.channels.length ? 200 : 503, { version: VERSION, channels: state.channels.length, profiles: PROFILES.length ? PROFILES : 'all',

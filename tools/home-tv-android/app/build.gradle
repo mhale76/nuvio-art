@@ -23,9 +23,22 @@ android {
         sourceCompatibility JavaVersion.VERSION_11
         targetCompatibility JavaVersion.VERSION_11
     }
+    // The signing key is only present in the GitHub build (see the workflow). Without it, only the test build is made.
+    def keyFile = System.getenv('HOMETV_KEYSTORE')
+    if (keyFile) {
+        signingConfigs {
+            release {
+                storeFile file(keyFile)
+                storePassword System.getenv('KEY_PASS')
+                keyAlias 'hometv'
+                keyPassword System.getenv('KEY_PASS')
+            }
+        }
+    }
     buildTypes {
         release {
             minifyEnabled false
+            if (keyFile) signingConfig signingConfigs.release
         }
     }
 }

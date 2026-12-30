@@ -1,7 +1,13 @@
 name: Home TV Android
 
 # Builds the Android TV / Fire TV app in tools/home-tv-android whenever that folder changes.
-# The result is a test build, kept with the run for 30 days. Nothing is published.
+#
+# With the repository secret HOMETV_KEY_PASS set (a long passphrase, 20 characters or more):
+#   - the first build makes the app's signing key and saves it in the repo, locked with that passphrase
+#     (tools/home-tv-android/signing/hometv.jks.enc). Later builds unlock and use the same key, so each
+#     build installs over the one before it.
+#   - the signed app is published as a GitHub Release, with the file always named home-tv.apk.
+# Without the secret: a test build only, kept with the run. Nothing is published.
 on:
   push:
     branches: [home-tv-stage1]
@@ -11,13 +17,22 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
+
+concurrency:
+  group: home-tv-android
+  cancel-in-progress: false
 
 jobs:
   build:
     runs-on: ubuntu-latest
+    env:
+      KEY_PASS: ${{ secrets.HOMETV_KEY_PASS }}
+      APP_DIR: tools/home-tv-android
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -25,11 +40,74 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
+
+      - name: Signing key
+        id: key
+        run: |
+          if [ -z "$KEY_PASS" ]; then
+            echo "No HOMETV_KEY_PASS secret: test build only."
+            echo "signed=no" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if [ "${#KEY_PASS}" -lt 20 ]; then
+            echo "::error::HOMETV_KEY_PASS must be 20 characters or more. The locked key file sits in a public repo, so the passphrase is all that protects it."
+            exit 1
+          fi
+          LOCKED="$APP_DIR/signing/hometv.jks.enc"
+          KEY="$RUNNER_TEMP/hometv.jks"
+          if [ -f "$LOCKED" ]; then
+            openssl enc -d -aes-256-cbc -pbkdf2 -iter 600000 -in "$LOCKED" -out "$KEY" -pass env:KEY_PASS || {
+              echo "::error::The saved signing key did not unlock. HOMETV_KEY_PASS is not the passphrase it was locked with."
+              exit 1
+            }
+            echo "Unlocked the existing signing key."
+          else
+            keytool -genkeypair -keystore "$KEY" -storetype PKCS12 -storepass:env KEY_PASS \
+              -alias hometv -keyalg RSA -keysize 3072 -validity 10950 -dname "CN=Home TV"
+            mkdir -p "$APP_DIR/signing"
+            openssl enc -aes-256-cbc -pbkdf2 -iter 600000 -salt -in "$KEY" -out "$LOCKED" -pass env:KEY_PASS
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git add "$LOCKED"
+            git commit -m "Home TV Android: signing key, locked with the HOMETV_KEY_PASS secret"
+            git pull --rebase origin "$GITHUB_REF_NAME"
+            git push origin "HEAD:$GITHUB_REF_NAME"
+            echo "Made a new signing key and saved it, locked, in the repo."
+          fi
+          keytool -list -keystore "$KEY" -storepass:env KEY_PASS -alias hometv > /dev/null
+          echo "HOMETV_KEYSTORE=$KEY" >> "$GITHUB_ENV"
+          echo "signed=yes" >> "$GITHUB_OUTPUT"
+
       - name: Build
-        working-directory: tools/home-tv-android
-        run: gradle --no-daemon assembleDebug -PverCode=${{ github.run_number }}
-      - uses: actions/upload-artifact@v4
+        working-directory: ${{ env.APP_DIR }}
+        run: |
+          if [ "${{ steps.key.outputs.signed }}" = "yes" ]; then
+            gradle --no-daemon assembleRelease -PverCode=${{ github.run_number }}
+            cp app/build/outputs/apk/release/app-release.apk "$RUNNER_TEMP/home-tv.apk"
+          else
+            gradle --no-daemon assembleDebug -PverCode=${{ github.run_number }}
+            cp app/build/outputs/apk/debug/app-debug.apk "$RUNNER_TEMP/home-tv-test.apk"
+          fi
+
+      - name: Check the signature
+        if: steps.key.outputs.signed == 'yes'
+        run: |
+          TOOLS=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
+          "$TOOLS/apksigner" verify --print-certs "$RUNNER_TEMP/home-tv.apk" | head -3
+
+      - name: Keep the build with this run
+        uses: actions/upload-artifact@v4
         with:
-          name: home-tv-android-test-build
-          path: tools/home-tv-android/app/build/outputs/apk/debug/*.apk
+          name: home-tv-android-${{ steps.key.outputs.signed == 'yes' && 'signed' || 'test-build' }}
+          path: ${{ runner.temp }}/home-tv*.apk
           retention-days: 30
+
+      - name: Publish the release
+        if: steps.key.outputs.signed == 'yes'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "hometv-android-0.1.${{ github.run_number }}" "$RUNNER_TEMP/home-tv.apk" \
+            --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --latest \
+            --title "Home TV for Android TV 0.1.${{ github.run_number }}" \
+            --notes "The Home TV app for Android TV and Fire TV. It shows the Home TV pages from a server on the home network, so it is of no use anywhere else. Install: in the Downloader app on the TV, open the address of this file."

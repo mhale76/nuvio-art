@@ -22,8 +22,26 @@ launching each catch-up app directly.
 ## Building
 
 GitHub builds it (`.github/workflows/home-tv-android.yml`) when this folder changes on the
-`home-tv-stage1` branch. The build is a test build, kept with the run; nothing is published.
-There is no signing key yet, so each test build is signed with a throwaway key and will not
-install over the one before it.
+`home-tv-stage1` branch.
+
+- **Signing.** The repository secret `HOMETV_KEY_PASS` holds a long passphrase (20 characters
+  or more). The first build with it makes the signing key and saves it here as
+  `signing/hometv.jks.enc`, locked with that passphrase. Every later build unlocks the same
+  key, so a new build installs over the old one. Lose the passphrase and the key is lost:
+  the app would have to be removed from each TV and installed fresh.
+- **Release.** Each signed build is published as a GitHub Release, the file always named
+  `home-tv.apk`. The newest is at
+  `https://github.com/mhale76/nuvio-art/releases/latest/download/home-tv.apk`, and Home TV
+  itself forwards to it from `http://192.168.1.29:8412/app`.
+- Without the secret, only a test build is made and kept with the run.
+
+## Installing on a TV
+
+1. On the TV, install the **Downloader** app from the app store.
+2. Allow Downloader to install apps (Fire TV: Settings > My Fire TV > Developer options >
+   Install unknown apps. Shield: Settings > Apps > Security and restrictions > Unknown sources).
+3. In Downloader, type `192.168.1.29:8412/app` and press Go, then Install.
+
+Updating is the same third step.
 
 Plain Java, one activity, no libraries. Android 5.1 (API 22) and later.
