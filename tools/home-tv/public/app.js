@@ -1536,7 +1536,9 @@ window.htvPic = function (u, logoId, esc) {
     return j;
   }
   const TINTS = ['#2B3A67', '#3A2B5E', '#1F4A45', '#5A2E2E', '#4A3F1F', '#233B5C', '#3B2447', '#24384F'];
-  const MENU = [{ id: 'home', label: 'Home' }, { id: 'live', label: 'Live TV' }, { id: 'guide', label: 'Guide' }, { id: 'search', label: 'Search' }, { id: 'settings', label: 'Settings' }];
+  // Home, Guide, Search, Settings: the same four as the phone and PC pages. (The Live TV page of channel cards went on
+  // 30 Dec: the Guide shows the same channels, and OK on a channel's name there plays it.)
+  const MENU = [{ id: 'home', label: 'Home' }, { id: 'guide', label: 'Guide' }, { id: 'search', label: 'Search' }, { id: 'settings', label: 'Settings' }];
   const PPM = 8, ROWH = 88, GHOURS = 12;   // the guide: px per minute, row height, hours loaded. Its visible width is gw()
   const PLAY = '<svg aria-hidden="true" viewBox="0 0 24 24" fill="currentColor"><path d="M7 4l13 8-13 8z"/></svg>';
   const T = { W: 1920, H: 1080, page: 'home', home: null, chans: [], all: [], sub: '', byId: new Map(), off: 0, group: null, y: 0, play: null, backEl: null, zap: [], stripT: 0, depth: 0,

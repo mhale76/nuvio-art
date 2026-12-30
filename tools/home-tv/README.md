@@ -729,6 +729,11 @@ stopping the stream when the app leaves the screen).
 - `/api/app/log`: the Android TV app reports here which TV it is on, which apps it found
   and what happened at each hand-off of a link (kept beside the app file, newest first).
 
+0.35.1: the Live TV tab is gone from `/tv` (Mark, 30 Dec: "Why is there a live tv and guide
+tab?"). The menu is Home, Guide, Search, Settings, as on the phone and PC. In the Guide, OK
+on a channel's name plays it; OK on a programme opens its panel, with Watch live in focus
+when it is on now.
+
 
 Not built yet: sound track choice, subtitles, reminders.
 
