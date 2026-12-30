@@ -78,7 +78,7 @@ const os = require('os');
 const crypto = require('crypto');
 const { spawn, spawnSync } = require('child_process');
 
-const VERSION = '0.30.1';
+const VERSION = '0.31.0';
 const DISPATCHARR = (process.env.DISPATCHARR_URL || 'http://192.168.1.29:9191').replace(/\/$/, '');
 const PORT = parseInt(process.env.PORT || '8412', 10);
 const REFRESH_MS = parseInt(process.env.REFRESH_MINUTES || '30', 10) * 60000;
@@ -1997,6 +1997,170 @@ function pushPlay(p) {
   view.dirty = true;
   return true;
 }
+// ---------------------------------------------------------------------------------------------
+// MDBList's public lists: a catalogue, scored for this viewer, with the crossovers folded.
+// Popular (/lists/top, by likes), Curated (/lists/curated) and Official (/lists/official) come
+// from the API. "Most used" and the franchise index have no API: they are the two snapshots
+// below, read from MDBList's own pages, and every list in them is then read through the API.
+// Read only. Nothing here changes the For you page yet: /api/lists/survey shows the result.
+// ---------------------------------------------------------------------------------------------
+const LISTS_FILE = process.env.LISTS_FILE || '/data/lists.json';
+const LISTS_ON = process.env.LISTS === undefined ? true : process.env.LISTS !== '0';
+const LISTS_TOP_N = 100;                                   // items read per list: the head of a list is what a row would show
+// [owner, slug, people who opened or synced it that week] from mdblist.com/toplists/used/ on 30 Dec 2026.
+const USED_SEED = [["garycrawfordgc", "latest-tv-shows", 5701], ["snoak", "latest-movies-digital-release", 4870], ["snoak", "trending-movies", 3631], ["snoak", "trakt-s-trending-shows", 3474], ["k0meta", "certifiedfreshmovies", 3335], ["k0meta", "verifiedhotmovies", 3142], ["k0meta", "christmas-extravaganza", 2999], ["k0meta", "metacriticmustseemovies", 2739], ["k0meta", "certifiedfreshshows", 2718], ["snoak", "latest-netflix-tv-shows", 2668], ["fa11en82", "dc-extended-universe", 2602], ["johnfawkes", "dca", 2510], ["tvgeniekodi", "latest-movies", 2489], ["k0meta", "cssfamiliesmovies", 2471], ["linaspurinis", "top-watched-movies-of-the-week", 2398], ["snoak", "latest-tv-shows", 2369], ["k0meta", "metacriticmustseeshows", 2264], ["hdlists", "mindfuck-movies", 2238], ["snoak", "imdb-top-250-movies", 2199], ["DanaramaPyjama", "latest-physical-releases", 2106], ["garycrawfordgc", "top-movies-of-the-week", 2069], ["k0meta", "cssfamiliesshows", 2061], ["snoak", "latest-max-tv-shows", 2057], ["snoak", "latest-max-movies", 2046], ["snoak", "latest-amazon-prime-tv-shows", 2014], ["snoak", "2026-christmas-movies", 2008], ["snoak", "latest-disney-plus-movies", 2006], ["snoak", "latest-amazon-prime-movies", 1971], ["snoak", "latest-disney-plus-tv-shows", 1865], ["snoak", "latest-paramount-plus-movies", 1670], ["snoak", "latest-paramount-plus-tv-shows", 1667], ["hdlists", "latest-hd-horror-movies-top-rated-from-1980-to-today", 1636], ["tvgeniekodi", "netflix-movies", 1570], ["snoak", "imdb-top-250-shows", 1557], ["tvgeniekodi", "trending-kids-tv-shows", 1532], ["garycrawfordgc", "netflix-shows", 1485], ["tvgeniekodi", "apple-movies", 1440], ["tvgeniekodi", "trending-kids-movies", 1400], ["snoak", "latest-netflix-movies", 1367], ["snoak", "top-1990s-movies", 1340], ["snoak", "top-2000s-movies", 1338], ["snoak", "top-2020s-movies", 1335], ["tvgeniekodi", "apple-tv-shows", 1311], ["snoak", "top-2010s-movies", 1308], ["snoak", "must-see-modern-horror", 1291], ["garycrawfordgc", "netflix-movies", 1279], ["snoak", "thriller-shows", 1251], ["snoak", "top-1980s-movies", 1250], ["snoak", "trending-anime-shows", 1246], ["tvgeniekodi", "top-documentary-movies", 1228]];
+const USED_SEED_DATE = '2026-12-30';
+// The 84 most popular franchises on mdblist.com/franchises/ (read 23 Dec 2026), most popular first. Each is a list of MDBList's "system" user.
+const FRANCHISE_SEED = 'marvel-cinematic-universe star-wars-universe batman-all-films star-wars x-men-universe middle-earth wizarding-world dc-extended-universe the-dark-knight spider-man-all-films harry-potter the-lord-of-the-rings james-bond the-avengers the-godfather x-men alien-universe pirates-of-the-caribbean breaking-bad-universe the-matrix the-fast-and-the-furious the-terminator jurassic-park game-of-thrones-universe mission-impossible toy-story indiana-jones star-trek-all-films iron-man thor captain-america spider-man-mcu superman-all-films the-hunger-games guardians-of-the-galaxy deadpool back-to-the-future alien die-hard spider-man rocky-and-creed the-bourne the-hannibal-lecter avatar john-wick the-hobbit dune-films-and-series planet-of-the-apes-all-films kill-bill gladiator transformers mad-max the-conjuring-universe the-wolverine shrek dune saw joker the-hangover rocky godzilla-all-films stranger-things-universe twilight blade-runner-films-and-series knives-out man-of-steel blade-runner planet-of-the-apes-reboot ant-man predator finding-nemo monsterverse the-mummy-all-films ice-age the-walking-dead-universe three-flavours-cornetto-trilogy men-in-black monsters-inc ocean-s scream how-to-train-your-dragon the-shining sonys-spider-man-universe top-gun'.split(' ');
+// Left out whatever their score: not for this household, or about discs and picture formats, not about what to watch.
+const LIST_SKIP = [[/anime/i, 'anime'], [/k-?drama/i, 'Korean drama'], [/\bhulu\b/i, 'not a UK service'], [/remux|blu-?ray|\buhd\b|\b4k\b|dolby|atmos|physical/i, 'about discs and formats'],
+  [/sexploitation|exploitation|grindhouse|\badult\b/i, 'adult or exploitation'], [/wolfmax|películas|ultimas series/i, 'not in English']];
+const lists = { at: 0, busy: false, error: null, step: '', done: 0, total: 0, requests: 0, cat: new Map(), quota: null, scoredAt: 0, scoredMe: -1, result: null };
+try {
+  const j = JSON.parse(fs.readFileSync(LISTS_FILE, 'utf8'));
+  if (j && j.v === 1 && Array.isArray(j.cat)) { lists.cat = new Map(j.cat.map((l) => [l.key, l])); lists.at = j.at || 0; }
+} catch (e) { /* none yet */ }
+const listKey = (owner, slug) => String(owner).toLowerCase() + '/' + String(slug).toLowerCase();
+function listMeta(l, owner) {
+  return { id: l.id, key: listKey(owner || l.user_name, l.slug), owner: owner || l.user_name, slug: l.slug, name: String(l.name || '').trim(), desc: String(l.description || '').slice(0, 200),
+    media: l.mediatype || l.media || '', count: l.items || (l.movies || 0) + (l.shows || 0), movies: l.movies || 0, shows: l.shows || 0, likes: l.likes || 0, dynamic: !!l.dynamic, updated: l.updated || '' };
+}
+const listItem = (x, kind) => ({ k: kind, t: Number(x.id) || 0, i: /^tt\d+$/.test(x.imdb_id || '') ? x.imdb_id : '', n: String(x.title || ''), y: x.release_year || 0, d: x.release_date || '', r: x.rank || 0 });
+async function listItems(l) {
+  const j = l.official ? await mdbGet('/lists/official/' + l.slug + '/items', { mediatype: l.media, limit: String(LISTS_TOP_N) }) : await mdbGet('/lists/' + l.id + '/items', { limit: String(LISTS_TOP_N) });
+  lists.requests++;
+  const all = (j.movies || []).map((x) => listItem(x, 'movie')).concat((j.shows || []).map((x) => listItem(x, 'tv'))).filter((x) => x.t || x.i);
+  return all.sort((a, b) => (a.r || 1e9) - (b.r || 1e9)).slice(0, LISTS_TOP_N);
+}
+// Read the catalogue. Dynamic lists are read again after a day, the rest after a week. Stops short if the day's API allowance is low.
+async function refreshLists(force) {
+  if (!MDB_KEY || !LISTS_ON || lists.busy) return;
+  lists.busy = true; lists.error = null; lists.requests = 0;
+  const now = Date.now();
+  try {
+    lists.step = 'allowance';
+    const u = await mdbGet('/user'); lists.requests++;
+    lists.quota = { day: u.api_requests || 0, used: u.api_requests_count || 0, supporter: !!u.is_supporter };
+    if (lists.quota.day && lists.quota.day - lists.quota.used < 800) throw new Error('too little of the day\'s MDBList allowance left (' + (lists.quota.day - lists.quota.used) + ')');
+    const cat = new Map([...lists.cat].map(([k, l]) => [k, Object.assign({}, l, { kinds: [] })]));
+    const put = (m, kind, extra) => { const old = cat.get(m.key); const l = Object.assign(old || { items: null, readAt: 0 }, m, extra || {}); l.kinds = (old ? old.kinds : []).filter((x) => x !== kind).concat(kind); cat.set(m.key, l); return l; };
+    lists.step = 'popular'; for (const l of await mdbGet('/lists/top')) put(listMeta(l), 'popular'); lists.requests++;
+    lists.step = 'curated'; for (const l of await mdbGet('/lists/curated')) put(listMeta(l), 'curated'); lists.requests++;
+    lists.step = 'official';
+    for (const media of ['movie', 'show']) { for (const l of await mdbGet('/lists/official', { mediatype: media })) put(Object.assign(listMeta(l, 'official'), { key: 'official/' + media + '/' + l.slug, media }), 'official', { official: true }); lists.requests++; }
+    lists.step = 'most used';
+    await pool(USED_SEED, 4, async ([owner, slug, people]) => {
+      const key = listKey(owner, slug);
+      if (!cat.has(key) || !cat.get(key).id) { const a = await mdbGet('/lists/' + owner + '/' + slug); lists.requests++; const l = Array.isArray(a) ? a[0] : a; if (!l || !l.id) return; put(listMeta(l, owner), 'used'); }
+      else put({ key }, 'used');
+      cat.get(key).used = people;
+    });
+    lists.step = 'franchises';
+    await pool(FRANCHISE_SEED.map((slug, i) => [slug, i]), 4, async ([slug, i]) => {
+      const key = 'system/' + slug, old = cat.get(key);
+      if (old && old.id && now - (old.infoAt || 0) < 7 * 86400000 && !force) { put({ key }, 'franchise'); return; }
+      const a = await mdbGet('/lists/system/' + slug); lists.requests++;
+      const l = Array.isArray(a) ? a[0] : a;
+      if (l && l.id) put(listMeta(l, 'system'), 'franchise', { franchise: true, pop: i, infoAt: now });
+    });
+    for (const [k, l] of cat) if (!l.kinds.length) cat.delete(k);            // no longer in any catalogue
+    lists.step = 'items';
+    const due = [...cat.values()].filter((l) => force || !l.items || now - (l.readAt || 0) > (l.dynamic || l.official ? 1 : 7) * 86400000);
+    lists.total = due.length; lists.done = 0;
+    await pool(due, 4, async (l) => { try { l.items = await listItems(l); l.readAt = Date.now(); } catch (e) { if (/slow down|key rejected/.test(e.message)) throw e; l.err = e.message; } lists.done++; });
+    lists.cat = cat; lists.at = Date.now(); lists.scoredAt = 0; lists.step = 'done';
+    try { fs.writeFileSync(LISTS_FILE + '.tmp', JSON.stringify({ v: 1, at: lists.at, cat: [...cat.values()] })); fs.renameSync(LISTS_FILE + '.tmp', LISTS_FILE); } catch (e) { log('lists not saved:', e.code || e.message); }
+    log('MDBList lists read:', cat.size, 'lists,', lists.requests, 'requests');
+  } catch (e) { lists.error = e.message; lists.step = 'stopped'; log('MDBList lists:', e.message); }
+  finally { lists.busy = false; }
+}
+// ---- scoring ----
+// A list's score, 0 to 100: how well it is thought of (likes, and people using it this week), times how it suits a row
+// (size), times how well it fits this viewer (how much of its head he has already watched), times what is left to watch.
+// Then the crossovers: lists whose heads are mostly the same titles are one cluster and only the best is kept; a list
+// that sits inside a bigger one is marked as part of it; and rows are chosen so each adds titles the others do not have.
+function scoreLists(now) {
+  if (lists.result && lists.scoredAt >= lists.at && lists.scoredMe === me.at && now - lists.scoredAt < 3600000) return lists.result;
+  const seenM = new Set(me.films.map((f) => f.tmdb).filter(Boolean)), seenMi = new Set(me.films.map((f) => f.imdb).filter(Boolean));
+  const seenS = new Set(me.shows.map((s) => s.tmdb).filter(Boolean)), seenSi = new Set(me.shows.map((s) => s.imdb).filter(Boolean));
+  const filmAt = new Map(); for (const f of me.films) { if (f.tmdb) filmAt.set('movie|' + f.tmdb, f.at); if (f.imdb) filmAt.set('movie|' + f.imdb, f.at); }
+  for (const s of me.shows) { if (s.tmdb) filmAt.set('tv|' + s.tmdb, s.last); if (s.imdb) filmAt.set('tv|' + s.imdb, s.last); }
+  const idOf = (x) => x.k + '|' + (x.t || x.i), seen = (x) => (x.k === 'movie' ? seenM.has(x.t) || seenMi.has(x.i) : seenS.has(x.t) || seenSi.has(x.i));
+  const all = [...lists.cat.values()].filter((l) => l.items && l.items.length);
+  const maxLikes = Math.max(1, ...all.map((l) => l.likes || 0)), maxUsed = Math.max(1, ...all.map((l) => l.used || 0));
+  const lg = (v, m) => Math.log10(1 + v) / Math.log10(1 + m);
+  const today = dayStr(now);
+  for (const l of all) {
+    const text = l.name + ' ' + l.owner + ' ' + l.slug;
+    const skip = LIST_SKIP.find(([re]) => re.test(text));
+    l._ids = new Set(l.items.map(idOf));
+    l._unseen = l.items.filter((x) => !seen(x) && (!x.d || x.d <= today));
+    l._seen = l.items.length - l.items.filter((x) => !seen(x)).length;
+    const seenShare = l._seen / l.items.length;
+    const pop = l.official ? 0.8 : l.franchise ? 0.5 + 0.4 * (1 - (l.pop || 0) / FRANCHISE_SEED.length) : (l.used ? 0.45 * lg(l.likes, maxLikes) + 0.55 * lg(l.used, maxUsed) : 0.75 * lg(l.likes, maxLikes));
+    const bonus = (l.kinds.includes('curated') ? 0.1 : 0) + (l.kinds.includes('popular') && l.kinds.includes('used') ? 0.05 : 0);
+    const size = l.count < 10 ? 0.4 : l.count < 20 ? 0.7 : l.count <= 600 ? 1 : l.count <= 2000 ? 0.85 : 0.6;
+    const taste = clamp(0.7 + 2 * seenShare, 0.7, 1.3), left = l._unseen.length < 8 ? 0.3 : l._unseen.length < 16 ? 0.7 : 1;
+    l._parts = { pop: Math.round(100 * Math.min(1, pop + bonus)), size, taste: Math.round(taste * 100) / 100, left, seenPct: Math.round(100 * seenShare), unseen: l._unseen.length };
+    l._skip = skip ? skip[1] : '';
+    l._score = skip ? 0 : Math.round(100 * Math.min(1, pop + bonus) * size * taste * left / 1.3);     // 1.3 is the best taste factor, so 100 is reachable
+  }
+  // crossovers: the same titles at the head of two lists
+  const row = all.filter((l) => !l.franchise), parent = new Map(all.map((l) => [l, l])), find = (l) => { while (parent.get(l) !== l) l = parent.get(l); return l; };
+  const overlap = (a, b) => { let n = 0; const [s, t] = a._ids.size <= b._ids.size ? [a._ids, b._ids] : [b._ids, a._ids]; for (const x of s) if (t.has(x)) n++; return n / Math.max(1, s.size); };
+  const partOf = new Map();
+  for (let i = 0; i < row.length; i++) for (let j = i + 1; j < row.length; j++) {
+    const a = row[i], b = row[j], o = overlap(a, b);
+    if (o < 0.6) continue;
+    const ratio = Math.max(a.count, b.count) / Math.max(1, Math.min(a.count, b.count));
+    if (ratio <= 3) { const ra = find(a), rb = find(b); if (ra !== rb) parent.set(ra._score >= rb._score ? rb : ra, ra._score >= rb._score ? ra : rb); }
+    else { const small = a.count < b.count ? a : b, big = small === a ? b : a; if (!partOf.has(small) || partOf.get(small).count > big.count) partOf.set(small, big); }
+  }
+  const clusters = new Map();
+  for (const l of row) { const r = find(l); if (!clusters.has(r)) clusters.set(r, []); clusters.get(r).push(l); }
+  const reps = [...clusters.entries()].map(([r, members]) => { const best = members.slice().sort((a, b) => b._score - a._score)[0]; return { best, same: members.filter((x) => x !== best) }; });
+  // rows: best first, each next one worth less for the titles already offered
+  const offered = new Set(), rows = [], pickable = reps.filter((c) => c.best._score > 0).map((c) => Object.assign(c, { eff: c.best._score }));
+  while (rows.length < 14 && pickable.length) {
+    for (const c of pickable) { const fresh = c.best._unseen.filter((x) => !offered.has(idOf(x))).length; c.novel = c.best._unseen.length ? fresh / c.best._unseen.length : 0; c.eff = c.best._score * (0.25 + 0.75 * c.novel); }
+    pickable.sort((a, b) => b.eff - a.eff);
+    const c = pickable.shift();
+    if (c.eff < 15) break;
+    rows.push(c); c.best._unseen.slice(0, 30).forEach((x) => offered.add(idOf(x)));
+  }
+  const tell = (l) => ({ name: l.name, owner: l.owner, slug: l.slug, kinds: l.kinds, score: l._score, likes: l.likes, used: l.used || 0, items: l.count, dynamic: l.dynamic, parts: l._parts, skip: l._skip || undefined, part_of: partOf.has(l) ? partOf.get(l).name : undefined });
+  // titles: unseen titles that the most (and the best) lists agree on, each cluster counted once
+  const votes = new Map();
+  for (const c of reps) { if (c.best._score <= 0) continue; c.best._unseen.forEach((x, i) => { const k = idOf(x); let v = votes.get(k); if (!v) { v = { title: x.n, year: x.y, kind: x.k, tmdb: x.t, score: 0, lists: 0 }; votes.set(k, v); } v.score += (c.best._score / 100) / (1 + i / 25); v.lists++; }); }
+  const titles = [...votes.values()].sort((a, b) => b.score - a.score).slice(0, 30).map((v) => Object.assign(v, { score: Math.round(v.score * 100) / 100 }));
+  // franchises: where he is in each, the most specific one first when one sits inside another
+  const fr = all.filter((l) => l.franchise).map((l) => {
+    const rel = l.items.filter((x) => !x.d || x.d <= today), watched = rel.filter(seen), next = rel.find((x) => !seen(x)) || null;
+    const last = Math.max(0, ...watched.map((x) => filmAt.get(idOf(x)) || filmAt.get(x.k + '|' + x.i) || 0));
+    const days = last ? (now - last) / 86400000 : 1e6, prog = rel.length ? watched.length / rel.length : 0;
+    const score = !watched.length || !next ? 0 : Math.round(100 * (days <= 30 ? 1 : days <= 180 ? 0.75 : days <= 730 ? 0.5 : 0.3) * (0.6 + 0.4 * prog) * (1 - 0.4 * (l.pop || 0) / FRANCHISE_SEED.length));
+    return { l, name: l.name, slug: l.slug, total: rel.length, watched: watched.length, coming: l.items.length - rel.length, next: next && { title: next.n, year: next.y, kind: next.k, tmdb: next.t, imdb: next.i }, last: last || null, score,
+      state: !watched.length ? 'not started' : !next ? 'finished' : 'in progress' };
+  });
+  const inside = (a, b) => a.l !== b.l && a.l._ids.size < b.l._ids.size && [...a.l._ids].every((x) => b.l._ids.has(x));
+  for (const f of fr) { const bigger = fr.filter((g) => inside(f, g)).sort((a, b) => a.l._ids.size - b.l._ids.size); f.part_of = bigger.length ? bigger[0].name : undefined; }
+  // one suggestion per next title: the smallest franchise that offers it speaks for it
+  const byNext = new Map();
+  for (const f of fr.filter((x) => x.state === 'in progress').sort((a, b) => a.total - b.total)) { const k = f.next.kind + '|' + (f.next.tmdb || f.next.imdb); if (!byNext.has(k)) byNext.set(k, f); else byNext.get(k).also = (byNext.get(k).also || []).concat(f.name); }
+  const strip = (f) => { const o = Object.assign({}, f); delete o.l; return o; };
+  const result = { at: now, read_at: lists.at || null, used_seed: USED_SEED_DATE, counts: { lists: all.length, popular: all.filter((l) => l.kinds.includes('popular')).length, curated: all.filter((l) => l.kinds.includes('curated')).length,
+      used: all.filter((l) => l.kinds.includes('used')).length, official: all.filter((l) => l.official).length, franchises: all.filter((l) => l.franchise).length,
+      in_two_or_more: all.filter((l) => l.kinds.length > 1).length, left_out: all.filter((l) => l._skip).length, clusters: reps.length, folded: row.length - reps.length },
+    rows: rows.map((c) => Object.assign(tell(c.best), { worth: Math.round(c.eff), new_titles_pct: Math.round(100 * c.novel), same_as: c.same.map((x) => x.name + ' (' + x.owner + ')'), sample: c.best._unseen.slice(0, 5).map((x) => x.n) })),
+    folded: reps.filter((c) => c.same.length).map((c) => ({ kept: c.best.name + ' (' + c.best.owner + ')', score: c.best._score, dropped: c.same.map((x) => x.name + ' (' + x.owner + ') ' + x._score) })),
+    all: all.filter((l) => !l.franchise).map(tell).sort((a, b) => b.score - a.score),
+    titles, franchises: { next: [...byNext.values()].sort((a, b) => b.score - a.score).slice(0, 20).map(strip), states: { in_progress: fr.filter((f) => f.state === 'in progress').length, finished: fr.filter((f) => f.state === 'finished').length, not_started: fr.filter((f) => f.state === 'not started').length },
+      nested: fr.filter((f) => f.part_of).length, finished: fr.filter((f) => f.state === 'finished').map((f) => f.name) } };
+  for (const l of all) { delete l._ids; delete l._unseen; }
+  lists.result = result; lists.scoredAt = now; lists.scoredMe = me.at;
+  return result;
+}
+if (MDB_KEY && LISTS_ON) { setTimeout(() => { if (!lists.at || Date.now() - lists.at > 20 * 3600000) refreshLists(false); }, 90000).unref(); setInterval(() => { if (Date.now() - lists.at > 24 * 3600000) refreshLists(false); }, 3600000).unref(); }
 // ---- What the TVs are watching. Dispatcharr's status names every stream and each device on it; read once a minute
 // with the sign-in, and written to the same log as Home TV's own plays: channel, programme, minutes, device.
 const TVW_MS = +process.env.TVW_MS || 60000;
@@ -2626,6 +2790,13 @@ async function handle(req, res) {
       return o;
     };
     return json(res, 200, { status: r.status, bytes: text.length, body: body === null ? text.slice(0, 200) : outline(body, depth) });
+  }
+  if (p === '/api/lists/survey') {
+    if (url.searchParams.get('refresh') === '1' && req.headers['x-home-tv'] === 'lists' && !lists.busy) refreshLists(url.searchParams.get('force') === '1');
+    const state = { on: LISTS_ON && !!MDB_KEY, busy: lists.busy, step: lists.step, done: lists.done, total: lists.total, requests: lists.requests, error: lists.error, read_at: lists.at || null, allowance: lists.quota };
+    if (!lists.cat.size || lists.busy) return json(res, 200, { state });
+    const r = scoreLists(now), part = url.searchParams.get('part');
+    return json(res, 200, Object.assign({ state }, part ? { [part]: r[part], counts: r.counts } : r));
   }
   if (p === '/api/fy/debug') {
     if (fyNow !== now) fy.at = 0;

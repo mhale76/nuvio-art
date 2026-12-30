@@ -569,6 +569,40 @@ answers for a list path (to learn the API before building on it). GET only, list
 only (`/lists`, `/franchises`, `/justwatch`, `/catalog`), only with Home TV's own header,
 and the key is never in the answer.
 
+New in 0.31.0: MDBList's public lists, read and scored (Mark, 30 Dec: "develop some kind
+of scoring system for them as there are lots of crossovers"). Nothing on the pages changes
+yet: `/api/lists/survey` shows the result (`?part=rows|folded|all|titles|franchises`).
+
+- **Catalogue.** Popular (`/lists/top`, 50 by likes), Curated (`/lists/curated`, 50) and
+  Official (`/lists/official`, 7 for films and 7 for series) come from the API. "Most
+  used" and the franchise index have no API, so two snapshots of MDBList's own pages are
+  in the code (`USED_SEED`: 50 lists with the people using each that week, 30 Dec 2026;
+  `FRANCHISE_SEED`: the 84 most popular franchises, 23 Dec 2026); every list in them is
+  then read through the API. A franchise is a list of MDBList's "system" user and its
+  items are only returned by numeric id. The first 100 titles of each list are read.
+  Kept in `LISTS_FILE` (default `/data/lists.json`); lists that change are read again
+  after a day, the rest after a week. About 360 requests the first time. It reads the
+  day's allowance first and stops if fewer than 800 requests are left. `LISTS=0` turns
+  it off.
+- **A list's score, 0 to 100** = standing x size x taste x what is left, where standing
+  is likes and people-this-week on a log scale (use counts for more than likes), plus a
+  little for being curated or in two catalogues; size marks down lists under 20 or over
+  600 titles; taste goes from 0.7 to 1.3 with how much of the list's head he has already
+  watched; and a list with under 16 unseen titles is marked down. Lists about anime,
+  Korean drama, Hulu, discs and picture formats, adult or exploitation films, or not in
+  English score 0 with the reason (`LIST_SKIP`).
+- **Crossovers.** (1) One list in several catalogues is one entry with all its signals.
+  (2) Lists whose heads share 60% or more of their titles, and are within three times
+  each other's size, are one cluster: the best-scored is kept and the rest are named as
+  folded into it. (3) A list that sits inside a much bigger one is marked "part of".
+  (4) Rows are chosen best first, each later row worth less for the titles earlier rows
+  already offer. (5) Titles: an unseen title gets a vote from each cluster that has it,
+  weighted by that list's score and how high it sits, so several lists agreeing counts
+  once each, not once per copy.
+- **Franchises.** For each: released titles, how many he has watched, the first unwatched
+  one in the franchise's own order. Where one franchise sits inside another and both
+  offer the same next title, the smaller one speaks for it and names the bigger.
+
 Not built yet: sound track choice, subtitles, reminders.
 
 ## Files
