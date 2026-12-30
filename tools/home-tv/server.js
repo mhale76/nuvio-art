@@ -78,7 +78,7 @@ const os = require('os');
 const crypto = require('crypto');
 const { spawn, spawnSync } = require('child_process');
 
-const VERSION = '0.31.1';
+const VERSION = '0.31.2';
 const DISPATCHARR = (process.env.DISPATCHARR_URL || 'http://192.168.1.29:9191').replace(/\/$/, '');
 const PORT = parseInt(process.env.PORT || '8412', 10);
 const REFRESH_MS = parseInt(process.env.REFRESH_MINUTES || '30', 10) * 60000;
@@ -2135,7 +2135,7 @@ function scoreLists(now) {
     l._score = skip ? 0 : Math.round(100 * Math.min(1, pop + bonus) * size * taste * left / 1.3);     // 1.3 is the best taste factor, so 100 is reachable
   }
   // crossovers: the same titles at the head of two lists
-  const row = all.filter((l) => !l.franchise), parent = new Map(all.map((l) => [l, l])), find = (l) => { while (parent.get(l) !== l) l = parent.get(l); return l; };
+  const row = all.filter((l) => !l.franchise && !l._skip), parent = new Map(all.map((l) => [l, l])), find = (l) => { while (parent.get(l) !== l) l = parent.get(l); return l; };
   const overlap = (a, b) => { let n = 0; const [s, t] = a._ids.size <= b._ids.size ? [a._ids, b._ids] : [b._ids, a._ids]; for (const x of s) if (t.has(x)) n++; return n / Math.max(1, s.size); };
   const partOf = new Map();
   for (let i = 0; i < row.length; i++) for (let j = i + 1; j < row.length; j++) {
@@ -2160,15 +2160,20 @@ function scoreLists(now) {
   const tell = (l) => ({ name: l.name, owner: l.owner, slug: l.slug, kinds: l.kinds, score: l._score, likes: l.likes, used: l.used || 0, items: l.count, dynamic: l.dynamic, parts: l._parts, skip: l._skip || undefined, part_of: partOf.has(l) ? partOf.get(l).name : undefined });
   // titles: unseen titles that the most (and the best) lists agree on, each cluster counted once
   const votes = new Map();
-  for (const c of reps) { if (c.best._score <= 0) continue; c.best._unseen.forEach((x, i) => { const k = idOf(x); let v = votes.get(k); if (!v) { v = { title: x.n, year: x.y, kind: x.k, tmdb: x.t, score: 0, lists: 0 }; votes.set(k, v); } v.score += (c.best._score / 100) / (1 + i / 25); v.lists++; }); }
+  for (const c of reps) { if (c.best._score <= 0) continue; c.best._unseen.forEach((x, i) => { if (x.d && x.d > today) return; const k = idOf(x); let v = votes.get(k); if (!v) { v = { title: x.n, year: x.y, kind: x.k, tmdb: x.t, score: 0, lists: 0 }; votes.set(k, v); } v.score += (c.best._score / 100) / (1 + i / 25); v.lists++; }); }
   const titles = [...votes.values()].sort((a, b) => b.score - a.score).slice(0, 30).map((v) => Object.assign(v, { score: Math.round(v.score * 100) / 100 }));
   // franchises: where he is in each, the most specific one first when one sits inside another
   const fr = all.filter((l) => l.franchise).map((l) => {
-    const rel = l.items.filter((x) => !x.d || x.d <= today), watched = rel.filter(seen), next = rel.find((x) => !seen(x)) || null;
+    // Next is the first unwatched title after the furthest one he has watched. Unwatched titles before that are gaps:
+    // most were seen before his history began, so they are counted, not offered (unless nothing later is left).
+    const rel = l.items.filter((x) => !x.d || x.d <= today), watched = rel.filter(seen);
+    let far = -1; rel.forEach((x, i) => { if (seen(x)) far = i; });
+    const gaps = rel.slice(0, far + 1).filter((x) => !seen(x)), next = rel.slice(far + 1).find((x) => !seen(x)) || gaps[0] || null;
+    const fresh = !!(next && next.d && (now - Date.parse(next.d)) / 86400000 < 75);          // out under 75 days: may still be cinema only
     const last = Math.max(0, ...watched.map((x) => filmAt.get(idOf(x)) || filmAt.get(x.k + '|' + x.i) || 0));
     const days = last ? (now - last) / 86400000 : 1e6, prog = rel.length ? watched.length / rel.length : 0;
     const score = !watched.length || !next ? 0 : Math.round(100 * (days <= 30 ? 1 : days <= 180 ? 0.75 : days <= 730 ? 0.5 : 0.3) * (0.6 + 0.4 * prog) * (1 - 0.4 * (l.pop || 0) / FRANCHISE_SEED.length));
-    return { l, name: l.name, slug: l.slug, total: rel.length, watched: watched.length, coming: l.items.length - rel.length, next: next && { title: next.n, year: next.y, kind: next.k, tmdb: next.t, imdb: next.i }, last: last || null, score,
+    return { l, name: l.name, slug: l.slug, total: rel.length, watched: watched.length, gaps: gaps.length, coming: l.items.length - rel.length, next: next && { title: next.n, year: next.y, kind: next.k, tmdb: next.t, imdb: next.i, released: next.d || '', may_be_cinema_only: fresh, a_gap: gaps.indexOf(next) >= 0 }, last: last || null, score: fresh ? Math.round(score * 0.6) : score,
       state: !watched.length ? 'not started' : !next ? 'finished' : 'in progress' };
   });
   const inside = (a, b) => a.l !== b.l && a.l._ids.size < b.l._ids.size && [...a.l._ids].every((x) => b.l._ids.has(x));

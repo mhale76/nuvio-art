@@ -610,6 +610,13 @@ times. A seed list MDBList no longer has is noted as not found for a week, not c
 a failure and not asked for again each time. `/api/lists/survey` `state` says how many
 were slowed, failed or not found.
 
+Fixed in 0.31.2, after the first full real read (232 lists, 321 requests): a franchise's
+next title is now the first unwatched one after the furthest one watched. Unwatched titles
+before that are gaps (mostly seen before the watch history began): they are counted
+(`gaps`) and only offered when nothing later is left. A next title released under 75 days
+ago is marked `may_be_cinema_only` and scores 40% lower. A list that is left out is no
+longer folded into another list's cluster, and a title that is not out yet gets no votes.
+
 Not built yet: sound track choice, subtitles, reminders.
 
 ## Files
