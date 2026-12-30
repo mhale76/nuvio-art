@@ -770,6 +770,10 @@ picks the new one.
 - The old TV page gains one row at the top of its Settings, Big screen version, and both
   versions report the screen size they found to `/api/app/log`.
 
+0.36.1: on the real system the first page arrives a few seconds after the side menu, so the
+focus landed on Home in the side menu and stayed there. A landing place chosen by default is
+now bettered once the page has drawn its main button, until the remote is first touched.
+
 
 Not built yet: sound track choice, subtitles, reminders.
 

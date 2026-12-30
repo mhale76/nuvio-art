@@ -1603,7 +1603,7 @@ window.htvPic = function (u, logoId, esc) {
       const all = focusables(sc), inView = all.filter((e) => view.contains(e) || (sc !== document.querySelector('.app')));
       const rem = bySig(T.mem.get(location.hash), sc);
       const el = rem || inView.find((e) => e.matches('.nhmain, .dwatch')) || inView.find((e) => e.matches('.pg.on')) || inView.find((e) => !e.matches('[data-back],[data-fyback]')) || inView[0] || all[0];
-      if (el) focus(el, !rem);
+      if (el) { focus(el, !rem); T.soft = rem ? null : el; }   // a default landing place: bettered when the page has more to offer (below)
     }
 
     // ----- moving. Within the part of the page the focus is in first (the side menu, the hero, the rows); only when
@@ -1710,6 +1710,7 @@ window.htvPic = function (u, logoId, esc) {
     const BACK = ['Escape', 'GoBack', 'BrowserBack'];
     const DIR = { ArrowLeft: 'left', ArrowRight: 'right', ArrowUp: 'up', ArrowDown: 'down' };
     window.addEventListener('keydown', (ev) => {
+      T.soft = null;                                         // the remote has been touched: where the focus is now is where it is meant to be
       const k = ev.key, el = document.activeElement;
       if (ev.ctrlKey || ev.metaKey || ev.altKey) return;
       // typing in a box
@@ -1760,7 +1761,9 @@ window.htvPic = function (u, logoId, esc) {
       // Arriving on a page (Back from a details page, say): return to where the remote was last time there. The page
       // may still be filling in (search results, the guide), so keep looking for a few seconds.
       if (T.arrive) { const back = Date.now() < T.arrive ? bySig(T.mem.get(location.hash), sc) : null; if (back) { T.arrive = 0; if (back !== el) focus(back); return; } if (Date.now() >= T.arrive) T.arrive = 0; }
-      if (el && el !== document.body && document.contains(el) && sc.contains(el) && usable(el)) return;
+      // The focus is somewhere sound. If it only landed there by default and the remote has not been touched since, look
+      // again: the page may have drawn its main button by now (For you arrives a few seconds after the side menu).
+      if (el && el !== document.body && document.contains(el) && sc.contains(el) && usable(el)) { if (T.soft === el) land(); return; }
       land();
     };
     new MutationObserver(() => { if (!due) due = setTimeout(settle, 60); }).observe(document.querySelector('.app'), { childList: true, subtree: true, attributes: true, attributeFilter: ['class', 'hidden', 'aria-hidden'] });
