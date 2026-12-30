@@ -1,0 +1,31 @@
+plugins {
+    id 'com.android.application'
+}
+
+// The build number comes from the GitHub run, so each build installs over the last one.
+def build = (project.findProperty('verCode') ?: '1') as int
+
+android {
+    namespace 'com.mhale.hometv'
+    compileSdk 34
+
+    defaultConfig {
+        applicationId 'com.mhale.hometv'
+        minSdk 22
+        targetSdk 34
+        versionCode build
+        versionName "0.1.${build}"
+    }
+    buildFeatures {
+        buildConfig true
+    }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_11
+        targetCompatibility JavaVersion.VERSION_11
+    }
+    buildTypes {
+        release {
+            minifyEnabled false
+        }
+    }
+}
