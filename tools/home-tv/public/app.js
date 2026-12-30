@@ -2049,6 +2049,13 @@ window.htvPic = function (u, logoId, esc) {
   }
   function back() { if (T.depth > 0) history.back(); else stepBack(); }
   window.addEventListener('popstate', () => { T.depth = Math.max(0, T.depth - 1); stepBack(); });
+  // For the Android TV app, whose Back key never reaches the page: true when Back did something here, false when
+  // there is nothing left to go back from (the app then leaves). On the home page, Back first returns to the top.
+  window.hometvBack = () => {
+    if (T.play || !panel.hidden || T.page !== 'home' || T.depth > 0) { back(); return true; }
+    if (T.y > 0) { T.y = 0; const el = scroll.querySelector('.f'); if (el) focus(el); return true; }
+    return false;
+  };
   function refocus() {
     const el = T.backEl && document.contains(T.backEl) ? T.backEl : (T.backKey && [...stage.querySelectorAll('.f')].find((e) => e.dataset.k === T.backKey)) || scroll.querySelector('.f');
     if (el) focus(el);
