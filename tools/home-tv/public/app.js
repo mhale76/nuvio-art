@@ -2056,6 +2056,9 @@ window.htvPic = function (u, logoId, esc) {
     if (T.y > 0) { T.y = 0; const el = scroll.querySelector('.f'); if (el) focus(el); return true; }
     return false;
   };
+  // And for when the app goes to the background (Home pressed, or a hand-off to Nuvio): stop what is playing, so the
+  // connection is given back.
+  window.hometvStop = () => { if (!T.play) return false; back(); return true; };
   function refocus() {
     const el = T.backEl && document.contains(T.backEl) ? T.backEl : (T.backKey && [...stage.querySelectorAll('.f')].find((e) => e.dataset.k === T.backKey)) || scroll.querySelector('.f');
     if (el) focus(el);
