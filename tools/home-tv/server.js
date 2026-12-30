@@ -78,7 +78,7 @@ const os = require('os');
 const crypto = require('crypto');
 const { spawn, spawnSync } = require('child_process');
 
-const VERSION = '0.32.2';
+const VERSION = '0.33.0';
 const DISPATCHARR = (process.env.DISPATCHARR_URL || 'http://192.168.1.29:9191').replace(/\/$/, '');
 const PORT = parseInt(process.env.PORT || '8412', 10);
 const REFRESH_MS = parseInt(process.env.REFRESH_MINUTES || '30', 10) * 60000;
@@ -1184,7 +1184,7 @@ function shapeMovie(d) {
     imdb: /^tt\d+$/.test(d.imdb_id || '') ? d.imdb_id : '', watch: shapeWatch(d),
     wikidata: /^Q\d+$/.test((d.external_ids || {}).wikidata_id || '') ? d.external_ids.wikidata_id : '',
     by: crew.filter((c) => c.job === 'Director').map((c) => c.name).slice(0, 2),
-    cast: ((d.credits || {}).cast || []).slice(0, 10).map((c) => ({ n: c.name, r: c.character || '', p: c.profile_path || '' })) };
+    cast: ((d.credits || {}).cast || []).slice(0, 10).map((c) => ({ id: c.id || 0, n: c.name, r: c.character || '', p: c.profile_path || '' })) };
 }
 function shapeTv(d) {
   const gb = ((d.content_ratings || {}).results || []).find((x) => x.iso_3166_1 === 'GB');
@@ -1197,7 +1197,7 @@ function shapeTv(d) {
     imdb: /^tt\d+$/.test((d.external_ids || {}).imdb_id || '') ? d.external_ids.imdb_id : '', watch: shapeWatch(d),
     wikidata: /^Q\d+$/.test((d.external_ids || {}).wikidata_id || '') ? d.external_ids.wikidata_id : '',
     by: (d.created_by || []).map((c) => c.name).slice(0, 2),
-    cast: ((d.aggregate_credits || {}).cast || []).slice(0, 10).map((c) => ({ n: c.name, r: ((c.roles || [])[0] || {}).character || '', p: c.profile_path || '' })) };
+    cast: ((d.aggregate_credits || {}).cast || []).slice(0, 10).map((c) => ({ id: c.id || 0, n: c.name, r: ((c.roles || [])[0] || {}).character || '', p: c.profile_path || '' })) };
 }
 
 async function lookup(p, ch) {
@@ -1220,7 +1220,7 @@ async function lookup(p, ch) {
     return hit ? { mt: hit.mt, id: hit.id } : null;
   });
   if (!found) return null;
-  return cached(found.mt + '|' + found.id + '|w3', async () => {   // "w3": answers kept by earlier versions lack where-to-watch and the Wikidata id
+  return cached(found.mt + '|' + found.id + '|w4', async () => {   // "w3": answers kept by earlier versions lack where-to-watch and the Wikidata id
     const d = found.mt === 'movie'
       ? await tmdbGet('/movie/' + found.id + '?language=en-GB&append_to_response=credits,release_dates,watch/providers,external_ids')
       : await tmdbGet('/tv/' + found.id + '?language=en-GB&append_to_response=aggregate_credits,content_ratings,watch/providers,external_ids');
@@ -1874,7 +1874,7 @@ async function titleById(kind, tmdb, imdb, now) {
   const mt = kind === 'tv' ? 'tv' : 'movie';
   const id = Number(tmdb) || (await tmdbIdFor(mt, { imdb: /^tt\d+$/.test(imdb || '') ? imdb : '', tmdb: 0 }));
   if (!id) return null;
-  const t = await cached(mt + '|' + id + '|w3', async () => {
+  const t = await cached(mt + '|' + id + '|w4', async () => {
     const d = mt === 'movie'
       ? await tmdbGet('/movie/' + id + '?language=en-GB&append_to_response=credits,release_dates,watch/providers,external_ids')
       : await tmdbGet('/tv/' + id + '?language=en-GB&append_to_response=aggregate_credits,content_ratings,watch/providers,external_ids');
@@ -3026,7 +3026,7 @@ async function handle(req, res) {
   if (p === '/go') {
     const kind = url.searchParams.get('kind') === 'tv' ? 'tv' : 'movie', svc = String(url.searchParams.get('svc') || '').toLowerCase();
     const id = Number(url.searchParams.get('tmdb')) || 0;
-    const t = id ? await cached(kind + '|' + id + '|w3', async () => {
+    const t = id ? await cached(kind + '|' + id + '|w4', async () => {
       const d = kind === 'movie'
         ? await tmdbGet('/movie/' + id + '?language=en-GB&append_to_response=credits,release_dates,watch/providers,external_ids')
         : await tmdbGet('/tv/' + id + '?language=en-GB&append_to_response=aggregate_credits,content_ratings,watch/providers,external_ids');
@@ -3060,6 +3060,36 @@ async function handle(req, res) {
       return Object.assign({}, x, { seen: (x.kind === 'tv' ? seenS : seenF).has(x.tmdb), listed: wl.has(x.kind + '|' + x.tmdb),
         tv: on ? { ch: on.c.id, num: on.c.num, name: on.c.name, s: on.p.s, on: on.p.s <= now, loop: isLoop(on.c) } : null });
     }) });
+  }
+  if (p === '/api/person') {
+    // One cast member: what they have been in, best known first, marked with what he has seen, listed, or can see on TV.
+    const id = Number(url.searchParams.get('id')) || 0;
+    if (!TMDB_KEY || !id) return json(res, 404, { error: 'not found' });
+    const d = await cached('person|' + id, async () => {
+      const r = await tmdbGet('/person/' + id + '?language=en-GB&append_to_response=combined_credits');
+      if (!r) return r;
+      const acting = !/direct|writ|creat|produc/i.test(r.known_for_department || ''), cc = r.combined_credits || {}, by = new Map();
+      const add = (x, role, w) => {
+        if ((x.media_type !== 'movie' && x.media_type !== 'tv') || !(x.title || x.name)) return;
+        if (x.media_type === 'tv' && ((x.genre_ids || []).some((g) => g === 10767 || g === 10763) || /^(self|himself|herself|themselves|host)\b/i.test(role || ''))) return;   // chat shows, news, appearing as themselves
+        const k = x.media_type + '|' + x.id, votes = x.vote_count || 0;
+        const score = Math.log10(1 + votes) * w * (x.media_type === 'tv' ? Math.min(1.2, 0.6 + (x.episode_count || 1) / 20) : 1);
+        const o = by.get(k);
+        if (!o || score > o.score) by.set(k, { kind: x.media_type, tmdb: x.id, title: String(x.title || x.name), year: Number(yearOf(x.release_date || x.first_air_date)) || 0, poster: x.poster_path || '',
+          role: String(role || '').slice(0, 60), rating: votes > 20 ? Math.round(x.vote_average * 10) / 10 : 0, votes, eps: x.episode_count || 0, score });
+      };
+      for (const x of cc.cast || []) add(x, x.character, x.media_type === 'movie' ? (x.order == null ? 1 : x.order < 3 ? 1.3 : x.order < 8 ? 1 : 0.7) : 1);
+      for (const x of cc.crew || []) if (/^(Director|Screenplay|Writer|Creator|Novel|Story)$/.test(x.job || '')) add(x, x.job, acting ? 0.6 : 1.3);
+      return { id: r.id, name: String(r.name || ''), photo: r.profile_path || '', known: String(r.known_for_department || ''), born: r.birthday || '', died: r.deathday || '', place: String(r.place_of_birth || ''),
+        bio: String(r.biography || '').slice(0, 600), list: [...by.values()].sort((a, b) => b.score - a.score).slice(0, 80).map((x) => { delete x.score; return x; }) };
+    }, 7 * 86400000);
+    if (!d) return json(res, d === null ? 404 : 502, { error: d === null ? 'not found' : 'TMDB could not be reached' });
+    const seenF = new Set(me.films.map((x) => x.tmdb).filter(Boolean)), seenS = new Set(me.shows.map((x) => x.tmdb).filter(Boolean)), wl = new Set(me.watchlist.map((x) => x.kind + '|' + x.tmdb));
+    return json(res, 200, Object.assign({ now, img: TMDB_IMG }, d, { list: d.list.map((x) => {
+      const on = showingsFor(x.title, x.kind, now)[0];
+      return Object.assign({}, x, { seen: (x.kind === 'tv' ? seenS : seenF).has(x.tmdb), listed: wl.has(x.kind + '|' + x.tmdb),
+        tv: on ? { ch: on.c.id, num: on.c.num, name: on.c.name, s: on.p.s, on: on.p.s <= now, loop: isLoop(on.c) } : null });
+    }) }));
   }
   if (p === '/api/title') {
     const kind = url.searchParams.get('kind') === 'tv' ? 'tv' : 'movie';

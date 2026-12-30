@@ -663,6 +663,17 @@ shortened ("Perth.S v Sydney.T", "Perth Scorchers v Sydney Thunder"). The two sh
 must also overlap in time. The lowest channel number is kept; a pick's `also` lists the
 other channel numbers. Applies to the hero's picks and the Live now row.
 
+### 0.33.0: a cast member's page
+
+A cast picture on a programme or title page opens `#/person/<TMDB person id>`. Nuvio has
+no link that opens a person (its links take a film or a series id only), so the page is
+Home TV's own: what they have been in from TMDB (`/api/person?id=`), best known first,
+each row marked seen, on your watchlist, or on TV, with tabs for Not seen, Seen, Films,
+Series and On TV. A row opens the title's page, where Nuvio is the main button. Chat
+shows, news and appearances as themselves are left out; from the crew list only
+directing and writing count. Kept a week. Title answers are re-read once (cache key
+`w4`) so that cast lists carry the person ids.
+
 Not built yet: sound track choice, subtitles, reminders.
 
 ## Files

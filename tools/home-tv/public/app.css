@@ -611,3 +611,17 @@ a.fyarr { text-decoration: none; }
 .fyrows { display: flex; flex-wrap: wrap; gap: 8px; }
 .fyrows .chip { height: 36px; padding: 0 14px; border-radius: 18px; }
 .fyrows .chip:not(.on) { opacity: .6; text-decoration: line-through; }
+
+/* A cast member's page */
+a.cm { color: inherit; text-decoration: none; }
+a.cm:active img, a.cm:active .ini { opacity: .7; }
+.pers { padding-top: 64px; position: relative; }
+.pers .pback { position: absolute; top: 14px; left: 20px; }
+.phead { display: flex; align-items: center; gap: 16px; margin-bottom: 16px; }
+.phead img, .phead .ini { width: 84px; height: 84px; border-radius: 42px; object-fit: cover; background: var(--card2); flex-shrink: 0; display: flex; align-items: center; justify-content: center; font-family: var(--head); font-size: 26px; }
+.phead h1 { font-size: 24px; line-height: 28px; margin: 0 0 4px; }
+.phead .mu { font-size: 13px; }
+.ptabs { margin-bottom: 12px; }
+.ptabs .chip { height: 36px; padding: 0 14px; border-radius: 18px; }
+.prow { padding: 8px 12px 8px 8px; }
+.prow img, .prow .pno { width: 44px; height: 66px; border-radius: 8px; object-fit: cover; background: var(--card2); flex-shrink: 0; }

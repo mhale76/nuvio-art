@@ -321,6 +321,40 @@ window.htvPic = function (u, logoId, esc) {
   }
   function fyHeroHtml() { const o = F.cards.get(F.sel); return o ? fyHeroBody(o, true) : ''; }
   // One film or series on its own page: reached from Search, or from the title in the hero.
+  // A cast member's picture opens their own page (Nuvio has no link for a person): what they have been in, with marks
+  // for seen, on the watchlist and on TV. Each title opens its own page, where Nuvio is the main button.
+  const castCard = (x, inner) => (x.id ? '<a class="cm" href="#/person/' + x.id + '" aria-label="' + esc(x.n) + ', what else they are in">' + inner + '</a>' : '<div class="cm">' + inner + '</div>');
+  const P1 = { id: 0, j: null, f: 'all', failed: false };
+  async function personPage(id) {
+    id = String(id || '');
+    const draw = () => {
+      if (S.page !== 'person') return;
+      const j = P1.id === id ? P1.j : null;
+      const back = '<button class="fyarr fyback pback" data-fyback aria-label="Back">' + fyIcon.prev + '</button>';
+      if (!j) { view.innerHTML = '<div class="page pers">' + back + '<div class="msg mu">' + (P1.failed ? 'Not found' : 'Finding them') + '</div></div>'; return; }
+      const ini = j.name.split(/\s+/).map((w) => w[0]).slice(0, 2).join('').toUpperCase(), yr = (d) => Number(String(d || '').slice(0, 4)) || 0;
+      const age = j.born ? (j.died ? yr(j.born) + ' to ' + yr(j.died) : 'Born ' + yr(j.born)) : '';
+      const all = j.list, seen = all.filter((x) => x.seen).length;
+      const tabs = [['all', 'All', all.length], ['new', 'Not seen', all.length - seen], ['seen', 'Seen', seen], ['movie', 'Films', all.filter((x) => x.kind === 'movie').length], ['tv', 'Series', all.filter((x) => x.kind === 'tv').length],
+        ['ontv', 'On TV', all.filter((x) => x.tv).length]].filter((t) => t[0] === 'all' || t[2]);
+      const pick = tabs.some((t) => t[0] === P1.f) ? P1.f : 'all';
+      const list = all.filter((x) => pick === 'all' || (pick === 'new' ? !x.seen : pick === 'seen' ? x.seen : pick === 'ontv' ? !!x.tv : x.kind === pick));
+      view.innerHTML = '<div class="page pers">' + back + '<div class="phead">' + (j.photo ? '<img src="' + esc(j.img + 'w185' + j.photo) + '" alt="">' : '<span class="ini" aria-hidden="true">' + esc(ini) + '</span>') +
+        '<div><h1>' + esc(j.name) + '</h1><div class="mu">' + esc([j.known === 'Acting' ? 'Actor' : j.known, age, seen ? 'you have seen ' + seen + ' of ' + all.length : ''].filter(Boolean).join(' \u00b7 ')) + '</div></div></div>' +
+        '<div class="chips ptabs">' + tabs.map((t) => '<button class="chip' + (t[0] === pick ? ' on' : '') + '" data-pf="' + t[0] + '">' + t[1] + ' ' + t[2] + '</button>').join('') + '</div>' +
+        '<div class="shows hits">' + list.map((x) => '<a class="showrow prow" href="#/title/' + x.kind + '/' + x.tmdb + '">' +
+          (x.poster ? '<img src="' + esc(j.img + 'w92' + x.poster) + '" alt="" loading="lazy">' : '<span class="pno" aria-hidden="true"></span>') +
+          '<span class="mid"><b>' + esc(x.title) + '</b><span>' + esc([x.kind === 'tv' ? 'Series' : 'Film', x.year || '', x.rating ? 'rated ' + x.rating : '', x.kind === 'tv' && x.eps ? x.eps + ' episodes' : ''].filter(Boolean).join(' \u00b7 ')) + '</span>' +
+          '<span>' + esc([x.role ? 'as ' + x.role : '', x.seen ? 'seen' : '', x.listed ? 'on your watchlist' : ''].filter(Boolean).join(' \u00b7 ').replace(/^as (Director|Screenplay|Writer|Creator|Novel|Story)\b/, '$1')) + '</span></span>' +
+          (x.tv ? '<span class="live">' + (x.tv.on ? 'On now' : 'On TV') + '</span>' : '') + '</a>').join('') + '</div>' +
+        (list.length ? '' : '<div class="msg mu">Nothing here</div>') + '</div>';
+    };
+    if (P1.id !== id) { P1.id = id; P1.j = null; P1.f = 'all'; P1.failed = false; }
+    P1.draw = draw;
+    draw();
+    if (!P1.j) { try { P1.j = await api('/api/person?id=' + encodeURIComponent(id)); } catch (e) { P1.failed = true; } if (P1.id === id) draw(); }
+  }
+  view.addEventListener('click', (ev) => { const b = ev.target.closest('[data-pf]'); if (b && S.page === 'person') { P1.f = b.dataset.pf; const y = view.scrollTop; if (P1.draw) P1.draw(); view.scrollTop = y; } });
   async function titlePage(kind, id) {
     kind = kind === 'tv' ? 'tv' : 'movie';
     const key = kind + '|' + id;
@@ -342,7 +376,7 @@ window.htvPic = function (u, logoId, esc) {
           '<button class="chip' + (T1.n === x.n ? ' on' : '') + '" data-tseason="' + x.n + '">Series ' + x.n + '</button>').join('') + '</div><div id="teps">' + tEpisodes(d) + '</div>' : '') +
         ((d.cast || []).length ? '<h2 class="dh">Cast</h2><div class="cast">' + d.cast.map((x) => {
           const ini = x.n.split(/\s+/).map((w) => w[0]).slice(0, 2).join('').toUpperCase();
-          return '<div class="cm">' + (x.p ? '<img src="' + esc(d.img + 'w185' + x.p) + '" alt="" loading="lazy">' : '<span class="ini" aria-hidden="true">' + esc(ini) + '</span>') + '<b>' + esc(x.n) + '</b><span>' + esc(x.r) + '</span></div>';
+          return castCard(x, (x.p ? '<img src="' + esc(d.img + 'w185' + x.p) + '" alt="" loading="lazy">' : '<span class="ini" aria-hidden="true">' + esc(ini) + '</span>') + '<b>' + esc(x.n) + '</b><span>' + esc(x.r) + '</span>');
         }).join('') + '</div>' : '') + '</div>';
       chipsShow();
       if (!keepScroll) view.scrollTop = 0;
@@ -1195,8 +1229,8 @@ window.htvPic = function (u, logoId, esc) {
     if (t && t.cast.length) {
       h += '<h2 class="dh">Cast</h2><div class="cast">' + t.cast.map((x) => {
         const ini = x.n.split(/\s+/).map((w) => w[0]).slice(0, 2).join('').toUpperCase();
-        return '<div class="cm">' + (x.p ? '<img src="' + esc(img(x.p, 'w185')) + '" alt="" loading="lazy">' : '<span class="ini" aria-hidden="true">' + esc(ini) + '</span>') +
-          '<b>' + esc(x.n) + '</b><span>' + esc(x.r) + '</span></div>';
+        return castCard(x, (x.p ? '<img src="' + esc(img(x.p, 'w185')) + '" alt="" loading="lazy">' : '<span class="ini" aria-hidden="true">' + esc(ini) + '</span>') +
+          '<b>' + esc(x.n) + '</b><span>' + esc(x.r) + '</span>');
       }).join('') + '</div>';
     }
     h += '</div>';
@@ -1368,6 +1402,7 @@ window.htvPic = function (u, logoId, esc) {
     else if (name === 'settings') settings();
     else if (name === 'search') search();
     else if (name === 'title') titlePage(parts[1], parts[2]);
+    else if (name === 'person') personPage(parts[1]);
     else home();
     if (name !== 'watch') view.scrollTop = name === 'home' && homeStyle() !== 'classic' ? H.y : 0;   // Home keeps its place, so Back from a film returns to the same row
   }
