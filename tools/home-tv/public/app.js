@@ -1543,11 +1543,11 @@ window.htvPic = function (u, logoId, esc) {
     u: { st: 'idle', latest: '', ver: '', err: '' },
     g: { group: null, rows: null, start: 0, end: 0, total: 0, gs: 0, gy: 0, at: 0, busy: null, error: false },
     q: { s: '', res: null, seq: 0, timer: 0 },
-    fy: null, fyCards: new Map(), fyDet: new Map(), fyKey: '' };
+    fy: null, fyCards: new Map(), fyDet: new Map(), fyKey: '', fyPick: 0, fyPicks: 0, fySvc: '', qAny: null };
 
   const root = document.createElement('div');
   root.id = 'tv';
-  root.innerHTML = '<div class="tvstage" id="tvstage"><header class="tvmenu" id="tvmenu"></header><div class="tvbody"><section class="tvspot tvfyhero" id="tvhero" hidden></section><div class="tvscroll" id="tvscroll"></div></div>' +
+  root.innerHTML = '<div class="tvstage" id="tvstage"><header class="tvmenu" id="tvmenu"></header><div class="tvbody"><section class="f tvspot tvfyhero" id="tvhero" tabindex="0" data-k="hero" hidden></section><div class="tvscroll" id="tvscroll"></div></div>' +
     '<div class="tvpanel" id="tvpanel" hidden></div>' +
     '<div class="tvplayer" id="tvplayer" hidden><video id="tvv" playsinline></video><div class="tvstrip" id="tvstrip"></div><div class="tvmsg" id="tvmsg" hidden></div></div></div>';
   document.body.appendChild(root);
@@ -1612,7 +1612,7 @@ window.htvPic = function (u, logoId, esc) {
   // whichever card has the focus. OK on a channel that is on plays it; OK on anything else opens its ways to watch.
   const tvHomeStyle = () => (ls.get('tvhome', 'foryou') === 'classic' ? 'classic' : 'foryou');
   const fyOn = () => T.page === 'home' && tvHomeStyle() === 'foryou' && !!T.fy && !!T.home;
-  const heroH = () => Math.min(490, Math.round(T.H * 0.5));
+  const heroH = () => (T.H < 780 ? Math.max(300, Math.round(T.H * 0.44)) : Math.min(490, Math.round(T.H * 0.5)));   // a short stage (Extra large text): a shorter hero, so a row with chips still fits under it
   const fyU = (p, size) => (/^https?:\/\//.test(p || '') ? p : /^\//.test(p || '') ? T.fy.img + size + p : '');
   const fyEp = (x) => (x.s != null && x.e != null ? 'S' + x.s + ' E' + x.e : '');
   function fyHome() {
@@ -1628,15 +1628,25 @@ window.htvPic = function (u, logoId, esc) {
     const any = (rw, x, i) => (x.chan ? ccard(rw, x.chan, x.reason, { tag: x.chan.s <= n && x.chan.e > n ? 'On now' : '' }, i)
       : tcard(rw, x, x.reason, { tag: x.live ? 'On now' : '', label: x.live && x.tv ? chName(x.tv) : '' }, i));
     let s = '';
-    s += row('fypicks', 'For you now', (personal ? j.picks : j.picks.filter((x) => ['fresh', 'filmtv', 'sport', 'poplive'].indexOf(x.why) >= 0)).map((x, i) => any('pick', x, i)));
+    // The picks live in the hero: Left and Right on it step through them (keys pick:0, pick:1 ...)
+    const picks = personal ? j.picks : j.picks.filter((x) => ['fresh', 'filmtv', 'sport', 'poplive'].indexOf(x.why) >= 0);
+    picks.forEach((x, i) => reg('pick:' + i, x.chan ? { ch: x.chan, reason: x.reason, ways: false } : { x, reason: x.reason }));
+    T.fyPicks = picks.length; if (T.fyPick >= picks.length) T.fyPick = 0;
     if (show('live')) s += row('fylive', 'Live now', (j.liveNow || []).filter((x) => personal || ['sport', 'poplive'].indexOf(x.why) >= 0).map((x, i) => any('live', x, i + 1)));
     if (personal && show('continue')) s += row('fycarry', 'Continue watching', (j.tvPart || []).map((x, i) => ccard('part', x.chan, x.chan.on ? 'Still on, ' + x.left + ' min left' : 'Part-watched on TV', { tag: 'TV' }, i))
       .concat((j.resume || []).map((x, i) => tcard('carry', x, 'Carry on' + (x.left ? ', ' + x.left + ' min left' : ''), { tag: 'Nuvio', label: x.left ? x.left + ' min left' : Math.round(x.pct) + '% watched', bar: Math.round(x.pct),
         sub: [fyEp(x), 'part-watched'].filter(Boolean).join(', ') }, i + 2))));
     if (personal && show('upnext')) s += row('fynext', 'Up next', (j.next || []).map((x, i) => tcard('next', x, 'Next episode', { img: fyU(x.still, 'w300') || fyU(x.backdrop, 'w780') || fyU(x.poster, 'w342'), tag: 'Nuvio', label: fyEp(x), sub: x.epTitle || 'Next episode' }, i + 2))
       .concat((j.nextFilm || []).map((x, i) => tcard('nextfilm', x, 'Next film, after ' + x.after, { tag: 'Nuvio', label: 'Next film', sub: 'After ' + x.after }, i + 5))));
-    if (show('new')) { const items = []; for (let k = 0; k < 4; k++) (j.services || []).forEach((r) => { if (r.items[k]) items.push(r.items[k]); });
-      s += row('fynew', 'New on your services', items.map((x, i) => tcard('new', x, 'New on ' + x.svc, { tag: x.svc, sub: [x.kind === 'tv' ? 'Series' : 'Film', x.year || '', x.rating ? 'rated ' + x.rating : ''].filter(Boolean).join(' \u00b7 ') }, i + 3))); }
+    if (show('new')) {   // one service at a time, or a mix of all: the chips choose
+      const svcs = (j.services || []).filter((r) => r.items.length), cur = svcs.find((r) => r.id === T.fySvc) || null;
+      if (!cur) T.fySvc = '';
+      let items = [];
+      if (cur) items = cur.items; else for (let k = 0; k < 4; k++) svcs.forEach((r) => { if (r.items[k]) items.push(r.items[k]); });
+      const chip = (id, name) => '<button class="f tvchip' + (T.fySvc === id ? ' on' : '') + '" data-k="svc:' + esc(id) + '" data-svc="' + esc(id) + '">' + esc(name) + '</button>';
+      if (items.length) s += '<section class="tvrow" data-row="fynew"><h2>New on your services</h2><div class="tvchiprow tvfychips">' + chip('', 'All') + svcs.map((r) => chip(r.id, r.name)).join('') + '</div>' +
+        '<div class="tvview"><div class="tvtrack">' + items.map((x, i) => tcard('new', x, 'New on ' + x.svc, { tag: cur ? '' : x.svc, sub: [x.kind === 'tv' ? 'Series' : 'Film', x.year || '', x.rating ? 'rated ' + x.rating : ''].filter(Boolean).join(' \u00b7 ') }, i + 3)).join('') + '</div></div></section>';
+    }
     const asCh = (f) => ({ id: f.ch, num: f.num, name: f.name, logo: f.logo, t: f.t, s: f.s, e: f.e, img: f.wide ? j.img + 'w780' + f.wide : f.img });
     if (show('films')) s += row('fyfilms', 'Films on TV, today and tomorrow', (j.filmsTv && j.filmsTv.length ? j.filmsTv : h.films).map((f, i) => ccard('film', asCh(f), f.on ? 'Film on now' : 'Film, ' + when(f.s), { ways: true, tag: f.on ? 'On now' : '',
       sub: (f.on ? 'Until ' + hm(f.e) : when(f.s)) + (f.rating ? ' \u00b7 rated ' + f.rating : '') }, i + 5)));
@@ -1652,15 +1662,18 @@ window.htvPic = function (u, logoId, esc) {
     const el = document.getElementById('tvhero'), o = T.fyCards.get(key);
     if (!el || !o) return;
     T.fyKey = key;
-    const n = now();
+    const n = now(), pick = /^pick:/.test(key) ? +key.slice(5) : -1;
     let img = '', where = '', title = '', meta = '', desc = '', hint = '';
+    ['play', 'more', 's', 'title', 'tmdb', 'imdb'].forEach((a) => el.removeAttribute('data-' + a));
     if (o.ch) {
       const c = o.ch, on = c.s <= n && c.e > n;
       img = c.img || ''; where = chName(c); title = c.t || 'No information';
       meta = on ? 'Live \u00b7 until ' + hm(c.e) + ' \u00b7 ' + Math.max(1, Math.round((c.e - n) / 60000)) + ' min left' : (c.e <= n ? 'Shown ' : '') + when(c.s) + (c.e > n ? ' to ' + hm(c.e) : '');
       hint = on && !o.ways ? 'OK to watch live' : 'OK for ways to watch';
+      if (pick >= 0) { if (on) el.dataset.play = c.id; else { el.dataset.more = c.id; el.dataset.s = c.s; } }
     } else {
       const x = o.x, d = T.fyDet.get(x.kind + '|' + (x.tmdb || x.imdb)) || null;
+      if (pick >= 0) { el.dataset.title = x.kind; el.dataset.tmdb = x.tmdb || ''; el.dataset.imdb = x.imdb || ''; }
       img = fyU((d && d.backdrop) || x.backdrop, 'w1280') || fyU(x.poster, 'w780');
       where = x.live && x.tv ? chName(x.tv) : x.svc || 'Nuvio'; title = x.title;
       const mins = d && d.runtime ? (d.runtime >= 60 ? Math.floor(d.runtime / 60) + ' h ' + (d.runtime % 60 ? (d.runtime % 60) + ' min' : '') : d.runtime + ' min').trim() : '';
@@ -1672,7 +1685,8 @@ window.htvPic = function (u, logoId, esc) {
     el.innerHTML = (/^https?:\/\//.test(img) ? '<img class="tvspotart" src="' + esc(img) + '" alt="">' : '<div class="tvspotart plain"></div>') +
       '<div class="tvspotshade"></div><div class="tvspottext"><div class="tvchips"><span class="tvfyreason">' + esc(o.reason || '') + '</span><span>' + esc(where) + '</span></div>' +
       '<h1' + (title.length > 22 ? ' class="long"' : '') + '>' + esc(title) + '</h1>' + (meta ? '<div class="tvmeta">' + esc(meta) + '</div>' : '') + (desc ? '<p>' + esc(desc) + '</p>' : '') +
-      '<div class="tvfyhint">' + hint + '</div></div>';
+      '<div class="tvfyhint">' + hint + (pick >= 0 && T.fyPicks > 1 ? ' \u00b7 Left and Right for more picks' : '') + '</div></div>' +
+      (pick >= 0 && T.fyPicks > 1 ? '<div class="tvfynav"><b>\u2039</b><span class="tvfydots">' + Array.from({ length: T.fyPicks }, (_, i) => '<i' + (i === pick ? ' class="on"' : '') + '></i>').join('') + '</span><b>\u203a</b></div>' : '');
     const im = el.querySelector('img'); if (im) im.addEventListener('error', () => { const p = document.createElement('div'); p.className = 'tvspotart plain'; im.replaceWith(p); }, { once: true });
   }
   let fyTimer = 0;
@@ -1686,7 +1700,12 @@ window.htvPic = function (u, logoId, esc) {
       if (T.fyKey === key && fyOn() && panel.hidden && !T.play) fyHero(key);
     }, 450);
   }
-  stage.addEventListener('focusin', (ev) => { const k = ev.target && ev.target.dataset ? ev.target.dataset.k : ''; if (k && fyOn() && T.fyCards.has(k) && k !== T.fyKey) { fyHero(k); fyDetails(k); } });
+  stage.addEventListener('focusin', (ev) => {
+    if (!fyOn() || !ev.target || !ev.target.dataset) return;
+    const k = ev.target.id === 'tvhero' ? 'pick:' + T.fyPick : ev.target.dataset.k;   // on the hero itself: the picks. On a card: that card
+    if (k && T.fyCards.has(k) && k !== T.fyKey) { fyHero(k); fyDetails(k); }
+  });
+  function fyStep(d) { if (T.fyPicks < 2) return; T.fyPick = (T.fyPick + d + T.fyPicks) % T.fyPicks; fyHero('pick:' + T.fyPick); fyDetails('pick:' + T.fyPick); }
   // A title's ways to watch: live first when it is on now, then Nuvio, then the services that have it.
   async function titlePanel(kind, tmdb, imdb, from) {
     T.backEl = from; T.backKey = from && from.dataset.k;
@@ -1881,36 +1900,52 @@ window.htvPic = function (u, logoId, esc) {
   // ----- search: channels by name or number, programmes across the whole guide
   function results() {
     const Q = T.q, q = Q.s.trim().toLowerCase();
-    if (q.length < 2) return '<p class="tvmu">Type two letters or more. With a remote, press OK on the box for the keyboard, then Down for the results.</p>';
+    if (q.length < 2) return '<p class="tvmu">Press OK on the box for the keyboard and type two letters or more. Finds channels, what is in the guide, and any film or series.</p>';
     const chans = T.chans.filter((c) => c.name.toLowerCase().includes(q) || String(c.num) === q).slice(0, 12);
     let h = '';
     if (chans.length) h += '<h2>Channels</h2><div class="tvgrid">' + chans.map((c, i) => chCard(c, i, 'sch')).join('') + '</div>';
     if (Q.res === null) h += '<p class="tvmu">Searching</p>';
-    else if (Q.res.length) h += '<h2>Programmes</h2><div class="tvgrid">' + Q.res.map((p, i) => { const c = T.byId.get(p.ch);
+    else if (Q.res.length) h += '<h2>In the guide</h2><div class="tvgrid">' + Q.res.map((p, i) => { const c = T.byId.get(p.ch);
       return card({ key: 'sp:' + p.ch + ':' + p.s, data: 'data-more="' + esc(p.ch) + '" data-s="' + p.s + '"', img: p.img, logo: c && c.logo ? p.ch : '', tag: p.on ? 'On now' : '', title: p.t,
         sub: (p.on ? 'Until ' + hm(p.e) : when(p.s)) + ' \u00b7 ' + chName(p) + (p.n > 1 ? ' \u00b7 ' + (p.n - 1) + ' more' : '') }, i + 3); }).join('') + '</div>';
-    else if (!chans.length) h += '<p class="tvmu">Nothing found for that.</p>';
+    const any = (T.qAny && T.qAny.list) || [];
+    if (any.length) h += '<h2>Films and series</h2><div class="tvgrid">' + any.map((x, i) => card({ key: 'st:' + x.kind + ':' + x.tmdb, data: 'data-title="' + esc(x.kind) + '" data-tmdb="' + esc(x.tmdb) + '" data-imdb=""',
+      img: x.poster ? T.qAny.img + 'w342' + x.poster : '', tag: x.tv && x.tv.on ? 'On now' : x.seen ? 'Seen' : '', title: x.title,
+      sub: [x.kind === 'tv' ? 'Series' : 'Film', x.year || '', x.tv ? (x.tv.on ? 'on TV now' : 'on TV ' + when(x.tv.s)) : ''].filter(Boolean).join(' \u00b7 ') }, i + 1)).join('') + '</div>';
+    if (Q.res !== null && !Q.res.length && !chans.length && !any.length) h += '<p class="tvmu">' + (T.qAny === null ? 'Searching' : 'Nothing found for that.') + '</p>';
     return h;
   }
   function search() {
-    scroll.innerHTML = '<div class="tvpage tvspage"><h1>Search</h1><input class="f tvsearch" id="tvq" data-k="search:q" type="search" enterkeyhint="search" autocomplete="off" spellcheck="false" placeholder="A programme or a channel" value="' + esc(T.q.s) + '">' +
+    scroll.innerHTML = '<div class="tvpage tvspage"><h1>Search</h1><input class="f tvsearch" id="tvq" data-k="search:q" type="search" enterkeyhint="search" autocomplete="off" spellcheck="false" readonly placeholder="A programme, a channel, or any film or series" value="' + esc(T.q.s) + '">' +
       '<div id="tvres">' + results() + '</div></div>';
   }
   scroll.addEventListener('input', (ev) => {
     if (ev.target.id !== 'tvq') return;
     const Q = T.q, seq = ++Q.seq;
-    Q.s = ev.target.value; Q.res = null;
+    Q.s = ev.target.value; Q.res = null; T.qAny = null;
     const out = document.getElementById('tvres'); if (out) out.innerHTML = results();
     clearTimeout(Q.timer);
     if (Q.s.trim().length < 2) return;
-    Q.timer = setTimeout(async () => {
-      let res = [];
-      try { res = (await api('/api/search?q=' + encodeURIComponent(Q.s.trim()))).progs; } catch (e) { /* show nothing found */ }
-      if (seq !== Q.seq) return;
-      Q.res = res;
-      const el = document.getElementById('tvres'); if (el && T.page === 'search') el.innerHTML = results();
+    Q.timer = setTimeout(() => {
+      const show = () => { const el = document.getElementById('tvres'); if (el && T.page === 'search') el.innerHTML = results(); };
+      const text = encodeURIComponent(Q.s.trim());
+      // the guide first (quick), then any film or series from TMDB, on TV or not
+      api('/api/search?q=' + text).then((j) => j.progs, () => []).then((res) => { if (seq !== Q.seq) return; Q.res = res; show(); });
+      api('/api/find?q=' + text).then((j) => j, () => ({ img: '', list: [] })).then((j) => { if (seq !== Q.seq) return; T.qAny = j; show(); });
     }, 350);
   });
+  // The box only takes typing after OK is pressed on it, so moving the focus onto it with a remote does not throw up
+  // the TV's keyboard. Search or Enter on the keyboard, Back, Down or Up end the typing and put the keyboard away.
+  function qEdit(on) {
+    const el = document.getElementById('tvq');
+    if (!el || el.readOnly === !on) return;
+    const had = document.activeElement === el;
+    el.blur(); el.readOnly = !on;
+    if (on || had) el.focus({ preventScroll: true });
+    try { if (window.HomeTVApp && HomeTVApp.keyboard) HomeTVApp.keyboard(!!on); } catch (e) { /* not in the TV app, or an older one */ }
+  }
+  scroll.addEventListener('focusout', (ev) => { if (ev.target.id === 'tvq') ev.target.readOnly = true; });
+  scroll.addEventListener('click', (ev) => { if (ev.target.id === 'tvq') qEdit(true); });   // a mouse or a finger
 
   // ----- update: a restart of the app on the NAS, which fetches the latest code. Then this page loads itself again
   function tvUpdDraw() { if (T.page === 'settings' && !T.play) { const was = document.activeElement && document.activeElement.dataset ? document.activeElement.dataset.k || '' : ''; draw(true); if (/^set:upd/.test(was) || !scroll.contains(document.activeElement)) { const e = scroll.querySelector('[data-k="set:upd"]'); if (e) focus(e); } } }
@@ -1969,10 +2004,10 @@ window.htvPic = function (u, logoId, esc) {
     const fyNow = fyOn(), hero = document.getElementById('tvhero');
     hero.hidden = !fyNow; scroll.classList.toggle('fy', fyNow); stage.style.setProperty('--fyh', heroH() + 'px');
     hero.classList.toggle('tight', T.H < 780);          // a short stage (Extra large text, or a squat window): one line of description, no hint
-    if (fyNow) { const first = T.fyCards.has(T.fyKey) ? T.fyKey : T.fyCards.keys().next().value; if (first) fyHero(first); } else T.fyKey = '';
+    if (fyNow) { const first = T.fyCards.has(T.fyKey) ? T.fyKey : T.fyPicks ? 'pick:' + T.fyPick : T.fyCards.keys().next().value; if (first) fyHero(first); } else T.fyKey = '';
     scroll.style.transform = 'translateY(' + -T.y + 'px)';
     if (!panel.hidden || T.play) return;
-    const el = (k && [...stage.querySelectorAll('.f')].find((e) => e.dataset.k === k)) || scroll.querySelector('.f') || menu.querySelector('.f');
+    const el = (k && [...stage.querySelectorAll('.f')].find((e) => e.dataset.k === k && !e.closest('[hidden]'))) || (fyNow && T.fyPicks ? hero : null) || scroll.querySelector('.f') || menu.querySelector('.f');
     if (el) focus(el);
   }
 
@@ -1987,13 +2022,14 @@ window.htvPic = function (u, logoId, esc) {
       if (l < x) x = l;
       x = Math.max(0, x); track.dataset.x = x; track.style.transform = 'translateX(' + -x + 'px)';
     }
+    if (el.id === 'tvhero') { T.y = 0; scroll.style.transform = 'translateY(0px)'; return; }
     if (el.closest('.tvmenu') || !scroll.contains(el)) return;
-    const block = el.closest('.tvrow,.tvspot,.tvchiprow') || el;
+    const block = el.closest('.tvrow') || el.closest('.tvspot,.tvchiprow') || el;   // chips inside a row belong to that row
     let top = 0;
     for (let n = block; n && n !== scroll; n = n.offsetParent) top += n.offsetTop;
     const bottom = top + block.offsetHeight;
     let y = T.y;
-    if (fyOn()) y = Math.max(0, top - (heroH() + 8));            // For you: the row in focus sits right under the pinned hero
+    if (fyOn()) y = Math.max(0, top - (heroH() + 8), bottom - (T.H - 8));   // For you: the row in focus sits right under the pinned hero (and its foot is never cut off)
     else {
       if (bottom > y + T.H - 30) y = bottom - (T.H - 30);
       if (top < y + 110) y = Math.max(0, top - 110);
@@ -2009,6 +2045,11 @@ window.htvPic = function (u, logoId, esc) {
     const cur = document.activeElement;
     if (!all.includes(cur)) { const e = all.find((x) => !x.closest('.tvmenu')) || all[0]; if (e) focus(e); return; }
     if (T.page === 'guide' && panel.hidden) { const t = guideMove(cur, dir); if (t) { focus(t); return; } if (t === null) return; }
+    if (cur.id === 'tvhero') {   // the hero: Left and Right step through the picks, Down goes to the first row, Up to the menu
+      if (dir === 'left' || dir === 'right') fyStep(dir === 'right' ? 1 : -1);
+      else { const e = dir === 'down' ? scroll.querySelector('.f') : menu.querySelector('.tvmi.on') || menu.querySelector('.f'); if (e) focus(e); }
+      return;
+    }
     const a = cur.getBoundingClientRect(), ax = a.left + a.width / 2, ay = a.top + a.height / 2;
     let best = null, score = Infinity;
     if (dir === 'left' || dir === 'right') {
@@ -2037,6 +2078,7 @@ window.htvPic = function (u, logoId, esc) {
     // (so a stray OK cannot hit "Phone layout").
     if (best && dir === 'up' && best.closest('.tvmenu') && !cur.closest('.tvmenu')) best = menu.querySelector('.tvmi.on') || best;
     if (best && dir === 'down' && cur.closest('.tvmenu') && best.classList.contains('tvchip')) best = scroll.querySelector('.tvchip.on') || best;   // and down from the menu lands on the group in use
+    if (best && best.dataset.svc !== undefined && cur.dataset.svc === undefined) best = best.parentNode.querySelector('.tvchip.on') || best;      // and onto the service chips: the one in use
     if (best) focus(best);
   }
   // Each layer (details, a channel playing, the Live TV page) is a step in the browser's history,
@@ -2052,6 +2094,8 @@ window.htvPic = function (u, logoId, esc) {
   // For the Android TV app, whose Back key never reaches the page: true when Back did something here, false when
   // there is nothing left to go back from (the app then leaves). On the home page, Back first returns to the top.
   window.hometvBack = () => {
+    const q = document.getElementById('tvq');
+    if (q && !q.readOnly && !T.play && panel.hidden) { qEdit(false); return true; }   // typing in Search: Back puts the keyboard away
     if (T.play || !panel.hidden || T.page !== 'home' || T.depth > 0) { back(); return true; }
     if (T.y > 0) { T.y = 0; const el = scroll.querySelector('.f'); if (el) focus(el); return true; }
     return false;
@@ -2156,19 +2200,24 @@ window.htvPic = function (u, logoId, esc) {
       else if (k === 'ArrowLeft' || k === 'ArrowRight') { const c = T.byId.get(T.play.id); if (c) strip(c); }
       return;
     }
-    if (ev.target && ev.target.id === 'tvq') {   // letters, Backspace, Left and Right belong to the box
-      if (k === 'ArrowDown') { ev.preventDefault(); const first = document.querySelector('#tvres .f'); if (first) focus(first); }
-      else if (k === 'ArrowUp') { ev.preventDefault(); move('up'); }
-      else if (k === 'Escape' || k === 'GoBack' || k === 'BrowserBack') { ev.preventDefault(); back(); }
+    if (ev.target && ev.target.id === 'tvq') {   // while typing, letters, Backspace, Left and Right belong to the box
+      const typing = !ev.target.readOnly, toResults = () => { const first = document.querySelector('#tvres .f'); if (first) focus(first); };
+      if (k === 'Enter') { ev.preventDefault(); if (typing) { qEdit(false); toResults(); } else qEdit(true); }
+      else if (k === 'ArrowDown') { ev.preventDefault(); qEdit(false); toResults(); }
+      else if (k === 'ArrowUp') { ev.preventDefault(); qEdit(false); move('up'); }
+      else if (k === 'Escape' || k === 'GoBack' || k === 'BrowserBack') { ev.preventDefault(); if (typing) qEdit(false); else back(); }
+      else if (!typing && (k === 'ArrowLeft' || k === 'ArrowRight')) { ev.preventDefault(); move(k === 'ArrowLeft' ? 'left' : 'right'); }
+      else if (!typing && k.length === 1 && !ev.ctrlKey && !ev.metaKey && !ev.altKey) ev.target.readOnly = false;   // a real keyboard: just start typing
       return;
     }
     const dir = { ArrowLeft: 'left', ArrowRight: 'right', ArrowUp: 'up', ArrowDown: 'down' }[k];
     if (dir) { ev.preventDefault(); move(dir); }
     else if (BACK.includes(k)) { ev.preventDefault(); back(); }
+    else if ((k === 'Enter' || k === ' ') && ev.target && ev.target.id === 'tvhero') { ev.preventDefault(); ev.target.click(); }   // not a button, so OK does not click it by itself
   });
   stage.addEventListener('click', (ev) => {
     if (T.play && !ev.target.closest('[data-play]')) { const c = T.byId.get(T.play.id); if (c) strip(c); return; }
-    const t = ev.target.closest('[data-page],[data-play],[data-more],[data-title],[data-open],[data-group],[data-sub],[data-empties],[data-set],[data-upd],[data-close],[data-exit]');
+    const t = ev.target.closest('[data-page],[data-play],[data-more],[data-title],[data-svc],[data-open],[data-group],[data-sub],[data-empties],[data-set],[data-upd],[data-close],[data-exit]');
     if (!t) return;
     const d = t.dataset;
     if ('exit' in d) {   // two presses, so it cannot happen by accident. Settings > Big screen layout brings it back
@@ -2193,6 +2242,7 @@ window.htvPic = function (u, logoId, esc) {
     else if ('play' in d) play(d.play, panel.hidden ? t : T.backEl);
     else if ('more' in d) more(d.more, +d.s, panel.hidden ? t : T.backEl);
     else if ('title' in d) titlePanel(d.title, d.tmdb, d.imdb, t);
+    else if ('svc' in d) { T.fySvc = d.svc; draw(true); }
     else if ('open' in d) window.open(d.open, '_blank', 'noopener');
     else if ('sub' in d) { T.sub = d.sub; T.g.gy = 0; draw(false); const g = [...scroll.querySelectorAll('.tvcomp')].find((e) => e.dataset.sub === T.sub); if (g) focus(g); }
     else if ('empties' in d) { ls.set('hideempty', d.empties); tvApplyHide(); T.g.gy = 0; draw(false); const g = scroll.querySelector('.tvtog') || scroll.querySelector('.tvchip.on'); if (g) focus(g); }

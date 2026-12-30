@@ -714,6 +714,22 @@ NAS builder puts it, so nothing is published. `/api/app` says which build is the
 `window.hometvBack()` and `window.hometvStop()` on `/tv` are for that app (Back, and
 stopping the stream when the app leaves the screen).
 
+0.35.0, from the first evening on the Shield (30 Dec):
+
+- **The hero on `/tv` steps through the picks.** It takes the focus itself: Left and Right
+  go through the picks (dots show which), OK acts on the one shown, Down goes to the rows.
+  With the focus on a card below, the hero shows that card, as before. The "For you now"
+  row is gone, since the hero is that list.
+- **New on your services has its service chips** on `/tv`: All, or one service at a time.
+- **Search on `/tv` finds any film or series**, not only what is in the guide (the phone
+  page's `/api/find`), under "Films and series"; OK opens its ways to watch.
+- **The Search box and the TV's keyboard.** The box takes typing only after OK is pressed
+  on it, so the keyboard does not appear just because the focus landed there. The
+  keyboard's Search key, Back, Down or Up end the typing and put the keyboard away.
+- `/api/app/log`: the Android TV app reports here which TV it is on, which apps it found
+  and what happened at each hand-off of a link (kept beside the app file, newest first).
+
+
 Not built yet: sound track choice, subtitles, reminders.
 
 ## Files

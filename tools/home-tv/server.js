@@ -78,7 +78,7 @@ const os = require('os');
 const crypto = require('crypto');
 const { spawn, spawnSync } = require('child_process');
 
-const VERSION = '0.34.2';
+const VERSION = '0.35.0';
 const DISPATCHARR = (process.env.DISPATCHARR_URL || 'http://192.168.1.29:9191').replace(/\/$/, '');
 const PORT = parseInt(process.env.PORT || '8412', 10);
 const REFRESH_MS = parseInt(process.env.REFRESH_MINUTES || '30', 10) * 60000;
@@ -2929,6 +2929,8 @@ function send(res, code, body, type, extra) {
   res.end(body);
 }
 const json = (res, code, obj) => send(res, code, JSON.stringify(obj));
+let appLog = [];
+try { const l = JSON.parse(fs.readFileSync(path.join(process.env.APP_DIR || '/data/app', 'log.json'), 'utf8')); if (Array.isArray(l)) appLog = l.slice(0, 80); } catch (e) { /* none yet */ }
 
 function sendFile(res, file, cache) {
   fs.readFile(file, (err, buf) => {
@@ -2943,6 +2945,23 @@ async function handle(req, res) {
   const p = url.pathname;
   const now = Date.now();
 
+  // What the Android TV app reports about itself: which TV it is on, which apps are there to hand a link to, and what
+  // happened each time a link was handed over. Kept in memory and beside the app file; read back at the same address.
+  // This is how a hand-off that fails on a TV can be put right without anyone photographing the screen.
+  if (p === '/api/app/log') {
+    if (req.method === 'POST') {
+      let raw = '';
+      for await (const chunk of req) { raw += chunk; if (raw.length > 60000) return json(res, 413, { error: 'too long' }); }
+      let b = null;
+      try { b = JSON.parse(raw); } catch (e) { return json(res, 400, { error: 'bad request' }); }
+      if (!b || typeof b !== 'object') return json(res, 400, { error: 'bad request' });
+      appLog.unshift({ at: new Date(now).toISOString(), from: String(req.socket.remoteAddress || '').replace(/^::ffff:/, ''), note: b });
+      appLog.length = Math.min(appLog.length, 80);
+      try { fs.mkdirSync(process.env.APP_DIR || '/data/app', { recursive: true }); fs.writeFileSync(path.join(process.env.APP_DIR || '/data/app', 'log.json'), JSON.stringify(appLog)); } catch (e) { /* memory only */ }
+      return json(res, 200, { ok: true });
+    }
+    return json(res, 200, { list: appLog });
+  }
   // The Android TV app's install file, built on the NAS by the home-tv-build app into /data/app. /app is the short
   // address typed into the Downloader app on a TV; /api/app says which build is there.
   if (p === '/app' || p === '/app.apk' || p === '/api/app') {

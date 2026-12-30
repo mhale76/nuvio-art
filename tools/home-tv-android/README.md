@@ -8,8 +8,16 @@ What the app adds:
 
 - **Back** goes to the page (`window.hometvBack()`): it closes what is open, then returns to
   the top of the home page, then "Press Back again to leave".
-- **Other apps.** Any link that is not Home TV's own (`nuvio:`, a service's link, YouTube)
-  is given to the app on the TV that opens it.
+- **Other apps.** Any link that is not Home TV's own is handed over. An app's own kind of
+  link (`nuvio:`) goes to that app. A web link goes, in order, to an app that claims it;
+  else to the service's own app, found by its name on the TV (iPlayer, ITVX, Channel 4, 5,
+  Netflix, Prime Video, Disney+, YouTube, NOW, U); if that app will not take the link, the
+  app is opened and a line on screen says so; else to a browser, if the TV has a real one.
+- **It reports what it finds** to the Home TV server only (`/api/app/log`): the TV's model
+  and Android version, the apps on its home screen, which apps say they open each kind of
+  link, and the outcome of every hand-off. That is what the hand-offs are tuned from.
+- **The TV's keyboard** opens when the Search page asks for it (OK on the box) and is put
+  away by Back. The page is not squashed when the keyboard is up.
 - **Leaving stops the stream.** When another app comes to the front, the page is told to
   stop what is playing (`window.hometvStop()`), so the provider connection is given back.
 - **Screen stays awake** while a video is playing, and only then.

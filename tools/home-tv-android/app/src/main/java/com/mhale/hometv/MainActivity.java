@@ -5,7 +5,10 @@ import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.Intent;
 import android.content.SharedPreferences;
+import android.content.pm.PackageManager;
+import android.content.pm.ResolveInfo;
 import android.net.Uri;
+import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
@@ -16,6 +19,7 @@ import android.view.KeyEvent;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.WindowManager;
+import android.view.inputmethod.InputMethodManager;
 import android.webkit.JavascriptInterface;
 import android.webkit.WebChromeClient;
 import android.webkit.WebSettings;
@@ -25,6 +29,20 @@ import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.Toast;
 
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+import java.io.OutputStream;
+import java.net.HttpURLConnection;
+import java.net.URL;
+import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Set;
+
 /**
  * Home TV for Android TV and Fire TV: a thin shell.
  *
@@ -32,12 +50,48 @@ import android.widget.Toast;
  * by the remote. Everything on screen is the web page, so a change to Home TV shows here with no new app build.
  * The app adds only what a page cannot do on a TV: the Back key, opening other apps (Nuvio, the catch-up services),
  * keeping the screen awake while something plays, and a plain message when the server cannot be reached.
+ *
+ * It tells the Home TV server what it finds on this TV (which apps are installed, which of them say they open a
+ * service's links) and what happened each time a link was handed over. That is read back at /api/app/log on the
+ * server, so a hand-off that fails can be put right from the facts. Nothing is sent anywhere else.
  */
 public class MainActivity extends Activity {
 
     private static final String DEFAULT_URL = "http://192.168.1.29:8412/tv";
     private static final String PREF_URL = "url";
     private static final int BG = 0xFF0C0F14;
+
+    // A service's web address, and how its app is named on a TV (matched against the names of the installed apps,
+    // lower case, as a whole name). The link is offered to that app when no app claims the link by itself.
+    private static final String[][] SERVICE_APPS = {
+            {"bbc.co.uk", ".*iplayer.*"},
+            {"itv.com", "itvx.*|itv hub.*|itv"},
+            {"channel4.com", "channel 4.*|all 4"},
+            {"channel5.com", "my5|5|channel 5"},
+            {"my5.tv", "my5|5|channel 5"},
+            {"u.co.uk", "u|uktv play"},
+            {"netflix.com", "netflix.*"},
+            {"primevideo.com", ".*prime video.*"},
+            {"amazon.co.uk", ".*prime video.*"},
+            {"disneyplus.com", "disney.*"},
+            {"youtube.com", "youtube"},
+            {"youtu.be", "youtube"},
+            {"nowtv.com", "now|now tv"},
+            {"sky.com", "sky go|sky"},
+    };
+    // Links tried against the installed apps once at the start, only to learn which app says it opens which kind.
+    private static final String[] PROBES = {
+            "https://www.bbc.co.uk/iplayer/episode/m0035zby", "https://www.bbc.co.uk/iplayer/episodes/b006t0bv", "bbciplayer://www.bbc.co.uk/iplayer/episode/m0035zby",
+            "bbc://iplayer/episode/m0035zby", "iplayer://episode/m0035zby",
+            "https://www.itv.com/watch/coronation-street/1a3bfb", "itvx://watch/1a3bfb",
+            "https://www.channel4.com/programmes/gogglebox", "all4://programmes/gogglebox",
+            "https://www.channel5.com/show/all-creatures-great-and-small", "my5://show/all-creatures-great-and-small",
+            "https://www.netflix.com/title/80057281", "netflix://title/80057281", "nflx://www.netflix.com/title/80057281",
+            "https://www.primevideo.com/detail/0QX2JPFI4YX3GDUMJH2DAHMLCO", "https://app.primevideo.com/detail?gti=amzn1.dv.gti.0", "https://watch.amazon.co.uk/detail?gti=amzn1.dv.gti.0",
+            "https://www.disneyplus.com/series/x/1", "disneyplus://series/1",
+            "https://www.youtube.com/watch?v=dQw4w9WgXcQ", "vnd.youtube:dQw4w9WgXcQ",
+            "https://www.nowtv.com/watch/x", "https://u.co.uk/shows/x", "https://example.com/", "nuvio://series/tt0081912",
+    };
 
     // Asks the page to handle Back. "did": it did something. "top": nothing left to go back from. "none": this page
     // has no such hook (an older Home TV, or a page that is not the big-screen one).
@@ -56,6 +110,7 @@ public class MainActivity extends Activity {
     private View fullView;
     private WebChromeClient.CustomViewCallback fullCallback;
     private boolean offline;
+    private boolean reported;
     private long lastBack;
 
     private final Runnable retry = new Runnable() {
@@ -110,6 +165,10 @@ public class MainActivity extends Activity {
                 return true;
             }
 
+            @Override public void onPageFinished(WebView view, String url) {
+                if (!reported && !offline && url != null && isHomeTv(url)) { reported = true; reportStart(); }
+            }
+
             // Called for the page itself on every Android version: the server is off, or this TV is off the network.
             @SuppressWarnings("deprecation")
             @Override public void onReceivedError(WebView view, int code, String description, String failingUrl) {
@@ -157,23 +216,162 @@ public class MainActivity extends Activity {
         }
     }
 
-    /** Gives an address to whichever app on this TV opens it. */
+    /** Gives an address to whichever app on this TV opens it, and tells the server what happened. */
     private void handOff(String url) {
+        JSONObject note = new JSONObject();
+        JSONArray tried = new JSONArray();
+        String opened = "";
         try {
-            Intent i;
+            note.put("kind", "handoff");
+            note.put("url", url);
+            Uri uri = Uri.parse(url);
+            String scheme = String.valueOf(uri.getScheme()).toLowerCase(Locale.ROOT);
             if (url.startsWith("intent:")) {
-                i = Intent.parseUri(url, Intent.URI_INTENT_SCHEME);
+                Intent i = Intent.parseUri(url, Intent.URI_INTENT_SCHEME);
                 i.addCategory(Intent.CATEGORY_BROWSABLE);
                 i.setComponent(null);
                 i.setSelector(null);
+                i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                startActivity(i);
+                opened = "intent";
+            } else if (!scheme.equals("http") && !scheme.equals("https")) {
+                // an app's own kind of link (nuvio: and the like): whichever app owns it
+                startActivity(new Intent(Intent.ACTION_VIEW, uri).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+                opened = "own link";
             } else {
-                i = new Intent(Intent.ACTION_VIEW, Uri.parse(url));
+                opened = openWebLink(uri, tried);
             }
-            i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-            startActivity(i);
         } catch (Exception e) {
-            Toast.makeText(this, "No app on this TV opens that link", Toast.LENGTH_LONG).show();
+            tried.put("failed: " + e.getClass().getSimpleName());
         }
+        if (opened.isEmpty()) Toast.makeText(this, "No app on this TV opens that link", Toast.LENGTH_LONG).show();
+        try {
+            note.put("opened", opened);
+            note.put("tried", tried);
+        } catch (Exception ignored) { }
+        report(note);
+    }
+
+    /** A web link: an app that claims it, else the service's own app, else a browser. Returns how it was opened, or "". */
+    private String openWebLink(Uri uri, JSONArray tried) {
+        PackageManager pm = getPackageManager();
+        Set<String> browsers = handlers(pm, Uri.parse("https://example.com/"));
+        // 1. an app that says it opens this very link (not a browser, not this app)
+        for (String pkg : handlers(pm, uri)) {
+            if (pkg.equals(getPackageName()) || browsers.contains(pkg)) continue;
+            if (start(new Intent(Intent.ACTION_VIEW, uri).setPackage(pkg))) return "link, claimed by " + pkg;
+            tried.put("claimed by " + pkg + " but would not start");
+        }
+        // 2. the service's own app: offer it the link; if it will not take it, open the app at least
+        String host = String.valueOf(uri.getHost()).toLowerCase(Locale.ROOT);
+        for (String[] rule : SERVICE_APPS) {
+            if (!host.equals(rule[0]) && !host.endsWith("." + rule[0])) continue;
+            for (Map.Entry<String, String> app : tvApps(pm).entrySet()) {
+                if (!app.getValue().toLowerCase(Locale.ROOT).matches(rule[1])) continue;
+                String pkg = app.getKey();
+                if (start(new Intent(Intent.ACTION_VIEW, uri).setPackage(pkg))) return "link, given to " + pkg;
+                tried.put(pkg + " does not take the link");
+                Intent launch = pm.getLeanbackLaunchIntentForPackage(pkg);
+                if (launch == null) launch = pm.getLaunchIntentForPackage(pkg);
+                if (launch != null && start(launch)) {
+                    Toast.makeText(this, app.getValue() + " is open, but it would not go straight to the programme", Toast.LENGTH_LONG).show();
+                    return "app only, " + pkg;
+                }
+                tried.put(pkg + " would not start");
+            }
+        }
+        // 3. a browser, if this TV has a real one (the Downloader app is not one)
+        for (String pkg : browsers) {
+            if (pkg.equals(getPackageName()) || pkg.equals("com.esaba.downloader")) continue;
+            if (start(new Intent(Intent.ACTION_VIEW, uri).setPackage(pkg))) return "browser, " + pkg;
+        }
+        tried.put("no app and no browser");
+        return "";
+    }
+
+    private boolean start(Intent i) {
+        try {
+            startActivity(i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+            return true;
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    /** The apps that say they open this link, by package name. */
+    private Set<String> handlers(PackageManager pm, Uri uri) {
+        Set<String> out = new HashSet<>();
+        try {
+            Intent i = new Intent(Intent.ACTION_VIEW, uri).addCategory(Intent.CATEGORY_BROWSABLE);
+            int all = Build.VERSION.SDK_INT >= 23 ? PackageManager.MATCH_ALL : 0;
+            for (ResolveInfo r : pm.queryIntentActivities(i, all)) if (r.activityInfo != null) out.add(r.activityInfo.packageName);
+        } catch (Exception ignored) { }
+        return out;
+    }
+
+    /** The apps on this TV's home screen: package name to the name shown. */
+    private Map<String, String> tvApps(PackageManager pm) {
+        Map<String, String> out = new LinkedHashMap<>();
+        for (String cat : new String[]{Intent.CATEGORY_LEANBACK_LAUNCHER, Intent.CATEGORY_LAUNCHER}) {
+            try {
+                for (ResolveInfo r : pm.queryIntentActivities(new Intent(Intent.ACTION_MAIN).addCategory(cat), 0)) {
+                    if (r.activityInfo == null || out.containsKey(r.activityInfo.packageName)) continue;
+                    out.put(r.activityInfo.packageName, String.valueOf(r.loadLabel(pm)).trim());
+                }
+            } catch (Exception ignored) { }
+        }
+        return out;
+    }
+
+    /** Once per start: which TV this is, which apps it has, and which of them say they open each kind of link. */
+    private void reportStart() {
+        try {
+            PackageManager pm = getPackageManager();
+            JSONObject note = new JSONObject();
+            note.put("kind", "start");
+            note.put("app", BuildConfig.VERSION_NAME);
+            note.put("android", Build.VERSION.RELEASE + " (API " + Build.VERSION.SDK_INT + ")");
+            note.put("device", Build.MANUFACTURER + " " + Build.MODEL);
+            note.put("browser", web.getSettings().getUserAgentString());
+            JSONArray apps = new JSONArray();
+            for (Map.Entry<String, String> a : tvApps(pm).entrySet()) apps.put(a.getValue() + " | " + a.getKey());
+            note.put("apps", apps);
+            JSONObject probes = new JSONObject();
+            for (String link : PROBES) {
+                List<String> who = new ArrayList<>(handlers(pm, Uri.parse(link)));
+                probes.put(link, new JSONArray(who));
+            }
+            note.put("opens", probes);
+            report(note);
+        } catch (Exception ignored) { }
+    }
+
+    /** Sends a note to the Home TV server (and nowhere else), off the main thread. Losing one does not matter. */
+    private void report(final JSONObject note) {
+        final String home = home();
+        new Thread(() -> {
+            try {
+                Uri h = Uri.parse(home);
+                URL u = new URL(h.getScheme() + "://" + h.getAuthority() + "/api/app/log");
+                HttpURLConnection c = (HttpURLConnection) u.openConnection();
+                c.setConnectTimeout(4000);
+                c.setReadTimeout(4000);
+                c.setRequestMethod("POST");
+                c.setDoOutput(true);
+                c.setRequestProperty("Content-Type", "application/json");
+                byte[] body = note.toString().getBytes("UTF-8");
+                try (OutputStream o = c.getOutputStream()) { o.write(body); }
+                c.getResponseCode();
+                c.disconnect();
+            } catch (Exception ignored) { }
+        }).start();
+    }
+
+    private void keyboard(boolean show) {
+        InputMethodManager imm = (InputMethodManager) getSystemService(INPUT_METHOD_SERVICE);
+        if (imm == null) return;
+        if (show) { web.requestFocus(); imm.showSoftInput(web, 0); }
+        else imm.hideSoftInputFromWindow(web.getWindowToken(), 0);
     }
 
     private void showOffline() {
@@ -236,6 +434,7 @@ public class MainActivity extends Activity {
     private void onBack() {
         if (fullView != null) { leaveFull(); return; }
         if (offline) { finish(); return; }
+        keyboard(false);                                        // Back always puts the TV's keyboard away
         web.evaluateJavascript(JS_BACK, v -> {
             String r = v == null ? "" : v.replace("\"", "");
             if ("did".equals(r)) return;
@@ -314,6 +513,11 @@ public class MainActivity extends Activity {
 
         @JavascriptInterface public String version() {
             return BuildConfig.VERSION_NAME;
+        }
+
+        /** The Search page asks for the TV's keyboard when OK is pressed on its box, and sends it away after. */
+        @JavascriptInterface public void keyboard(final boolean show) {
+            ui.post(() -> MainActivity.this.keyboard(show));
         }
     }
 }

@@ -649,3 +649,20 @@ a.cm:active img, a.cm:active .ini { opacity: .7; }
 .tvfyhero.tight h1, .tvfyhero.tight h1.long { font-size: 48px; line-height: 56px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .tvfyhero.tight p { -webkit-line-clamp: 1; }
 .tvfyhero.tight .tvfyhint { display: none; }
+
+/* Big screen, For you: the hero takes the focus and steps through the picks; chips choose a service */
+.tvstage .tvfyhero.f:focus { outline: none; }
+.tvfynav { position: absolute; left: 80px; bottom: 18px; display: flex; align-items: center; gap: 14px; color: #6B7686; }
+.tvfynav b { font: 700 30px/30px var(--head); }
+.tvfydots { display: flex; gap: 8px; }
+.tvfydots i { width: 10px; height: 10px; border-radius: 5px; background: #3A4454; }
+.tvfydots i.on { width: 28px; background: #6B7686; }
+.tvfyhero:focus .tvfynav { color: #F2F4F7; }
+.tvfyhero:focus .tvfydots i.on { background: var(--acc); }
+.tvfyhero:focus .tvfyhint { color: #F2F4F7; }
+.tvfyhero.tight .tvfynav { bottom: 4px; }
+.tvfyhero.tight .tvfynav b { font-size: 22px; line-height: 22px; }
+.tvfyhero.tight .tvspottext { padding-top: 92px; gap: 6px; }
+.tvrow .tvfychips { margin: 0 0 14px; flex-wrap: nowrap; }
+.tvrow .tvfychips .tvchip { height: 44px; padding: 0 18px; font-size: 20px; }
+.tvsearch[readonly] { caret-color: transparent; }
