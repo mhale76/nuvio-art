@@ -617,6 +617,37 @@ before that are gaps (mostly seen before the watch history began): they are coun
 ago is marked `may_be_cinema_only` and scores 40% lower. A list that is left out is no
 longer folded into another list's cluster, and a title that is not out yet gets no votes.
 
+### 0.32.0: the For you rows, as decided on 30 Dec
+
+Rows, top to bottom: hero, **Live now**, **Continue watching**, **Up next**, New on your
+services, Films on TV, **Catch up**, New episodes coming, Watched lately, Watchlist.
+
+- **Hero**: two "Something different" picks (the second of the other kind, film or series,
+  where there is one). A film that can only be seen in cinemas is not offered: `filmOut`
+  asks TMDB for its release dates and wants a digital, disc or TV release that has passed,
+  or four months since the cinema release when none is listed. This also applies to the
+  next film in Up next.
+- **Horse racing** is left out of the live picks unless it is a big race (Grand National,
+  Gold Cup, Derby, Royal Ascot, Cheltenham Festival, King George and the like, in the
+  title or the description). Naming it in `FY_SPORT` brings it back.
+- **`FY_SKIP_GROUPS`** (default `Plex Shows`): channel groups kept off the For you page.
+- **Live now** replaces "On TV for you": favourite channels with something on, then
+  watchlist titles on now, the live picks that are on now, and series from the history
+  that are on now. Nothing that starts later. A title here leads with Watch live.
+- **Carry on** is split: Continue watching (part-watched, on a TV or in Nuvio) and Up next
+  (next episodes, next films).
+- **On now** is gone from this page (Discover and the Guide have it).
+- **Films on TV** is ordered by `time x rating x list standing`: on now or soon first, well
+  rated first, and a lift for films well placed in the MDBList lists that are kept.
+- **Catch up** replaces "Shown this week": programmes already shown on channels whose
+  broadcaster has an app, scored by how recent, prime time, main channel, a series in the
+  history, watched live before, left part-way on a TV, and TMDB's rating. It learns: a
+  programme or channel caught up on from this row before counts for more (taps logged
+  with `why: catch`). A card's button is `/go/catch?ch=&s=`, which works out the best
+  link into the broadcaster's app when tapped (this episode, else the programme page) and
+  falls back to the showing's page in Home TV.
+- **Any row can be switched off** on a device: Settings > Layout > Rows on the For you page.
+
 Not built yet: sound track choice, subtitles, reminders.
 
 ## Files
