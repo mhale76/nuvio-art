@@ -126,8 +126,8 @@ internal fun parseDiscover(text: String): List<DRow> {
  * Home TV's Discover, drawn by the app itself: a hero that shows whichever card has the focus, and Home TV's rows
  * under it. What is in the rows, and why, is worked out by the Home TV server (/api/discover); this screen only draws
  * them, with the app's own cards, colours and focus. OK on a channel that is on now plays it in the app's player;
- * OK on a film, a series or a later programme opens its page (Home TV's own page, in the web Discover screen, until
- * the app has its own).
+ * OK on a film or a series opens its page ([DiscoverTitleScreen]); OK on a later programme opens Home TV's own page
+ * for it, in the web Discover screen.
  */
 @Composable
 fun DiscoverHomeScreen() {
@@ -182,24 +182,14 @@ fun DiscoverHomeScreen() {
     fun open(c: DCard) {
         when (c.goType) {
             "channel" -> HomeTv.play(graph, context, c.goId, c.goName)
-            "page" -> openPage(c.goHash)
+            // A film's or series' page is the app's own; any other page of Home TV (a programme) is still Home TV's.
+            "page" -> {
+                val t = titleOf(c.goHash)
+                if (t != null) nav.push(Screen.DiscoverTitle(t.first, t.second)) else openPage(c.goHash)
+            }
             "app" -> HomeTvView.obtain(context).openLink(c.goUrl)
             // A link of Home TV's own that sends on to a service's app (catch-up): ask where it leads, then open that.
-            "link" -> scope.launch {
-                HomeTvView.tell(context, if (c.tag.isNotEmpty()) "Opening " + c.tag else "Opening")
-                val to: String? = withContext(Dispatchers.IO) {
-                    runCatching {
-                        val client = graph.http.newBuilder().followRedirects(false).build()
-                        val where: String? = client.newCall(okhttp3.Request.Builder().url(c.goUrl).build()).execute().use { r -> r.header("Location") }
-                        where
-                    }.getOrNull()
-                }
-                when {
-                    to == null -> HomeTvView.tell(context, "Home TV did not answer")
-                    to.startsWith("/#") || to.startsWith("#") -> openPage(to.substring(to.indexOf('#')))
-                    else -> HomeTvView.obtain(context).openLink(to)
-                }
-            }
+            "link" -> { scope.launch { followLink(graph, context, nav, c.goUrl, c.tag) } }
             else -> Unit
         }
     }
@@ -339,12 +329,11 @@ private fun DiscoverRow(row: DRow, wide: Dp, poster: Dp, startKey: String?, star
         LazyRow(Modifier.roomForFocus(), state = rowState, contentPadding = FocusRoom, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             items(row.items, key = { it.key }) { c ->
                 // The card the screen opens on carries the requester that gives it the focus.
-                Box(if (c.key == startKey) Modifier.focusRequester(startFocus) else Modifier) {
-                    if (row.poster) {
-                        PosterCard(c.title, c.poster.ifEmpty { null }, "discover_" + row.id, { if (it) onFocus(c) }, width = poster) { onOpen(c) }
-                    } else {
-                        WideCard(c, wide, { onFocus(c) }) { onOpen(c) }
-                    }
+                val start = if (c.key == startKey) Modifier.focusRequester(startFocus) else Modifier
+                if (row.poster) {
+                    Box(start) { PosterCard(c.title, c.poster.ifEmpty { null }, "discover_" + row.id, { if (it) onFocus(c) }, width = poster) { onOpen(c) } }
+                } else {
+                    WideCard(c, wide, start, { onFocus(c) }) { onOpen(c) }
                 }
             }
         }
@@ -353,10 +342,10 @@ private fun DiscoverRow(row: DRow, wide: Dp, poster: Dp, startKey: String?, star
 
 /** A 16:9 card: the picture (or the channel's logo), a tag, how far through it is, and two lines of words. */
 @Composable
-private fun WideCard(c: DCard, width: Dp, onFocus: () -> Unit, onClick: () -> Unit) {
+private fun WideCard(c: DCard, width: Dp, modifier: Modifier, onFocus: () -> Unit, onClick: () -> Unit) {
     FocusSurface(
         onClick = onClick,
-        modifier = Modifier.width(width).onFocusChanged { if (it.hasFocus) onFocus() },
+        modifier = modifier.width(width).onFocusChanged { if (it.hasFocus) onFocus() },
         shape = RoundedCornerShape(14.dp),
     ) {
         Column {

@@ -10,6 +10,8 @@ Each block must match the named file exactly once, or the build stops.
     data object Discover : Screen
     /** Home TV: Home TV's own page: "Discover (web)", and a title's or programme's page (app.tiviate.hometv.DiscoverScreen). */
     data object DiscoverWeb : Screen
+    /** Home TV: a film's or series' own page, drawn by the app (app.tiviate.hometv.DiscoverTitleScreen). [kind]: "movie" or "tv". */
+    data class DiscoverTitle(val kind: String, val tmdb: Long) : Screen
 @@ end
 
 @@ file: app/src/main/java/app/tiviate/ui/AppRoot.kt
@@ -26,6 +28,7 @@ Each block must match the named file exactly once, or the build stops.
                 Screen.Loading -> Unit
                 Screen.Discover -> app.tiviate.hometv.DiscoverHomeScreen()
                 Screen.DiscoverWeb -> app.tiviate.hometv.DiscoverScreen()
+                is Screen.DiscoverTitle -> app.tiviate.hometv.DiscoverTitleScreen(screen.kind, screen.tmdb)
                 Screen.Welcome -> WelcomeScreen()
 @@ end
 

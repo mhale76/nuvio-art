@@ -966,6 +966,29 @@ The page gains `window.hometvPlain` (true when no trailer, text box or programme
 app uses to tell when Back should leave a page it opened. Nothing else changes for a browser, a phone or the thin app.
 Tested on the stand-in: 10 rows from the test data, every card with a title and something for OK to do.
 
+### 0.44.0: a title's page ready to draw, and the top source for a film (31 Dec)
+
+For the app's own title page (`tools/home-tv-base`, step N2):
+
+- `GET /api/discover/title?kind=movie|tv&tmdb=N`: one film or series as a page ready to draw: the hero's words (kicker,
+  facts, ratings, description, who made it, where the viewer is), the buttons in order, each saying what OK does
+  (`play`, `app`, `channel`, `page`, `link`, `mark`), a series' seasons and the one to open on, the cast, More like this.
+- `GET /api/discover/season?tmdb=N&n=S`: a series' episodes with full picture addresses, a tick on the ones watched and
+  the one the viewer is on.
+- `GET /api/discover/play?kind=movie&tmdb=N` (header `X-Home-TV: play`): the top source for a film from the
+  **AIOStreams add-on**, for the app's own player: the first source in the add-on's own order that has a plain address,
+  with the title, poster, running time and how far it was watched. Asked once per film per ten minutes.
+
+New setting, **`AIOSTREAMS_URL`**: the add-on's manifest link (or the same without `/manifest.json`). It carries the
+viewer's own details, so it is typed into the app's settings on the NAS by the viewer, and it is never logged, never
+sent to a page or the app, and not written to the cache file. Until it is set there is no Play button and
+`/health` says `aiostreams: address not set`. The address of the source itself does go to the app, since that is what
+plays; only a request with the app's header gets it, and Home TV is reachable only on the home network and Tailscale.
+
+Nothing changes for a browser, a phone or the thin app. Tested on the stand-in against a stand-in add-on (t49, 19 of
+19). **Not tested against the real add-on**: what it answers is read as the usual Stremio stream list (`streams[]` with
+`url`, `name`, `description`, `behaviorHints`), which is what its documentation and other players use.
+
 ## Files
 
 | File | What |

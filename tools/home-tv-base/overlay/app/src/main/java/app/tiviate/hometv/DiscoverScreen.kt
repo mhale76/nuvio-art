@@ -33,6 +33,9 @@ object HomeTv {
     internal var lastRow: String = ""
     internal var lastCard: String = ""
 
+    /** Title pages already read, so one opens at once when it is come back to (from the player, say). */
+    internal val titles: HashMap<String, TTitle> = HashMap()
+
     /** Set while Discover's own side menu is open: closes it. */
     internal var closeMenu: (() -> Unit)? = null
 
