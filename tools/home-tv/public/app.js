@@ -441,9 +441,13 @@ window.htvPic = function (u, logoId, esc) {
     return (m.img ? '<img src="' + esc(m.img) + '" alt="" onerror="this.remove()">' : '') + '<span class="fybartext"><b>' + esc(m.title) + '</b><span>' + esc(m.reason) + '</span></span>' +
       fyLink(m.main, 'nhbtn nhmain', fyIcon.play + esc(m.main.label));
   }
-  function fyPaint() {
+  function fyPaint(same) {
     const hero = document.getElementById('fyhero'), bar = document.getElementById('fybar');
-    if (hero) hero.innerHTML = fyHeroHtml();
+    if (hero && TVW && !same) {      // on a TV the hero only shows: it fades out, changes, and fades back in
+      hero.classList.add('swap'); clearTimeout(F.swapT);
+      F.swapT = setTimeout(() => { const h = document.getElementById('fyhero'); if (!h) return; h.innerHTML = fyHeroHtml(); requestAnimationFrame(() => requestAnimationFrame(() => h.classList.remove('swap'))); }, 170);
+    }
+    else if (hero) { hero.innerHTML = fyHeroHtml(); if (TVW && !F.swapT) hero.classList.remove('swap'); }
     if (bar) bar.innerHTML = fyBarHtml();
     view.querySelectorAll('a[data-fy]').forEach((a) => a.classList.toggle('fysel', a.dataset.fy === F.sel));
   }
@@ -453,7 +457,13 @@ window.htvPic = function (u, logoId, esc) {
     if (F.det.has(k)) return;
     F.det.set(k, null);
     try { F.det.set(k, await api('/api/title?kind=' + o.x.kind + '&tmdb=' + (o.x.tmdb || '') + '&imdb=' + encodeURIComponent(o.x.imdb || ''))); } catch (e) { return; }
-    if (S.page === 'home' && homeStyle() === 'foryou' && F.cards.get(F.sel) === o) fyPaint();
+    if (S.page === 'home' && homeStyle() === 'foryou' && F.cards.get(F.sel) === o) fyPaint(true);
+  }
+  // The page a card opens: a film's or a series' own page, or the programme's page for something on a channel.
+  function fyPage(o) {
+    if (!o) return '';
+    if (o.x) return o.x.tmdb ? '#/title/' + o.x.kind + '/' + o.x.tmdb : (o.x.tv && o.x.tv.s ? '#/prog/' + o.x.tv.ch + '/' + o.x.tv.s : '');
+    return o.ch ? (o.ch.s ? '#/prog/' + o.ch.id + '/' + o.ch.s : '#/watch/' + o.ch.id) : '';
   }
   function fySelect(key) {
     if (!F.cards.has(key)) return;
@@ -512,7 +522,9 @@ window.htvPic = function (u, logoId, esc) {
     }
     // Films on TV: the NAS's order (how soon, how well rated, how well placed in the lists), or the guide's order until that arrives.
     const filmList = (j && j.filmsTv && j.filmsTv.length ? j.filmsTv : d ? d.films : []), fimg = (j && j.img) || (d && d.img) || '';
-    if (show('films')) rows += nrow('fyfilms', 'Films on TV, today and tomorrow', filmList.map((f, i) => ncard({ href: '#/prog/' + f.ch + '/' + f.s, img: f.wide ? fimg + 'w780' + f.wide : f.img, logo: f.logo ? f.ch : '', tag: f.on ? 'On now' : '',
+    // On a TV every card shows in the hero, so a film on TV is a card of that kind too.
+    const fcard = (f, o, i) => (TVW ? card(reg('film:ch:' + f.ch + ':' + f.s, { ch: { id: f.ch, num: f.num, name: f.name, logo: f.logo, img: o.img, t: f.t, s: f.s, e: f.e, desc: f.desc || '' }, reason: f.on ? 'Film, on now' : 'Film on TV' }), o, i) : ncard(o, i));
+    if (show('films')) rows += nrow('fyfilms', 'Films on TV, today and tomorrow', filmList.map((f, i) => fcard(f, { href: '#/prog/' + f.ch + '/' + f.s, img: f.wide ? fimg + 'w780' + f.wide : f.img, logo: f.logo ? f.ch : '', tag: f.on ? 'On now' : '',
       title: f.t, sub: (f.on ? 'Until ' + hm(f.e) : whenText(f.s)) + ' \u00b7 ' + chLabel(f) + (f.rating ? ' \u00b7 rated ' + f.rating : '') + (f.seen && on ? ' \u00b7 seen' : '') }, i + 5)));
     // Catch up: key programmes shown lately. A card shows in the hero; its button goes straight to the broadcaster's app.
     if (show('catch')) {
@@ -531,6 +543,10 @@ window.htvPic = function (u, logoId, esc) {
     else if (j) (j.picks || []).filter((x) => ['fresh', 'filmtv', 'sport', 'poplive'].indexOf(x.why) >= 0).forEach(regPick);
     if (F.picks.length < 3) favs.concat(d ? d.onNow : []).slice(0, 3 - F.picks.length).forEach((c0) => { const c = flat(c0), k = 'pick:ch:' + c.id; if (!F.cards.has(k)) F.picks.push(reg(k, { ch: c, reason: 'On now' })); });
     if (!F.user || !F.cards.has(F.sel)) { F.sel = F.picks[0] || ''; F.user = false; }      // until a card is chosen, the hero shows the first pick
+    // On a TV the hero has no buttons and no arrows, so the picks are the first row of cards.
+    if (TVW && F.picks.length) rows = nrow('fypicks', 'Picks for now', F.picks.map((k, i) => { const o = F.cards.get(k);
+      if (o.ch) { const c = o.ch; return card(k, { href: fyPage(o), img: c.img || '', logo: c.logo ? c.id : '', tag: c.s && c.s <= now && (!c.e || c.e > now) ? 'On now' : '', label: chLabel(c), bar: c.s && c.e && c.s <= now && c.e > now ? pct(c, now).toFixed(0) : null, title: c.t || 'No information', sub: o.reason }, i); }
+      return card(k, { href: o.x.nuvio || '#/search', img: fyPic(j, o.x), tag: o.x.svc || '', title: o.x.title, sub: o.reason }, i); })) + rows;
     const x = H.x, y = H.y;
     view.innerHTML = '<div class="page nhp fyp"><section class="nhspot fyhero" id="fyhero">' + fyHeroHtml() + '</section><div class="fypin"><div class="fybar" id="fybar">' + fyBarHtml() + '</div></div>' +
       emptyState() + rows + '</div>';
@@ -1346,6 +1362,9 @@ window.htvPic = function (u, logoId, esc) {
     const tvCard = !TVW ? '' : '<div class="sec" style="margin-top:0"><h2>This TV</h2></div><div class="card">' +
         '<div class="mu" style="font-size:13px;margin-bottom:8px">Text size on this TV</div><div class="seg" role="group" aria-label="Text size on this TV">' +
         [['normal', 'Normal'], ['large', 'Large'], ['larger', 'Extra large']].map((t) => '<button data-tvsize="' + t[0] + '" aria-pressed="' + (store.get('tvwsize', 'large') === t[0]) + '" class="' + (store.get('tvwsize', 'large') === t[0] ? 'on' : '') + '">' + t[1] + '</button>').join('') + '</div>' +
+        '<div class="mu" style="font-size:13px;margin:16px 0 8px">On select</div><div class="seg" role="group" aria-label="On select">' +
+        [['details', 'Open details'], ['play', 'Play']].map((t) => '<button data-tvsel="' + t[0] + '" aria-pressed="' + (store.get('tvsel', 'details') === t[0]) + '" class="' + (store.get('tvsel', 'details') === t[0] ? 'on' : '') + '">' + t[1] + '</button>').join('') + '</div>' +
+        '<div class="mu" style="font-size:12px;margin-top:8px">What OK does on a card on the home page. Open details shows the title\'s page with every way to watch. Play starts it: Nuvio for a film or a series, the channel for live TV.</div>' +
         '<div class="mu" style="font-size:13px;margin:16px 0 8px">Big screen version</div><div class="seg" role="group" aria-label="Big screen version">' +
         '<button aria-pressed="true" class="on">New</button><button data-tvold="1" aria-pressed="false">Old TV page</button></div>' +
         '<div class="mu" style="font-size:12px;margin-top:8px">New is these pages, the same as on a phone or a PC, driven by the remote. Old TV page is the separate one from before, kept until this one does everything it did.</div>' + '</div>';
@@ -1440,7 +1459,7 @@ window.htvPic = function (u, logoId, esc) {
   }
   // Everything on the pages that a press lands on, by its marker. The TV layer uses the same list to know what the
   // remote's focus may rest on.
-  const CLICK = '[data-back],[data-leave],[data-prev],[data-more],[data-fit],[data-sleep],[data-lock],[data-dfav],[data-season],[data-ep],[data-list],[data-listclose],[data-tune],[data-lg],[data-group],[data-sub],[data-empties],[data-he],[data-shift],[data-ch],[data-close],[data-retry],[data-stopwait],[data-tap],[data-fav],[data-pip],[data-upd],[data-adcopy],[data-pers],[data-fyrow],[data-hol],[data-full],[data-hs],[data-tvm],[data-day],[data-th],[data-accent],[data-ask],[data-verdict],[data-askclose],[data-paste],[data-savelink],[data-tvsize],[data-tvold]';
+  const CLICK = '[data-back],[data-leave],[data-prev],[data-more],[data-fit],[data-sleep],[data-lock],[data-dfav],[data-season],[data-ep],[data-list],[data-listclose],[data-tune],[data-lg],[data-group],[data-sub],[data-empties],[data-he],[data-shift],[data-ch],[data-close],[data-retry],[data-stopwait],[data-tap],[data-fav],[data-pip],[data-upd],[data-adcopy],[data-pers],[data-fyrow],[data-hol],[data-full],[data-hs],[data-tvm],[data-day],[data-th],[data-accent],[data-ask],[data-verdict],[data-askclose],[data-paste],[data-savelink],[data-tvsize],[data-tvsel],[data-tvold]';
   document.getElementById('content').addEventListener('click', (ev) => {
     if (W.mode === 'mini' && ev.target.closest('#player')) {
       if (ev.target.closest('[data-ministop]')) stopPlay();
@@ -1498,6 +1517,7 @@ window.htvPic = function (u, logoId, esc) {
     else if ('hs' in d) { store.set('homestyle', d.hs); H.x = {}; H.y = 0; settings(); }
     else if ('tvm' in d) { store.set('tvmode', d.tvm); if (wantsTv()) location.href = '/tv'; else settings(); }
     else if ('tvsize' in d) { store.set('tvwsize', d.tvsize); if (window.htvFit) window.htvFit(); settings(); }
+    else if ('tvsel' in d) { store.set('tvsel', d.tvsel); settings(); }
     else if ('tvold' in d) { store.set('tvui', 'classic'); location.href = '/tv'; }
     else if ('th' in d) { store.set('theme', d.th); applyLook(); settings(); }
     else if ('accent' in d) { store.set('accent', d.accent); applyLook(); settings(); }
@@ -1603,8 +1623,41 @@ window.htvPic = function (u, logoId, esc) {
       if (!el) return false;
       T.mine = !soft;
       try { el.focus({ preventScroll: true }); } finally { T.mine = false; }
-      if (!el.closest('nav.tabs') && zone(el) !== 'hero') el.scrollIntoView({ block: 'nearest', inline: 'nearest' });   // the page's own scroll-padding keeps it clear of the pinned hero
+      reveal(el);
       return true;
+    }
+    // Bringing the thing in focus into view, the way Nuvio does. In a row that slides, the card in focus comes to the
+    // row's left edge and the row slides under it. On For you, the row in focus always comes to the same place, just
+    // under the hero, so one whole row shows with the next one peeking. Everything moves smoothly, never jumps.
+    const zoomNow = () => parseFloat(root.style.zoom) || 1;
+    function reveal(el) {
+      if (el.closest('nav.tabs') || !view.contains(el)) { if (!el.closest('nav.tabs')) el.scrollIntoView({ block: 'nearest', inline: 'nearest' }); return; }
+      const z = zoomNow();
+      const track = el.closest('.nhtrack, .fychips, .cast, .chips, .pseen, .subs, .gdays');
+      if (track && track.scrollWidth > track.clientWidth + 2) {
+        const t = track.getBoundingClientRect(), e = el.getBoundingClientRect(), pad = parseFloat(getComputedStyle(track).paddingLeft) || 0;
+        track.scrollTo({ left: Math.max(0, track.scrollLeft + (e.left - t.left) / z - pad), behavior: 'smooth' });
+      }
+      if (onForYou()) {
+        const row = el.closest('.nhrow') || el, hero = document.getElementById('fyhero');
+        const v = view.getBoundingClientRect(), r = row.getBoundingClientRect(), e = el.getBoundingClientRect();
+        const under = (hero ? (hero.getBoundingClientRect().bottom - v.top) / z : 0) + (parseFloat(getComputedStyle(row).marginTop) || 0);   // where a row's heading sits: the first row's own place
+        let top = view.scrollTop + (r.top - v.top) / z - under;
+        const over = (e.bottom - r.top) / z + under + 8 - view.clientHeight;                     // a tall row: its card still has to fit
+        if (over > 0) top += over;
+        view.scrollTo({ top: Math.max(0, top), behavior: 'smooth' });
+        return;
+      }
+      // Other pages. The buttons at the top of a title's page belong to its first screen, so the page goes back to the top
+      // for them. Anything further down comes to the middle of the screen, so moving down a page glides at an even pace.
+      if (el.closest('.fyhero')) { view.scrollTo({ top: 0, behavior: 'smooth' }); return; }
+      if (root.classList.contains('tvdetail') || track) {
+        const v = view.getBoundingClientRect(), e = el.getBoundingClientRect();
+        const h = Math.min(e.height, v.height * 0.8), mid = (e.top - v.top + h / 2) / z - view.clientHeight / 2;
+        view.scrollTo({ top: Math.max(0, view.scrollTop + mid), behavior: 'smooth' });
+        return;
+      }
+      el.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'smooth' });
     }
     // Where to start on a page: where the remote was last time on this page, else its main button, else the first thing.
     function land() {
@@ -1650,13 +1703,8 @@ window.htvPic = function (u, logoId, esc) {
       let best = nearest(same, cur, dir);
       if (!best && sc === document.querySelector('.app')) {
         const side = dir === 'left' || dir === 'right';
-        if (z === 'hero' && side && onForYou() && cur.closest('.nhbtns') && !(dir === 'left' && F.picks.indexOf(F.sel) <= 0)) {
-          fyStep(dir === 'right' ? 1 : -1); T.from = ''; focus(heroMain()); return;             // past the hero's last button: the next pick
-        }
         if (z === 'rail') { if (dir === 'right') best = (T.last && document.contains(T.last) && usable(T.last) ? T.last : null) || (land(), null); }
         else if (dir === 'left') best = document.querySelector('nav.tabs a.on') || document.querySelector('nav.tabs a');
-        else if (z === 'hero' && dir === 'down') best = bySig(T.from) || all.find((e) => zone(e) === 'body');
-        else if (z === 'body' && dir === 'up' && onForYou()) best = heroMain();
       }
       // Reading: where the next thing is a long way off, or there is nothing more to land on, Up and Down move the
       // page itself, so text with no buttons in it (a description, a list of facts) can still be read.
@@ -1686,7 +1734,13 @@ window.htvPic = function (u, logoId, esc) {
       // Remember where the remote was moved to on this page. Only moves made here count: a page that puts the focus in its
       // own box as it draws (Search) must not wipe the place the remote is about to be returned to.
       if (T.mine && view.contains(el) && !el.closest('#sheet')) { T.last = el; T.lastSig = sig(el); T.mem.set(location.hash, T.lastSig); }
-      if (el.dataset.fy && onForYou() && F.sel !== el.dataset.fy) fySelect(el.dataset.fy);     // the hero shows the card the focus is on
+      // The hero shows the card the focus is on, once the focus has rested there (Nuvio waits 450 ms, 400 when moving fast),
+      // so running along a row does not redraw it for every card passed.
+      if (el.dataset.fy && onForYou()) {
+        const key = el.dataset.fy, fast = Date.now() - (T.heroAt || 0) < 130; T.heroAt = Date.now();
+        clearTimeout(T.heroT);
+        if (F.sel !== key) T.heroT = setTimeout(() => { const a = document.activeElement; if (a && a.dataset && a.dataset.fy === key && onForYou() && F.sel !== key) fySelect(key); }, fast ? 400 : 350);
+      }
       H.moved = Date.now();
     });
     document.addEventListener('focusout', (ev) => { const el = ev.target; if (el && el.classList) el.classList.remove('tvf'); if (isBox(el) && T.edit === el) { el.readOnly = true; T.edit = null; } });
@@ -1705,13 +1759,22 @@ window.htvPic = function (u, logoId, esc) {
       if (sheet && sheet.firstElementChild) { sheet.innerHTML = ''; lift(0); focus(bySig(T.lastSig, document.querySelector('.app'))) || land(); return true; }   // the programme sheet: back to the programme it came from
       const cur = document.activeElement;
       if (S.page === 'home') {
-        if (cur && zone(cur) === 'hero' && T.from && focus(bySig(T.from))) { T.from = ''; return true; }   // OK took us up to the hero: Back returns to the card
-        if (view.scrollTop > 4 || (cur && cur.closest && zone(cur) !== 'hero' && view.contains(cur))) { view.scrollTop = 0; T.from = ''; focus(heroMain()) || land(); return true; }
+        // Back goes to the first card of the first row; from there, Back is for the TV app (which asks before leaving).
+        const first = focusables(view).find((e) => e.closest('.nhtrack')) || focusables(view)[0];
+        if (first && (cur !== first || view.scrollTop > 8)) { focus(first); return true; }
         return false;
       }
       if (S.page === 'guide' || S.page === 'search' || S.page === 'settings') location.hash = '#/home';   // the four main pages: Back is Home
       else if (history.length > 1) history.back(); else location.hash = '#/home';
       return true;
+    }
+    function openCard(el) {
+      const o = F.cards.get(el.dataset.fy), play = store.get('tvsel', 'details') === 'play', m = play && o ? fyHero(o) : null;
+      const b = m && m.main && m.main.href ? m.main : { href: fyPage(o) || el.getAttribute('href') || '', ext: el.target === '_blank' };
+      if (!b.href) return;
+      if (b.href.charAt(0) === '#') { location.hash = b.href; return; }
+      const a = document.createElement('a'); a.href = b.href; if (b.ext && !/^nuvio:/.test(b.href)) { a.target = '_blank'; a.rel = 'noopener'; }
+      a.style.display = 'none'; document.body.appendChild(a); a.click(); a.remove();
     }
     window.hometvBack = goBack;
     window.hometvStop = () => { if (!S.play) return false; stopPlay(); if (S.page === 'watch') { if (history.length > 1) history.back(); else location.replace('#/home'); } return true; };
@@ -1748,23 +1811,42 @@ window.htvPic = function (u, logoId, esc) {
           if (k === 'ArrowDown') { ev.preventDefault(); clearTimeout(W.hide); st.classList.remove('show'); el.blur(); return; }   // Down puts them away
         }
       }
-      if (DIR[k]) { ev.preventDefault(); move(DIR[k]); return; }
+      if (DIR[k]) {
+        ev.preventDefault();
+        if (ev.repeat) { const n = Date.now(); if (n - (T.rep || 0) < 110) return; T.rep = n; }      // a held arrow steps at a steady pace
+        move(DIR[k]); return;
+      }
       if (BACK.includes(k)) { ev.preventDefault(); ev.stopImmediatePropagation(); goBack(); return; }
       if (k === 'Enter' || k === ' ') {
         if (!el || el === document.body) { ev.preventDefault(); land(); return; }
         if (view.contains(el) && !el.closest('#sheet')) { T.last = el; T.lastSig = sig(el); T.mem.set(location.hash, T.lastSig); }   // the thing that was pressed is where to come back to
-        // On For you, OK on a card goes up to the hero, which now shows that card with all its ways to watch.
-        if (el.dataset.fy && onForYou()) { ev.preventDefault(); if (F.sel !== el.dataset.fy) fySelect(el.dataset.fy); T.from = sig(el); focus(heroMain()); return; }
+        // On For you, OK on a card opens its page (Settings, On select: or plays it). The hero only shows.
+        if (el.dataset.fy && onForYou()) { ev.preventDefault(); openCard(el); return; }
         if (!el.matches(NATIVE) || (k === ' ' && el.matches('a[href]'))) { ev.preventDefault(); el.click(); }   // not a link or a button, so OK does not press it by itself
       }
     }, true);
 
     // ----- after anything is drawn: give press targets a place in the focus order, and put the focus back if the
     // thing that had it has been redrawn (the pages redraw themselves every minute).
+    // A title's or a programme's page: its picture fills the screen behind the page, strongest on the right, and fades
+    // right down once the page is scrolled, so the seasons, episodes and cast are read on a dark page.
+    const bg = document.createElement('div'); bg.id = 'tvbg'; bg.innerHTML = '<img alt="">';
+    document.querySelector('.content').insertBefore(bg, document.querySelector('.content').firstChild);
+    function backdrop() {
+      const hero = !onForYou() && W.mode !== 'full' ? view.querySelector('.fyhero') : null, art = hero && hero.querySelector('.nhspotart'), img = bg.firstChild;
+      root.classList.toggle('tvdetail', !!hero);
+      if (hero) { const ctl = hero.querySelector('.fyctl'), btns = hero.querySelector('.nhbtns'); if (ctl && btns && ctl.parentElement !== btns) btns.appendChild(ctl); }   // one line of buttons, as in Nuvio
+      const src = art ? art.getAttribute('src') : '';
+      if ((img.getAttribute('src') || '') !== src) { if (src) img.setAttribute('src', src); else img.removeAttribute('src'); }
+      bg.classList.toggle('none', !src);
+      bg.classList.toggle('dim', view.scrollTop > 40);
+    }
+    view.addEventListener('scroll', () => bg.classList.toggle('dim', view.scrollTop > 40), { passive: true });
     let due = 0;
     const settle = () => {
       due = 0;
       root.classList.toggle('tvfy', onForYou());
+      backdrop();
       tag(document.querySelector('.app'));
       const el = document.activeElement, sc = scope();
       if (W.mode === 'full') { if (W.open && !sc.contains(el)) focus(sc.querySelector('.clrow.on') || sc.querySelector('.cltabs .on') || focusables(sc)[0]); else if (W.opts && !sc.contains(el)) focus(focusables(sc)[0]); return; }

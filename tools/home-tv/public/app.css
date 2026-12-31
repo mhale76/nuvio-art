@@ -671,39 +671,81 @@ a.cm:active img, a.cm:active .ini { opacity: .7; }
 html.tvw { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }   /* a TV browser laying a wide page out must not enlarge some of the text by itself */
 html.tvw .app { height: var(--tvh, 100dvh); }
 html.tvw :focus { outline: none; }
-html.tvw .tvf { outline: 3px solid var(--tx); outline-offset: 3px; box-shadow: 0 0 0 9px color-mix(in srgb, var(--acc) 50%, transparent); }   /* seen from the sofa: a ring, and a glow in the highlight colour */
-html.tvw .nhspot .tvf, html.tvw .stage .tvf, html.tvw .chlist .tvf { outline-color: #F2F4F7; }
-html.tvw .tabs a.tvf { outline-offset: -3px; box-shadow: none; }
-html.tvw .nhcard.tvf { outline: none; box-shadow: none; }
-html.tvw .pg.tvf, html.tvw .clrow.tvf { box-shadow: none; outline-offset: -3px; }
-html.tvw .nhcard.tvf .nhart { box-shadow: 0 0 0 3px var(--tx); }
-html.tvw .nhcard.tvf.fysel .nhart { box-shadow: 0 0 0 3px var(--tx), 0 0 0 6px var(--acc); }
-html.tvw .nhtrack { padding-top: 8px; padding-bottom: 8px; margin-top: -8px; scroll-padding: 0 28px; }
-html.tvw .nhcard { scroll-margin: 46px 0 14px; }                 /* the row's heading comes into view with its card */
-html.tvw main { scroll-padding: 14px 0 18px; }
-/* For you (html.tvfy): the hero stays at the top, showing the card in focus; the rows move under it */
+html.tvw { --tvfast: 180ms; --tvmed: 350ms; --tvease: cubic-bezier(0.4, 0, 0.2, 1); --tvon: #F2F4F7; --tvink: #14171C; }   /* Nuvio's timings and standard ease */
+/* Focus, the way Nuvio shows it. A button changes colour: light with dark text. A thing with a picture gets a thin
+   light border and grows a little. Both ease over 180 ms. No ring, no glow. */
+html.tvw a, html.tvw button, html.tvw [tabindex], html.tvw .nhart { transition: background-color var(--tvfast) var(--tvease), color var(--tvfast) var(--tvease), transform var(--tvfast) var(--tvease), box-shadow var(--tvfast) var(--tvease), border-color var(--tvfast) var(--tvease); }
+html.tvw .tvf { background-color: var(--tvon) !important; background-image: none !important; color: var(--tvink) !important; border-color: var(--tvon) !important; box-shadow: none; }
+html.tvw .tvf *:not(img) { color: var(--tvink) !important; }
+html.tvw .tvf svg { stroke: currentColor; }
+html.tvw .nhcard.tvf, html.tvw .cast > .tvf, html.tvw .pseen > .tvf { background-color: transparent !important; color: inherit !important; border-color: transparent !important; }
+html.tvw .nhcard.tvf *:not(img), html.tvw .cast > .tvf *:not(img), html.tvw .pseen > .tvf *:not(img) { color: inherit !important; }
+html.tvw .nhcard.tvf .nhart { box-shadow: 0 0 0 2px var(--tvon); transform: scale(1.03); }
+html.tvw .nhcard.tvf .nhart span, html.tvw .nhcard.tvf .nhart em { color: #F2F4F7 !important; }
+html.tvw .cast > .tvf img, html.tvw .cast > .tvf .ini, html.tvw .pseen > .tvf img { box-shadow: 0 0 0 2px var(--tvon); transform: scale(1.04); }
+html.tvw .cast > .tvf b, html.tvw .pseen > .tvf b { color: var(--tx) !important; }
+html.tvw .chip.on:not(.tvf) { background: color-mix(in srgb, var(--tx) 24%, transparent); color: var(--tx); border-color: transparent; }   /* chosen, but not in focus: lighter than the rest, not as light as the focus */
+html.tvw .seg button.on:not(.tvf) { background: var(--acc); color: var(--on-acc); }   /* the choice in use is the highlight colour, so it is not mistaken for the focus */
+html.tvw input.tvf, html.tvw textarea.tvf { background-color: var(--card) !important; color: var(--tx) !important; box-shadow: 0 0 0 2px var(--tvon); }
+html.tvw .nhcard { width: 250px; }
+html.tvw .nhtrack { gap: 14px; padding-top: 8px; padding-bottom: 8px; margin-top: -8px; scroll-snap-type: none; }
+html.tvw .nhrow { margin-top: 14px; }
+html.tvw .nhrow h2 { margin-bottom: 8px; }
+/* For you (html.tvfy), on Nuvio's pattern. The top half is a hero that only shows: words on the left, the picture on the
+   right fading into the page at its left and bottom edges. It shows whatever card the focus is on. No buttons in it.
+   The rows have the bottom half; the row in focus always sits just under the hero. */
 html.tvw .fyp { padding-top: 0; }
-html.tvw .fyp .fyhero { min-height: calc(var(--tvh, 720px) * 0.55); margin-top: 0; }
-html.tvw.tvfy .fyp .fyhero { position: sticky; top: 0; z-index: 3; min-height: 0; height: calc(var(--tvh, 720px) * 0.5); box-shadow: 0 -30px 0 var(--bg); outline: 18px solid var(--bg); }   /* the outline hides the rows passing behind its rounded corners and just below it */
-html.tvw.tvfy .fyp .fyhero .nhspottext { padding-top: 0; gap: 6px; }
-/* Extra large text: the page is only 540 high, so the hero is a little shorter and drops its description, and a row keeps
-   its heading and its service chips in view above its cards. */
-html.tvw.tvshort.tvfy .fyp .fyhero { height: calc(var(--tvh, 540px) * 0.47); }
-html.tvw.tvshort.tvfy .fyp .fyhero p { display: none; }
-html.tvw.tvshort.tvfy .fyp .fyhero .nht { font-size: 36px; line-height: 40px; }
-html.tvw.tvshort.tvfy main { scroll-padding-top: calc(var(--tvh, 540px) * 0.47 + 6px); }
-html.tvw .fychips ~ .nhtrack .nhcard { scroll-margin-top: 104px; }
-/* Rows that slide sideways clip whatever sticks out above and below them, the focus ring included: give them room for it
+html.tvw .fypin { display: none; }
+html.tvw.tvfy .fyp { padding-bottom: calc(var(--tvh, 630px) * 0.34); }
+html.tvw.tvfy .fyp .fyhero { position: sticky; top: 0; z-index: 3; min-height: 0; height: calc(var(--tvh, 630px) * 0.5); margin: 0 -32px; border-radius: 0; overflow: visible; background: var(--bg); box-shadow: none; color: var(--tx); }
+html.tvw.tvfy .fyp .fyhero, html.tvw.tvfy .fyp .fyhero * { pointer-events: none; }      /* it only shows: nothing in it takes the focus or a press */
+html.tvw.tvfy .fyp .fyhero::after { content: ''; position: absolute; left: 0; right: 0; top: 100%; height: 12px; background: linear-gradient(180deg, var(--bg), transparent); pointer-events: none; }
+html.tvw.tvfy .fyp .fyhero .nhspotart { inset: 0 0 0 auto; width: 72%; height: 100%; object-position: center 20%; }
+html.tvw.tvfy .fyp .fyhero .nhshade { inset: 0 0 0 28%; background:
+  linear-gradient(90deg, var(--bg) 0%, color-mix(in srgb, var(--bg) 86%, transparent) 22%, color-mix(in srgb, var(--bg) 56%, transparent) 46%, color-mix(in srgb, var(--bg) 16%, transparent) 76%, transparent 100%),
+  linear-gradient(180deg, transparent 0%, color-mix(in srgb, var(--bg) 25%, transparent) 40%, color-mix(in srgb, var(--bg) 65%, transparent) 75%, var(--bg) 100%); }
+html.tvw.tvfy .fyp .fyhero .nhspottext { width: 52%; padding: 0 0 10px 32px; gap: 6px; }
+html.tvw.tvfy .fyp .fyhero .nhbtns, html.tvw.tvfy .fyp .fyhero .fyctl, html.tvw.tvfy .fyp .fyhero .fydots, html.tvw.tvfy .fyp .fytop b { display: none; }
+html.tvw.tvfy .fyp .fyhero .fytop { position: absolute; left: 32px; top: 14px; right: auto; color: var(--mu); }
+html.tvw.tvfy .fyp .fyhero .nht { font-size: 38px; line-height: 42px; color: var(--tx); text-shadow: none; }
+html.tvw.tvfy .fyp .fyhero .nhmeta { color: var(--tx); font-size: 14px; }
+html.tvw.tvfy .fyp .fyhero p { max-width: none; font-size: 14px; line-height: 20px; color: var(--mu); -webkit-line-clamp: 3; }
+html.tvw.tvfy .fyp .fyhero .nhchips span:not(.fyreason) { color: var(--tx); }
+html.tvw .fyhero > * { transition: opacity 300ms var(--tvease); }
+html.tvw .fyhero.swap > * { opacity: 0; transition-duration: 160ms; }
+html.tvw.tvshort.tvfy .fyp .fyhero .nht { font-size: 32px; line-height: 36px; }
+html.tvw.tvshort.tvfy .fyp .fyhero p { -webkit-line-clamp: 2; }
+html.tvw.tvshort .nhcard { width: 224px; }
+/* A title's or a programme's page (html.tvdetail), on Nuvio's pattern: the picture fills the screen behind the page,
+   clearest on the right. The first screen is the title, what it is, and one short line of buttons. Scrolling down
+   fades the picture to 15%, so what follows is read on a dark page with the picture faintly behind. */
+#tvbg { display: none; }
+html.tvw.tvdetail .content { position: relative; }
+html.tvw.tvdetail #tvbg { display: block; position: absolute; inset: 0; z-index: 0; overflow: hidden; background: var(--bg); }
+html.tvw.tvdetail #tvbg img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; object-position: center 15%; transition: opacity 400ms var(--tvease); }
+html.tvw.tvdetail #tvbg.none img { opacity: 0; }
+html.tvw.tvdetail #tvbg.dim img { opacity: 0.15; }
+html.tvw.tvdetail #tvbg::after { content: ''; position: absolute; inset: 0; background:
+  linear-gradient(90deg, var(--bg) 0%, color-mix(in srgb, var(--bg) 95%, transparent) 8%, color-mix(in srgb, var(--bg) 84%, transparent) 17%, color-mix(in srgb, var(--bg) 70%, transparent) 28%, color-mix(in srgb, var(--bg) 52%, transparent) 40%, color-mix(in srgb, var(--bg) 34%, transparent) 51%, color-mix(in srgb, var(--bg) 18%, transparent) 61%, color-mix(in srgb, var(--bg) 7%, transparent) 70%, transparent 78%),
+  linear-gradient(180deg, transparent 50%, color-mix(in srgb, var(--bg) 70%, transparent) 82%, var(--bg) 100%); }
+html.tvw.tvdetail main { position: relative; z-index: 1; background: transparent; }
+html.tvw.tvdetail .fyp .fyhero { margin: 0 -32px; }
+html.tvw.tvdetail .page { max-width: none; margin: 0; padding-left: 32px; padding-right: 32px; }
+html.tvw.tvdetail .fyhero { min-height: calc(var(--tvh, 630px) * 0.84); margin: 0; border-radius: 0; overflow: visible; background: none; box-shadow: none; color: var(--tx); }
+html.tvw.tvdetail .fyhero .nhspotart, html.tvw.tvdetail .fyhero .nhshade, html.tvw.tvdetail .fyhero .fyback { display: none; }
+html.tvw.tvdetail .fyhero .nhspottext { width: 58%; padding: 0 0 22px 32px; gap: 8px; }
+html.tvw.tvdetail .fyhero .nht { font-size: 44px; line-height: 48px; color: var(--tx); text-shadow: none; }
+html.tvw.tvdetail .fyhero .nhmeta { color: var(--tx); font-size: 14px; }
+html.tvw.tvdetail .fyhero p { max-width: none; font-size: 15px; line-height: 21px; color: var(--tx); -webkit-line-clamp: 4; }
+html.tvw.tvdetail .fyhero .nhbtns { margin-top: 6px; }
+html.tvw.tvdetail .fyhero .nhbtns .fyctl { position: static; display: flex; gap: 8px; margin: 0; }   /* the trailer and favourite buttons join the buttons' line (moved there by the TV layer) */
+/* Rows that slide sideways clip whatever sticks out above and below them: give them room for a card that grows in focus
    without moving anything (the padding added is taken back as margin). */
 html.tvw .chips, html.tvw .favs, html.tvw .cast { padding-top: 14px; padding-bottom: 14px; margin-top: -14px; margin-bottom: -10px; }
 html.tvw .subs { padding-top: 14px; padding-bottom: 14px; margin-top: -8px; margin-bottom: -10px; }
 html.tvw .gdays { padding-top: 14px; padding-bottom: 14px; margin-top: -6px; margin-bottom: -10px; }
 html.tvw .fychips { padding-top: 14px; padding-bottom: 14px; margin-top: -14px; margin-bottom: -4px; }
 html.tvw .pseen { padding-top: 14px; padding-bottom: 14px; margin-top: -14px; margin-bottom: 6px; }
-html.tvw .fychips .chip { scroll-margin: 56px 0 210px; }          /* on a service chip, its heading and its cards are in view too */
-html.tvw .fypin { display: none; }
-html.tvw.tvfy .fyp .fytop b { display: none; }                     /* the side menu already says where we are; the date and time stay */
-html.tvw.tvfy main { scroll-padding-top: calc(var(--tvh, 720px) * 0.5 + 6px); }
 /* The player fills the screen, with no side panel and no side menu */
 html.tvw .app:has(.content.watching) .tabs { display: none; }
 html.tvw .content.watching { display: block; position: relative; }

@@ -780,6 +780,43 @@ one per channel passed. Rows that slide sideways no longer clip the focus ring, 
 service chip the row's heading and cards stay in view.
 
 
+### 0.37.0: the TV version on Nuvio's pattern (31 Dec)
+
+Mark, 31 Dec, after a morning with 0.36 on the TVs: "The hero with all the options does not
+work as it is too hard to scroll through because of all the buttons. So let's pull UXUI from
+Nuvio", then "Dive straight in... each card changes the hero focus. A click opens details
+page... I'm happy for live content to also open the details page."
+
+No fork. Nuvio's pattern and numbers, read from NuvioTV (`ModernHomeContent.kt`,
+`ModernHomeHero.kt`, `DetailBackground.kt`, the theme token files) and NuvioWeb (GPL-3.0),
+rebuilt in Home TV's own TV layer. All of it is TV mode only (`TVW`, `html.tvw`).
+
+- **Home.** The hero is the top half and only shows: words on the left, the picture on the
+  right 72% fading into the page at its left and bottom edges (Nuvio's gradient stops).
+  Nothing in it takes the focus. The picks, which had the hero's arrows, are now the first
+  row, "Picks for now". Films on TV are hero cards too, so every card shows in the hero.
+- **The hero follows the card** once the focus has rested on it for 350 ms (400 when moving
+  fast), with a fade out and in, so running along a row does not redraw it per card.
+- **Rows.** The row in focus always comes to the same place just under the hero; the card
+  in focus comes to the row's left edge. All scrolling is smooth. A held arrow steps every
+  110 ms.
+- **OK on a card** opens its page: a film's or a series' own page, the programme's page for
+  something on a channel. Settings > This TV > On select switches that to Play (Nuvio, or
+  the channel when it is on now).
+- **Focus.** A button changes colour (light, dark text); a thing with a picture gets a 2 px
+  light border and grows 3%. Both ease over 180 ms. No ring, no glow. A chosen chip is a
+  mid tone and a chosen setting is the highlight colour, so neither is mistaken for the
+  focus.
+- **Title and programme pages.** The picture fills the screen behind the page, clearest on
+  the right, and fades to 15% once the page is scrolled (400 ms). The first screen is the
+  title, what it is, and one line of buttons: the main one, then the round ones (the
+  trailer and favourite buttons join that line). Further down, the thing in focus comes to
+  the middle of the screen.
+- **Back on Home** goes to the first card of the first row, then hands over to the TV app.
+
+Not done yet from Nuvio: the side menu collapsed to icons; a long-press menu on a card;
+trailers playing in the hero; poster-shaped cards; logos in place of titles.
+
 Not built yet: sound track choice, subtitles, reminders.
 
 ## Files
