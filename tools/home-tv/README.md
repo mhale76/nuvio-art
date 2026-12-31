@@ -939,6 +939,19 @@ The NAS builder can now make a second app: TVphile's own code under our name ("H
 how the last build went. `/app` and `/api/app` are unchanged and still serve the thin Home TV app. Nothing else in
 Home TV changed.
 
+### 0.42.0: the page inside the TVphile-based app (31 Dec)
+
+"Home TV base" (TVphile's code with our Discover screen, `tools/home-tv-base`) shows `/tvw` as its Discover screen.
+The app says so by offering `HomeTVApp.playChannel`. There, and only there:
+
+- a live card (any link to `#/watch/<id>`) asks the app for the channel by name and the page stays where it is; the
+  page starts no stream of its own
+- the menu reads Home, Live TV, TV guide, Sports, Radar, Nuvio, Search, Settings; the four in the middle open the
+  app's own screens (`HomeTVApp.openScreen`) and Nuvio opens the Nuvio app (`HomeTVApp.openApp`)
+
+Nothing changes in a browser, on a phone, or in the thin app. Tested on the stand-in against a fake app (t47, 18 of
+18); the app itself is compiled on the NAS and first run on a TV by Mark.
+
 ## Files
 
 | File | What |

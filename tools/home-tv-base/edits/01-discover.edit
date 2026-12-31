@@ -1,0 +1,80 @@
+Home TV: the Discover screen, its place in the side menu, and what Back does around it.
+Each block must match the named file exactly once, or the build stops.
+
+@@ file: app/src/main/java/app/tiviate/ui/Navigator.kt
+@@ find
+    data object Player : Screen
+@@ replace
+    data object Player : Screen
+    /** Home TV: Home TV's own page, the app's home on a TV (app.tiviate.hometv.DiscoverScreen). */
+    data object Discover : Screen
+@@ end
+
+@@ file: app/src/main/java/app/tiviate/ui/AppRoot.kt
+@@ find
+        if (!opening && !sportsMode && !settings.startFullscreen && settings.guideScreen && !phoneLayout) nav.push(Screen.Guide)
+@@ replace
+        // Home TV: a TV starts on Discover (Home TV's page), not on the guide. "Open last channel fullscreen on start" still wins.
+        if (!opening && !sportsMode && !settings.startFullscreen && !phoneLayout) nav.push(Screen.Discover)
+@@ end
+@@ find
+                Screen.Loading -> Unit
+                Screen.Welcome -> WelcomeScreen()
+@@ replace
+                Screen.Loading -> Unit
+                Screen.Discover -> app.tiviate.hometv.DiscoverScreen()
+                Screen.Welcome -> WelcomeScreen()
+@@ end
+
+@@ file: app/src/main/java/app/tiviate/ui/guide/GuideSideNav.kt
+@@ find
+import androidx.compose.material.icons.rounded.LiveTv
+@@ replace
+import androidx.compose.material.icons.rounded.LiveTv
+import androidx.compose.material.icons.rounded.Home
+@@ end
+@@ find
+    val movable = buildMap {
+        put("rail_search", RailEntryRow(Icons.Rounded.Search, t("Search"), "rail_search", onSearch))
+@@ replace
+    // Home TV: Discover (Home TV's own page) and Nuvio (opens the Nuvio app).
+    val homeNav = app.tiviate.ui.LocalNavigator.current
+    val homeContext = androidx.compose.ui.platform.LocalContext.current
+    val movable = buildMap {
+        put("rail_discover", RailEntryRow(Icons.Rounded.Home, "Discover", "rail_discover", { homeNav.push(app.tiviate.ui.Screen.Discover) }))
+        put("rail_nuvio", RailEntryRow(Icons.Rounded.Movie, "Nuvio", "rail_nuvio", { app.tiviate.hometv.HomeTvView.openNuvio(homeContext) }))
+        put("rail_search", RailEntryRow(Icons.Rounded.Search, t("Search"), "rail_search", onSearch))
+@@ end
+
+@@ file: app/src/main/java/app/tiviate/data/Settings.kt
+@@ find
+val DEFAULT_MENU_ENTRIES = listOf("rail_search", "rail_assistant", "rail_tv", "rail_sports", "rail_radar", "rail_library", "rail_recordings")
+@@ replace
+val DEFAULT_MENU_ENTRIES = listOf("rail_discover", "rail_search", "rail_assistant", "rail_tv", "rail_sports", "rail_radar", "rail_library", "rail_nuvio", "rail_recordings")
+@@ end
+
+@@ file: app/src/main/java/app/tiviate/ui/organise/Managers.kt
+@@ find
+    "rail_library" to "Movies & Series", "rail_recordings" to "Recordings",
+@@ replace
+    "rail_library" to "Movies & Series", "rail_recordings" to "Recordings",
+    "rail_discover" to "Discover", "rail_nuvio" to "Nuvio",
+@@ end
+
+@@ file: app/src/main/java/app/tiviate/ui/player/PlayerScreen.kt
+@@ find
+            app.tiviate.ui.search.SportsMode.on -> nav.push(Screen.Sports)
+@@ replace
+            // Home TV: a channel started from Discover goes back there.
+            app.tiviate.hometv.HomeTv.fromDiscover -> { app.tiviate.hometv.HomeTv.fromDiscover = false; nav.push(Screen.Discover) }
+            app.tiviate.ui.search.SportsMode.on -> nav.push(Screen.Sports)
+@@ end
+
+@@ file: app/src/main/java/app/tiviate/ui/guide/GuideScreen.kt
+@@ find
+            !settings.confirmExit || System.currentTimeMillis() - lastBackAt < 2_000 -> activity?.finish()
+@@ replace
+            // Home TV: Back on the bare guide goes to Discover, the home; leaving the app is asked there.
+            app.tiviate.hometv.HomeTv.home -> nav.push(app.tiviate.ui.Screen.Discover)
+            !settings.confirmExit || System.currentTimeMillis() - lastBackAt < 2_000 -> activity?.finish()
+@@ end

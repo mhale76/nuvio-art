@@ -822,6 +822,32 @@ window.htvPic = function (u, logoId, esc) {
     else if (ev.state === 'error') { NP.note({ what: 'error', ch: p.id, code: ev.code || '', shown: !!p.shown }); if (p.shown) { if (p.stopped) p.stopped(); } else if (p.onFail) p.onFail(ev.code || ''); }
     else if (ev.state === 'ended') { if (p.stopped) p.stopped(); }
   };
+  // ----- inside the TVphile-based app ("Home TV base", from 0.42.0). There the app's own guide and player show live TV
+  // and this page is its Discover screen. A live card asks the app for the channel and this page stays where it is;
+  // the menu gains the app's Live TV, guide, Sports and Radar, and Nuvio. The app says so by offering playChannel.
+  const BASE = TVW && (() => { try { return !!(window.HomeTVApp && typeof window.HomeTVApp.playChannel === 'function'); } catch (e) { return false; } })();
+  const baseCall = (name, arg) => { try { window.HomeTVApp[name](arg); return true; } catch (e) { return false; } };
+  const basePlay = (id) => { const c = byId(id); return baseCall('playChannel', JSON.stringify({ id: String(id), name: c ? c.name : '', num: c && c.num != null ? c.num : null })); };
+  if (BASE) {
+    document.documentElement.classList.add('base');
+    const menu = document.querySelector('nav.tabs'), g = menu && menu.querySelector('a[data-tab="guide"]');
+    const item = (what, label, d) => '<a href="#/home" data-base="' + what + '"><svg aria-hidden="true" viewBox="0 0 24 24">' + d + '</svg>' + label + '</a>';
+    if (g) {
+      g.removeAttribute('data-tab'); g.dataset.base = 'guide'; g.setAttribute('href', '#/home'); g.lastChild.textContent = 'TV guide';
+      g.insertAdjacentHTML('beforebegin', item('player', 'Live TV', '<rect x="3" y="5" width="18" height="12" rx="2"/><path d="M8 21h8"/>'));
+      g.insertAdjacentHTML('afterend', item('sports', 'Sports', '<circle cx="12" cy="12" r="8"/><path d="M12 4v16M4 12h16"/>') +
+        item('radar', 'Radar', '<circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="3"/><path d="M12 12l6-6"/>') +
+        item('nuvio', 'Nuvio', '<rect x="3" y="5" width="18" height="14" rx="3"/><path d="M10 9l5 3-5 3z"/>'));
+    }
+    // Before anything else sees the press: a live card or one of the app's menu entries never changes this page.
+    document.addEventListener('click', (ev) => {
+      const a = ev.target && ev.target.closest ? ev.target.closest('a[data-base], a[href^="#/watch/"]') : null;
+      if (!a) return;
+      ev.preventDefault();
+      if (a.dataset.base) baseCall(a.dataset.base === 'nuvio' ? 'openApp' : 'openScreen', a.dataset.base);
+      else basePlay(a.getAttribute('href').slice(8));
+    }, true);
+  }
   function endSession() {
     const p = S.play; S.play = null;
     clearTimeout(W.pauseT);
@@ -1522,6 +1548,8 @@ window.htvPic = function (u, logoId, esc) {
   function route() {
     const parts = location.hash.replace(/^#\/?/, '').split('/');
     const name = parts[0] || 'home';
+    // In the TVphile-based app a channel plays in the app, not on this page: ask for it and stay on the page we were on.
+    if (BASE && name === 'watch') { basePlay(parts[1]); if (history.length > 1) history.back(); else location.replace('#/home'); return; }
     S.page = name;
     if (name !== 'watch') { W.from = location.hash; if (S.play && !S.play.failed && document.getElementById('stage')) setMode('mini'); else stopPlay(); }
     document.querySelectorAll('.tabs a').forEach((a) => a.classList.toggle('on', a.dataset.tab === name));

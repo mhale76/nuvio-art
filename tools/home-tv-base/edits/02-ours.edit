@@ -1,0 +1,20 @@
+Home TV: this build is ours, so its problem reports do not go to TVphile's developer, and it may see which apps
+are on the TV (to open Nuvio and the catch-up apps).
+
+@@ file: app/src/main/java/app/tiviate/data/Reports.kt
+@@ find
+    const val RELAY = "https://tiviate-reports.tiviate-report-relay.workers.dev"
+@@ replace
+    const val RELAY = ""
+@@ end
+
+@@ file: app/src/main/AndroidManifest.xml
+@@ find
+    <uses-permission android:name="android.permission.INTERNET" />
+@@ replace
+    <uses-permission android:name="android.permission.INTERNET" />
+    <!-- Home TV: to see which apps are on the TV (Nuvio, iPlayer, ITVX and so on) and hand a programme's link to the right one. -->
+    <uses-permission
+        android:name="android.permission.QUERY_ALL_PACKAGES"
+        tools:ignore="QueryAllPackagesPermission" />
+@@ end

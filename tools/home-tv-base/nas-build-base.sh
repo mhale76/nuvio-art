@@ -6,7 +6,10 @@
 #   /data  the builder's own folder: build tools (downloaded once), the signing key, the log, the work folder
 #   /out   the folder Home TV serves the finished app from (http://<nas>:8412/app2)
 #
-# What is changed in their code before the build, and nothing else at this stage:
+# What is changed in their code before the build:
+#   - Home TV's own part: the files under tools/home-tv-base/overlay are copied in (the Discover screen), and the
+#     edits in tools/home-tv-base/edits are made to their files (the menu entries, where Back goes, no problem
+#     reports to TVphile's developer). Apply.java makes the edits and stops the build if one no longer fits
 #   - the package name (so it installs beside the real TVphile and beside our thin app) and the label
 #   - the version number (theirs times 1000 plus our build number, so each build installs over the last)
 #   - how much memory the build may use (the builder has 4 GB) and no parallel work
@@ -35,7 +38,7 @@ finish() {   # $1 ok|failed, $2 message
   echo "== $(stamp) $1: $2"
   # The outcome and the end of the log, where Home TV can show them (/api/app2?log=1). Nothing secret is printed:
   # the key's password is only ever written to a file inside the work folder, which is removed below.
-  grep -n -E "error:|^e: |FAILED|What went wrong|Could not|OutOfMemory|daemon disappeared|wrong:" "$LOG" 2> /dev/null | head -n 60 > "$OUT/build-last-base.txt"
+  grep -n -E "EDIT FAILED|error:|^e: |FAILED|What went wrong|Could not|OutOfMemory|daemon disappeared|wrong:" "$LOG" 2> /dev/null | head -n 60 > "$OUT/build-last-base.txt"
   echo "---- end of the log ----" >> "$OUT/build-last-base.txt"
   tail -n 120 "$LOG" >> "$OUT/build-last-base.txt" 2> /dev/null
   chmod 644 "$OUT/build-status-base.json" "$OUT/build-last-base.txt" 2> /dev/null
@@ -112,6 +115,18 @@ must "else \"$APP_ID\"" "$B" "the package name"
 must "versionCode = $CODE" "$B" "the version code"
 must "versionName = \"$NAME\"" "$B" "the version name"
 must "\"app_name\", \"$LABEL\"" "$B" "the label"
+
+# 6b. Home TV's own part: new files copied in (the Discover screen), and a few edits to their files, listed in
+#     tools/home-tv-base/edits. An edit that no longer fits their code stops the build here.
+echo "== $(stamp) adding Home TV's own files"
+rm -rf /tmp/ours; mkdir -p /tmp/ours
+get "https://codeload.github.com/$REPO/tar.gz/refs/heads/$BRANCH" /tmp/ours.tgz || finish failed "our own files could not be downloaded"
+tar xzf /tmp/ours.tgz -C /tmp/ours --strip-components=1 --wildcards '*/tools/home-tv-base/*' || finish failed "our own files could not be unpacked"
+rm -f /tmp/ours.tgz
+O=/tmp/ours/tools/home-tv-base
+[ -d "$O/overlay" ] && [ -f "$O/Apply.java" ] && [ -d "$O/edits" ] || finish failed "our own files are not in the code"
+cp -R "$O/overlay/." "$W/" || finish failed "our own files could not be copied in"
+java "$O/Apply.java" "$O/edits" "$W" || finish failed "an edit to their code did not fit: their code has changed"
 
 P="$W/gradle.properties"
 sed -i -e '/^org\.gradle\.jvmargs=/d' -e '/^org\.gradle\.parallel=/d' "$P"
