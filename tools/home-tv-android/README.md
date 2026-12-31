@@ -58,3 +58,17 @@ publishes nothing and uses no secret.
 Updating is the same third step.
 
 Plain Java, one activity, no libraries. Android 5.1 (API 22) and later.
+
+## The app's own player (0.1.6 on)
+
+`LivePlayer.java`: Google's Media3 (ExoPlayer 1.4.1, with its HLS module) on a `SurfaceView` placed behind the
+`WebView`. The page asks for a stream with `HomeTVApp.playerLoad(address, fit)` and stops it with `playerStop()`; the
+page's background goes transparent while it plays, so the page's own controls show over the picture. Only Home TV's
+own stream addresses are accepted. Events go back to the page through `window.hometvPlayer(...)`.
+
+The build now pulls the Media3 library from Google's repository (the same place the Android build tools come from),
+and the app file grows from about 45 KB to a few MB. When a build ends, the builder leaves its outcome and the end of
+its log in Home TV's app folder, shown at `/api/app?log=1`.
+
+The Fire TV step that offered a broadcaster's link to Amazon's link handler (0.1.5) is taken out again in 0.1.6: it
+did not land on the programme.

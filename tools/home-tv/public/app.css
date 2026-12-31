@@ -824,3 +824,7 @@ html.tvw .hud [data-full], html.tvw .hud [data-pip], html.tvw .hud [data-lock] {
 html.tvw .find[readonly] { caret-color: transparent; }
 html.tvw .grid { scroll-padding: 44px 32px 16px calc(var(--chw, 180px) + 12px); }   /* clear of the channel names and the times, which stay put */
 html.tvw .wadd, html.tvw .adrow { display: none; }                      /* pasting or copying an address is not a job for a remote */
+
+/* The TV app's own player is showing the picture behind the page: everything in front of it is see-through. */
+html.nplay, html.nplay body, html.nplay .app, html.nplay .content, html.nplay #player, html.nplay .stage { background: transparent !important; }
+html.nplay #v { visibility: hidden; }

@@ -904,6 +904,32 @@ behind a huge play sign; OK on the Search box flashed the keyboard up and away.
   play sign across the screen while a channel starts.
 - The screen report to `/api/app/log` now carries the browser's own zoom and scroll width.
 
+### 0.41.0: the TV app's own player for live TV, first version (31 Dec)
+
+Mark, 16:01 and 16:09: pull in what sources and plays streams, so Nuvio becomes a choice.
+Agreed order: a native player for live TV, then films and series from his AIOStreams add-on
+through the same player, then progress reporting and the polish. This is step one.
+
+- **How.** The TV app (0.1.6 on) carries Google's Media3 player (ExoPlayer), the engine
+  under Nuvio's player too. It decodes the picture with the TV's own decoders on a surface
+  **behind the page**; the page goes see-through where the video was (`html.nplay`) and keeps
+  drawing the controls, the channel list and the messages. One set of pages still.
+- **What the page asks of the app:** `HomeTVApp.playerLoad(address, fit)`, `playerStop()`,
+  `playerFit(how)`, `playerPause(on)`. What the app tells the page, through
+  `window.hometvPlayer(event)`: `playing` (first picture), `format` (codec, size, frame
+  rate, HDR kind, decoder: noted once a channel at `/api/app/log`), `error`, `ended`.
+- **The stream** is Home TV's own (the same `/hls/...` address the page's player takes), so
+  the connection count and the TVs-come-first rule are unchanged. Sound is still the stereo
+  AAC Home TV makes; surround is a later step.
+- **If it fails.** No picture within 20 seconds, or an error before one: the app's player is
+  stopped and the page's own player takes the same stream, and that is noted. Settings >
+  This TV > Player for live TV switches between the two; an app without a player (0.1.5 and
+  before) sees no change.
+- **Not in this version:** pause, sound track and subtitle choice, frame-rate matching,
+  surround sound, films and series.
+- `/api/app` now also says how the last app build went; `/api/app?log=1` adds the end of its
+  log, left there by the builder.
+
 Not built yet: sound track choice, subtitles, reminders.
 
 ## Files

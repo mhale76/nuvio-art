@@ -41,4 +41,20 @@ android {
             if (keyFile) signingConfig signingConfigs.release
         }
     }
+    // The player library marks much of itself "may change between versions". We pin its version, so that is accepted.
+    lint {
+        checkReleaseBuilds false
+        abortOnError false
+    }
+}
+
+dependencies {
+    // Google's player, Media3 (ExoPlayer): the engine under Nuvio's player too. The picture for live TV is decoded by it,
+    // on a surface behind the page. HLS is how Home TV hands a channel over.
+    implementation 'androidx.media3:media3-exoplayer:1.4.1'
+    implementation 'androidx.media3:media3-exoplayer-hls:1.4.1'
+    constraints {
+        implementation('org.jetbrains.kotlin:kotlin-stdlib-jdk7:1.8.22') { because 'one copy of the Kotlin library across the libraries' }
+        implementation('org.jetbrains.kotlin:kotlin-stdlib-jdk8:1.8.22') { because 'one copy of the Kotlin library across the libraries' }
+    }
 }

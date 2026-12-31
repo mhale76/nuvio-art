@@ -21,6 +21,13 @@ stamp() { date '+%Y-%m-%d %H:%M:%S'; }
 finish() {   # $1 ok|failed, $2 message
   printf '{"ok":%s,"at":"%s","build":%s,"message":"%s"}\n' "$([ "$1" = ok ] && echo true || echo false)" "$(stamp)" "${N:-0}" "$2" > "$D/status.json"
   echo "== $(stamp) $1: $2"
+  # Leave the outcome and the end of the log where Home TV can show them (/api/app), so a failed build can be read
+  # without signing in to the NAS. Nothing secret is printed in the log: the key's password is never echoed.
+  cp "$D/status.json" "$OUT/build-status.json" 2> /dev/null
+  grep -n -E "error:|FAILED|What went wrong|Could not|warning: \[|wrong:" "$LOG" 2> /dev/null | head -n 60 > "$OUT/build-last.txt"
+  echo "---- end of the log ----" >> "$OUT/build-last.txt"
+  tail -n 120 "$LOG" >> "$OUT/build-last.txt" 2> /dev/null
+  chmod 644 "$OUT/build-status.json" "$OUT/build-last.txt" 2> /dev/null
   [ "$1" = ok ] && exit 0 || exit 1
 }
 get() {      # get <url> <file>

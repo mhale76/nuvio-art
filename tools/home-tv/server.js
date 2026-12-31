@@ -81,7 +81,7 @@ const os = require('os');
 const crypto = require('crypto');
 const { spawn, spawnSync } = require('child_process');
 
-const VERSION = '0.40.1';
+const VERSION = '0.41.0';
 const DISPATCHARR = (process.env.DISPATCHARR_URL || 'http://192.168.1.29:9191').replace(/\/$/, '');
 const PORT = parseInt(process.env.PORT || '8412', 10);
 const REFRESH_MS = parseInt(process.env.REFRESH_MINUTES || '30', 10) * 60000;
@@ -3065,7 +3065,13 @@ async function handle(req, res) {
     const dir = process.env.APP_DIR || '/data/app';
     let info = null, size = 0;
     try { size = fs.statSync(path.join(dir, 'home-tv.apk')).size; info = JSON.parse(fs.readFileSync(path.join(dir, 'version.json'), 'utf8')); } catch (e) { /* no build yet, or no note beside it */ }
-    if (p === '/api/app') return json(res, 200, { ready: size > 0, version: (info && info.version) || '', at: (info && info.at) || '', size });
+    if (p === '/api/app') {
+      // how the last build went, and the end of its log, left here by the builder
+      let last = null, tail = '';
+      try { last = JSON.parse(fs.readFileSync(path.join(dir, 'build-status.json'), 'utf8')); } catch (e) { /* none yet */ }
+      if (url.searchParams.get('log') === '1') { try { tail = fs.readFileSync(path.join(dir, 'build-last.txt'), 'utf8').slice(-16000); } catch (e) { /* none yet */ } }
+      return json(res, 200, { ready: size > 0, version: (info && info.version) || '', at: (info && info.at) || '', size, last, log: tail || undefined });
+    }
     if (!size) { res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' }); return res.end('The Home TV app has not been built yet.\n'); }
     res.writeHead(200, { 'Content-Type': 'application/vnd.android.package-archive', 'Content-Length': size, 'Content-Disposition': 'attachment; filename="home-tv.apk"', 'Cache-Control': 'no-store' });
     if (req.method === 'HEAD') return res.end();

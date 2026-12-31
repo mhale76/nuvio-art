@@ -807,12 +807,28 @@ window.htvPic = function (u, logoId, esc) {
   const W = { group: '', open: false, hide: 0, bannerT: 0, touch: null, mode: 'off', pauseT: 0, lastId: '', from: '', cur: null, byRotate: false,
     prev: store.get('prev', ''), opts: false, locked: false, sleepAt: 0, sleepMin: 0, sleepT: 0, lockT: 0, holdT: 0, stripAt: 0, stripId: '' };
   const PAUSE_LIMIT_MS = 120000;   // a paused stream still holds a connection, so let it go
+  // ----- the TV app's own player (app 0.1.6 on). The picture is decoded by the app and shown behind the page, which goes
+  // see-through where the video was; the controls, the channel list and the messages stay the page's own. Where the app
+  // has no player, or it is switched off in Settings, or it fails before a picture, the page's player is used as before.
+  const NP = { app: () => { try { return TVW && !!(window.HomeTVApp && typeof window.HomeTVApp.playerLoad === 'function'); } catch (e) { return false; } },
+    on: () => NP.app() && store.get('tvplayer', 'app') !== 'page',
+    call: (name, a, b) => { try { const f = window.HomeTVApp[name]; if (typeof f !== 'function') return false; if (b !== undefined) window.HomeTVApp[name](a, b); else if (a !== undefined) window.HomeTVApp[name](a); else window.HomeTVApp[name](); return true; } catch (e) { return false; } },
+    note: (o) => { try { fetch('/api/app/log', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(Object.assign({ kind: 'player' }, o)) }).catch(() => {}); } catch (e) { /* best effort */ } } };
+  window.hometvPlayer = (ev) => {
+    const p = S.play;
+    if (!p || !p.native || !ev) return;
+    if (ev.state === 'playing') { if (!p.shown) { p.shown = true; if (p.onShown) p.onShown(); } }
+    else if (ev.state === 'format') { if (!p.noted) { p.noted = true; NP.note({ what: 'format', ch: p.id, video: ev.video || '', size: ev.size || '', fps: ev.fps || 0, hdr: ev.hdr || '', audio: ev.audio || '', decoder: ev.decoder || '' }); } }
+    else if (ev.state === 'error') { NP.note({ what: 'error', ch: p.id, code: ev.code || '', shown: !!p.shown }); if (p.shown) { if (p.stopped) p.stopped(); } else if (p.onFail) p.onFail(ev.code || ''); }
+    else if (ev.state === 'ended') { if (p.stopped) p.stopped(); }
+  };
   function endSession() {
     const p = S.play; S.play = null;
     clearTimeout(W.pauseT);
     if (!p) return;
     clearInterval(p.timer); clearTimeout(p.retryT);
     if (p.hls) { try { p.hls.destroy(); } catch (e) { /* gone */ } }
+    if (p.native) { NP.call('playerStop'); document.documentElement.classList.remove('nplay'); }
     if (p.session) navigator.sendBeacon('/api/stop?s=' + p.session + '&c=' + cid);
   }
   function stopPlay() { endSession(); clearTimeout(W.hide); clearTimeout(W.bannerT); clearTimeout(W.zapT); W.zapping = false; setMode('off'); }
@@ -847,7 +863,7 @@ window.htvPic = function (u, logoId, esc) {
     halt('Stopped after a long pause', 'This frees the connection for the TVs.');
   }
   // ---------- player extras: picture size, sleep timer, screen lock, last channel ----------
-  function applyFit() { const v = document.getElementById('v'); if (v) v.style.objectFit = store.get('fit', 'contain'); }
+  function applyFit() { const v = document.getElementById('v'); if (v) v.style.objectFit = store.get('fit', 'contain'); if (S.play && S.play.native) NP.call('playerFit', store.get('fit', 'contain')); }
   function renderOpts() {
     const box = document.getElementById('opts'); if (!box) return;
     const fit = store.get('fit', 'contain');
@@ -921,7 +937,7 @@ window.htvPic = function (u, logoId, esc) {
     const p = S.play, v = document.getElementById('v');
     if (!p || !p.session || !v) return;
     const unseen = document.hidden && !document.pictureInPictureElement;
-    const st = v.paused ? (unseen ? 'away' : 'paused') : 'ok';
+    const st = p.native ? 'ok' : v.paused ? (unseen ? 'away' : 'paused') : 'ok';
     if (st === p.st) return;
     p.st = st;
     navigator.sendBeacon('/api/state?s=' + p.session + '&c=' + cid + '&st=' + st);
@@ -1144,15 +1160,31 @@ window.htvPic = function (u, logoId, esc) {
     const start = () => { if (S.play !== play) return; v.play().then(() => { over.hidden = true; banner(c); }).catch(() => {
       over.hidden = false; over.innerHTML = '<button class="btn" data-tap>Tap to play</button>'; report();
     }); };
-    if (window.Hls && window.Hls.isSupported()) {
-      play.hls = new window.Hls({ liveSyncDurationCount: 3, lowLatencyMode: false });
-      play.hls.on(window.Hls.Events.ERROR, (ev, d) => { if (d.fatal) stopped(); });
-      play.hls.loadSource(j.url); play.hls.attachMedia(v);
-      play.hls.on(window.Hls.Events.MANIFEST_PARSED, start);
-    } else if (v.canPlayType('application/vnd.apple.mpegurl')) {
-      v.src = j.url; v.addEventListener('loadedmetadata', start, { once: true });
-      v.addEventListener('error', () => stopped(), { once: true });
-    } else fail('This browser cannot play the stream', 'Try Chrome, Edge or Safari.');
+    const inPage = () => {
+      if (window.Hls && window.Hls.isSupported()) {
+        play.hls = new window.Hls({ liveSyncDurationCount: 3, lowLatencyMode: false });
+        play.hls.on(window.Hls.Events.ERROR, (ev, d) => { if (d.fatal) stopped(); });
+        play.hls.loadSource(j.url); play.hls.attachMedia(v);
+        play.hls.on(window.Hls.Events.MANIFEST_PARSED, start);
+      } else if (v.canPlayType('application/vnd.apple.mpegurl')) {
+        v.src = j.url; v.addEventListener('loadedmetadata', start, { once: true });
+        v.addEventListener('error', () => stopped(), { once: true });
+      } else fail('This browser cannot play the stream', 'Try Chrome, Edge or Safari.');
+    };
+    if (NP.on() && W.mode === 'full') {
+      // the TV app plays it; the page shows through to the picture behind it
+      play.native = true;
+      play.onShown = () => { if (S.play !== play) return; clearTimeout(play.nt); over.hidden = true; banner(c); };
+      const back = (why) => {   // no picture from the app's player: the page's own player takes the same stream
+        if (S.play !== play || !play.native) return;
+        clearTimeout(play.nt); play.native = false; NP.call('playerStop'); document.documentElement.classList.remove('nplay');
+        NP.note({ what: 'fell back', ch: id, why }); inPage();
+      };
+      play.onFail = back;
+      play.nt = setTimeout(() => { if (S.play === play && play.native && !play.shown) back('no picture in 20 s'); }, 20000);
+      document.documentElement.classList.add('nplay');
+      if (!NP.call('playerLoad', location.origin + j.url, store.get('fit', 'contain'))) back('the app refused');
+    } else inPage();
   }
   async function info(c) {
     const box = document.getElementById('info');
@@ -1424,6 +1456,9 @@ window.htvPic = function (u, logoId, esc) {
         '<div class="mu" style="font-size:13px;margin:16px 0 8px">On select</div><div class="seg" role="group" aria-label="On select">' +
         [['details', 'Open details'], ['play', 'Play']].map((t) => '<button data-tvsel="' + t[0] + '" aria-pressed="' + (store.get('tvsel', 'details') === t[0]) + '" class="' + (store.get('tvsel', 'details') === t[0] ? 'on' : '') + '">' + t[1] + '</button>').join('') + '</div>' +
         '<div class="mu" style="font-size:12px;margin-top:8px">What OK does on a card on the home page. Open details shows the title\'s page with every way to watch. Play starts it: Nuvio for a film or a series, the channel for live TV.</div>' +
+        (NP.app() ? '<div class="mu" style="font-size:13px;margin:16px 0 8px">Player for live TV</div><div class="seg" role="group" aria-label="Player for live TV">' +
+          [['app', 'This app\'s player'], ['page', 'The page\'s player']].map((t) => '<button data-tvplayer="' + t[0] + '" aria-pressed="' + (store.get('tvplayer', 'app') === t[0]) + '" class="' + (store.get('tvplayer', 'app') === t[0] ? 'on' : '') + '">' + t[1] + '</button>').join('') + '</div>' +
+          '<div class="mu" style="font-size:12px;margin-top:8px">This app\'s player uses the TV\'s own video decoder, for a better picture. If a channel will not start with it, the page\'s player takes over by itself.</div>' : '') +
         '<div class="mu" style="font-size:13px;margin:16px 0 8px">Big screen version</div><div class="seg" role="group" aria-label="Big screen version">' +
         '<button aria-pressed="true" class="on">New</button><button data-tvold="1" aria-pressed="false">Old TV page</button></div>' +
         '<div class="mu" style="font-size:12px;margin-top:8px">New is these pages, the same as on a phone or a PC, driven by the remote. Old TV page is the separate one from before, kept until this one does everything it did.</div>' + '</div>';
@@ -1518,7 +1553,7 @@ window.htvPic = function (u, logoId, esc) {
   }
   // Everything on the pages that a press lands on, by its marker. The TV layer uses the same list to know what the
   // remote's focus may rest on.
-  const CLICK = '[data-back],[data-leave],[data-prev],[data-more],[data-fit],[data-sleep],[data-lock],[data-dfav],[data-season],[data-ep],[data-list],[data-listclose],[data-tune],[data-lg],[data-group],[data-sub],[data-empties],[data-he],[data-shift],[data-ch],[data-close],[data-retry],[data-stopwait],[data-tap],[data-fav],[data-pip],[data-upd],[data-adcopy],[data-pers],[data-fyrow],[data-hol],[data-full],[data-hs],[data-tvm],[data-day],[data-th],[data-accent],[data-ask],[data-verdict],[data-askclose],[data-paste],[data-savelink],[data-tvsize],[data-tvsel],[data-tvold]';
+  const CLICK = '[data-back],[data-leave],[data-prev],[data-more],[data-fit],[data-sleep],[data-lock],[data-dfav],[data-season],[data-ep],[data-list],[data-listclose],[data-tune],[data-lg],[data-group],[data-sub],[data-empties],[data-he],[data-shift],[data-ch],[data-close],[data-retry],[data-stopwait],[data-tap],[data-fav],[data-pip],[data-upd],[data-adcopy],[data-pers],[data-fyrow],[data-hol],[data-full],[data-hs],[data-tvm],[data-day],[data-th],[data-accent],[data-ask],[data-verdict],[data-askclose],[data-paste],[data-savelink],[data-tvsize],[data-tvsel],[data-tvplayer],[data-tvold]';
   document.getElementById('content').addEventListener('click', (ev) => {
     if (W.mode === 'mini' && ev.target.closest('#player')) {
       if (ev.target.closest('[data-ministop]')) stopPlay();
@@ -1577,6 +1612,7 @@ window.htvPic = function (u, logoId, esc) {
     else if ('tvm' in d) { store.set('tvmode', d.tvm); if (wantsTv()) location.href = '/tv'; else settings(); }
     else if ('tvsize' in d) { store.set('tvwsize', d.tvsize); if (window.htvFit) window.htvFit(); settings(); }
     else if ('tvsel' in d) { store.set('tvsel', d.tvsel); settings(); }
+    else if ('tvplayer' in d) { store.set('tvplayer', d.tvplayer); settings(); }
     else if ('tvold' in d) { store.set('tvui', 'classic'); location.href = '/tv'; }
     else if ('th' in d) { store.set('theme', d.th); applyLook(); settings(); }
     else if ('accent' in d) { store.set('accent', d.accent); applyLook(); settings(); }

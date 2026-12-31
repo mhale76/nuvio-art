@@ -9,6 +9,7 @@ import android.content.pm.ActivityInfo;
 import android.content.pm.PackageInfo;
 import android.content.pm.PackageManager;
 import android.content.pm.ResolveInfo;
+import android.graphics.Color;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
@@ -109,6 +110,7 @@ public class MainActivity extends Activity {
     private SharedPreferences prefs;
     private FrameLayout root;
     private WebView web;
+    private LivePlayer live;          // the app's own player for live TV, drawn behind the page
     private View fullView;
     private WebChromeClient.CustomViewCallback fullCallback;
     private boolean offline;
@@ -125,7 +127,7 @@ public class MainActivity extends Activity {
         @Override public void run() {
             if (web != null && !offline) {
                 web.evaluateJavascript(JS_PLAYING, r -> {
-                    if ("1".equals(r)) getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+                    if ("1".equals(r) || (live != null && live.active())) getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
                     else getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
                 });
             }
@@ -147,6 +149,11 @@ public class MainActivity extends Activity {
         web.setFocusableInTouchMode(true);
         root.addView(web, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         setContentView(root);
+
+        // The app's own player. Its picture sits behind the page; what it has to say goes to the page's window.hometvPlayer.
+        live = new LivePlayer(this, root, ev -> {
+            if (web != null) web.evaluateJavascript("window.hometvPlayer&&window.hometvPlayer(" + ev.toString() + ")", null);
+        });
 
         WebSettings s = web.getSettings();
         s.setJavaScriptEnabled(true);
@@ -293,13 +300,6 @@ public class MainActivity extends Activity {
                 for (String act : deepLinkScreens(pm, pkg)) {
                     if (start(new Intent(Intent.ACTION_VIEW, uri).setClassName(pkg, act).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TASK))) return "link, sent to " + act;
                     tried.put(act + " would not start");
-                }
-                // A Fire TV has Amazon's own link handler, which says it opens the broadcasters' links (iPlayer, Channel 4, 5,
-                // Prime Video) where their apps do not. Offer it the link before settling for the app's front page.
-                String amazon = "com.amazon.tv.intentsupport";
-                if (handlers(pm, uri).contains(amazon)) {
-                    if (start(new Intent(Intent.ACTION_VIEW, uri).setPackage(amazon))) return "link, given to " + amazon + " (the service's app is " + pkg + ")";
-                    tried.put(amazon + " would not start");
                 }
                 Intent launch = pm.getLeanbackLaunchIntentForPackage(pkg);
                 if (launch == null) launch = pm.getLaunchIntentForPackage(pkg);
@@ -546,6 +546,7 @@ public class MainActivity extends Activity {
     @Override
     protected void onStop() {
         if (!offline) web.evaluateJavascript(JS_STOP, null);
+        playerStop();
         getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         super.onStop();
     }
@@ -553,13 +554,48 @@ public class MainActivity extends Activity {
     @Override
     protected void onDestroy() {
         ui.removeCallbacksAndMessages(null);
+        if (live != null) live.release();
         root.removeAllViews();
         web.destroy();
         super.onDestroy();
     }
 
-    /** What the built-in "can't be reached" page may ask of the app. */
+    // ----- the app's own player, asked for by the page (HomeTVApp.playerLoad and the rest)
+    private void playerLoad(String url, String fit) {
+        if (live == null || !isHomeTv(url)) {      // only Home TV's own streams
+            if (web != null) web.evaluateJavascript("window.hometvPlayer&&window.hometvPlayer({state:'error',code:'not a Home TV stream'})", null);
+            return;
+        }
+        web.setBackgroundColor(Color.TRANSPARENT);  // the page goes see-through where the picture is
+        getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        live.load(url, fit);
+    }
+
+    private void playerStop() {
+        if (live == null || !live.active()) return;
+        live.stop();
+        web.setBackgroundColor(BG);
+    }
+
+    /** What Home TV's pages, and the built-in "can't be reached" page, may ask of the app. */
     private class Bridge {
+        /** Play one of Home TV's streams with the app's own player, behind the page. */
+        @JavascriptInterface public void playerLoad(final String url, final String fit) {
+            ui.post(() -> MainActivity.this.playerLoad(url, fit));
+        }
+
+        @JavascriptInterface public void playerStop() {
+            ui.post(MainActivity.this::playerStop);
+        }
+
+        @JavascriptInterface public void playerPause(final boolean on) {
+            ui.post(() -> { if (live != null) live.pause(on); });
+        }
+
+        @JavascriptInterface public void playerFit(final String how) {
+            ui.post(() -> { if (live != null) live.fit(how); });
+        }
+
         @JavascriptInterface public void retry() {
             ui.post(MainActivity.this::load);
         }
