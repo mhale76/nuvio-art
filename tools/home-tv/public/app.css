@@ -758,12 +758,24 @@ html.tvw.tvdetail .fyhero .nhspottext > .nht { order: 1; }
 html.tvw.tvdetail .fyhero .nhspottext > .nhbtns { order: 2; margin: 6px 0 8px; }
 html.tvw.tvdetail .fyhero .nhspottext > .nhextra { order: 3; }
 html.tvw.tvdetail .fyhero .nhspottext > .nhmeta { order: 4; }
-html.tvw.tvdetail .fyhero .nhspottext > p { order: 5; -webkit-line-clamp: 6; }
+html.tvw.tvdetail .fyhero .nhspottext > p { order: 5; display: block; -webkit-line-clamp: unset; overflow: visible; }   /* the whole description, as in Nuvio: nothing to open */
 html.tvw.tvdetail .fyhero .nhspottext > .dnow { order: 6; }
 html.tvw .nhextra { font-size: 14px; line-height: 20px; color: var(--tx); }
 html.tvw.tvdetail .fyp { padding-bottom: calc(var(--tvh, 630px) * 0.3); }
 html.tvw.tvdetail .dseasons { margin-top: 4px; }
 html.tvw.tvdetail .dh { margin-top: 26px; }
+/* Cast, bigger, as in Nuvio. */
+html.tvw.tvdetail .cast { gap: 22px; }
+html.tvw.tvdetail .cm { flex: 0 0 112px; gap: 6px; }
+html.tvw.tvdetail .cm img, html.tvw.tvdetail .cm .ini { width: 104px; height: 104px; border-radius: 52px; font-size: 28px; }
+html.tvw.tvdetail .cm b { font-size: 14px; line-height: 18px; }
+html.tvw.tvdetail .cm span:last-child { font-size: 12px; line-height: 16px; }
+html.tvw.tvdetail .morelike .nhcard { width: 270px; }
+/* A trailer, playing over the page. */
+#tvtrailer { position: absolute; inset: 0; z-index: 60; background: #000; }
+#tvtrailer iframe { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; pointer-events: none; }
+#tvtrailer .tvtrhint { position: absolute; left: 50%; bottom: 22px; transform: translateX(-50%); padding: 8px 16px; border-radius: 999px; background: rgba(12, 15, 20, 0.72); color: #F2F4F7; font-size: 13px; transition: opacity 600ms; }
+#tvtrailer.quiet .tvtrhint { opacity: 0; }
 /* Episodes, as in Nuvio: a line of picture cards that slides, one per episode. */
 html.tvw .epcards { margin-top: 12px; padding-top: 10px; padding-bottom: 10px; }
 html.tvw .epcard { position: relative; flex: 0 0 auto; width: 300px; height: 176px; border-radius: 14px; overflow: hidden; display: block; background: var(--card); color: #F2F4F7; text-decoration: none; outline: 1px solid color-mix(in srgb, #F2F4F7 22%, transparent); outline-offset: -1px; }

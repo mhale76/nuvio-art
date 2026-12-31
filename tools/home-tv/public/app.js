@@ -395,7 +395,9 @@ window.htvPic = function (u, logoId, esc) {
         ((d.cast || []).length ? '<h2 class="dh">Cast</h2><div class="cast">' + d.cast.map((x) => {
           const ini = x.n.split(/\s+/).map((w) => w[0]).slice(0, 2).join('').toUpperCase();
           return castCard(x, (x.p ? '<img src="' + esc(d.img + 'w185' + x.p) + '" alt="" loading="lazy">' : '<span class="ini" aria-hidden="true">' + esc(ini) + '</span>') + '<b>' + esc(x.n) + '</b><span>' + esc(x.r) + '</span>');
-        }).join('') + '</div>' : '') + '</div>';
+        }).join('') + '</div>' : '') +
+        ((d.more || []).length ? '<h2 class="dh">More like this</h2><div class="nhtrack morelike">' + d.more.map((x, i) =>
+          ncard({ href: '#/title/' + x.kind + '/' + x.tmdb, img: x.backdrop ? d.img + 'w780' + x.backdrop : d.img + 'w342' + x.poster, title: x.title, sub: x.year ? String(x.year) : '' }, i)).join('') + '</div>' : '') + '</div>';
       chipsShow();
       if (!keepScroll) view.scrollTop = 0;
       keepScroll = false;
@@ -1790,6 +1792,7 @@ window.htvPic = function (u, logoId, esc) {
 
     // ----- Back. True when it did something; false at the top of Home, where the TV app then offers to leave.
     function goBack() {
+      if (tr.box) { closeTrailer(); return true; }
       if (T.edit) { edit(T.edit, false); return true; }
       if (W.mode === 'full') {
         if (W.open) { setList(false); return true; }
@@ -1820,8 +1823,38 @@ window.htvPic = function (u, logoId, esc) {
       const a = document.createElement('a'); a.href = b.href; if (b.ext && !/^nuvio:/.test(b.href)) { a.target = '_blank'; a.rel = 'noopener'; }
       a.style.display = 'none'; document.body.appendChild(a); a.click(); a.remove();
     }
+    // ----- a trailer plays here, over the page, and not in the YouTube app. OK pauses, Left and Right skip ten seconds,
+    // Back closes it; it closes itself at the end.
+    const tr = { box: null, playing: true, t: 0, from: null };
+    const trailerKey = (href) => { const m = /[?&]v=([\w-]{6,20})/.exec(href || '') || /youtu\.be\/([\w-]{6,20})/.exec(href || ''); return m ? m[1] : ''; };
+    function trCmd(func, args) { const f = tr.box && tr.box.querySelector('iframe'); if (f) try { f.contentWindow.postMessage(JSON.stringify({ event: 'command', func, args: args || [] }), '*'); } catch (e) { /* frame not ready */ } }
+    function closeTrailer() {
+      if (!tr.box) return false;
+      tr.box.remove(); tr.box = null;
+      if (tr.from && document.contains(tr.from)) focus(tr.from, true);
+      return true;
+    }
+    function openTrailer(key) {
+      closeTrailer();
+      tr.from = document.activeElement; tr.playing = true; tr.t = 0;
+      const b = document.createElement('div'); b.id = 'tvtrailer';
+      b.innerHTML = '<iframe title="Trailer" allow="autoplay; encrypted-media; fullscreen" referrerpolicy="strict-origin-when-cross-origin" src="https://www.youtube-nocookie.com/embed/' + key +
+        '?autoplay=1&playsinline=1&rel=0&modestbranding=1&iv_load_policy=3&enablejsapi=1&origin=' + encodeURIComponent(location.origin) + '"></iframe><div class="tvtrhint">OK pauses \u00b7 Left and Right skip \u00b7 Back closes</div>';
+      document.querySelector('.app').appendChild(b); tr.box = b;
+      const f = b.querySelector('iframe');
+      f.addEventListener('load', () => { try { f.contentWindow.postMessage(JSON.stringify({ event: 'listening', id: 1, channel: 'widget' }), '*'); } catch (e) { /* not ready */ } });
+      if (tr.from && tr.from.blur) tr.from.blur();
+      setTimeout(() => { if (tr.box === b) b.classList.add('quiet'); }, 5000);
+    }
+    window.addEventListener('message', (ev) => {
+      if (!tr.box || !/youtube/.test(ev.origin || '')) return;
+      let d = null; try { d = typeof ev.data === 'string' ? JSON.parse(ev.data) : ev.data; } catch (e) { return; }
+      const i = d && d.info; if (!i) return;
+      if (typeof i.currentTime === 'number') tr.t = i.currentTime;
+      if (typeof i.playerState === 'number') { tr.playing = i.playerState === 1 || i.playerState === 3; if (i.playerState === 0) closeTrailer(); }
+    });
     window.hometvBack = goBack;
-    window.hometvStop = () => { if (!S.play) return false; stopPlay(); if (S.page === 'watch') { if (history.length > 1) history.back(); else location.replace('#/home'); } return true; };
+    window.hometvStop = () => { closeTrailer(); if (!S.play) return false; stopPlay(); if (S.page === 'watch') { if (history.length > 1) history.back(); else location.replace('#/home'); } return true; };
 
     // ----- keys
     const BACK = ['Escape', 'GoBack', 'BrowserBack'];
@@ -1830,6 +1863,14 @@ window.htvPic = function (u, logoId, esc) {
       T.soft = null;                                         // the remote has been touched: where the focus is now is where it is meant to be
       const k = ev.key, el = document.activeElement;
       if (ev.ctrlKey || ev.metaKey || ev.altKey) return;
+      if (tr.box) {                                           // a trailer is playing over the page: the keys are its own
+        ev.preventDefault(); ev.stopImmediatePropagation();
+        if (BACK.includes(k)) closeTrailer();
+        else if (k === 'Enter' || k === ' ' || /^MediaPlay|^MediaPause/.test(k)) { trCmd(tr.playing ? 'pauseVideo' : 'playVideo'); tr.playing = !tr.playing; }
+        else if (k === 'ArrowRight') trCmd('seekTo', [tr.t + 10, true]);
+        else if (k === 'ArrowLeft') trCmd('seekTo', [Math.max(0, tr.t - 10), true]);
+        return;
+      }
       // typing in a box
       if (isBox(el)) {
         const typing = T.edit === el;
@@ -1864,6 +1905,7 @@ window.htvPic = function (u, logoId, esc) {
       if (k === 'Enter' || k === ' ') {
         if (!el || el === document.body) { ev.preventDefault(); land(); return; }
         if (view.contains(el) && !el.closest('#sheet')) { T.last = el; T.lastSig = sig(el); T.mem.set(location.hash, T.lastSig); }   // the thing that was pressed is where to come back to
+        if (el.matches('a.fytr') && trailerKey(el.getAttribute('href'))) { ev.preventDefault(); openTrailer(trailerKey(el.getAttribute('href'))); return; }   // the trailer plays here
         // On For you, OK on a card opens its page (Settings, On select: or plays it). The hero only shows.
         if (el.dataset.fy && onForYou()) { ev.preventDefault(); openCard(el); return; }
         if (!el.matches(NATIVE) || (k === ' ' && el.matches('a[href]'))) { ev.preventDefault(); el.click(); }   // not a link or a button, so OK does not press it by itself
@@ -1889,6 +1931,7 @@ window.htvPic = function (u, logoId, esc) {
     let due = 0;
     const settle = () => {
       due = 0;
+      if (tr.box) return;                                    // a trailer is up: the page under it is left alone
       root.classList.toggle('tvfy', onForYou());
       backdrop();
       tag(document.querySelector('.app'));

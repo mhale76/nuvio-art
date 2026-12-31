@@ -171,6 +171,16 @@ public class MainActivity extends Activity {
                 return true;
             }
 
+            // The same, where Android says which frame is asking: a frame inside the page (a trailer playing over it)
+            // loads where it is and is never handed to another app.
+            @Override public boolean shouldOverrideUrlLoading(WebView view, android.webkit.WebResourceRequest request) {
+                if (!request.isForMainFrame()) return false;
+                String url = String.valueOf(request.getUrl());
+                if (isHomeTv(url)) return false;
+                handOff(url);
+                return true;
+            }
+
             @Override public void onPageFinished(WebView view, String url) {
                 if (!reported && !offline && url != null && isHomeTv(url)) { reported = true; reportStart(); }
             }

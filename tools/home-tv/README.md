@@ -845,6 +845,22 @@ shown, the episode he is on, the setting chosen), not whichever is nearest.
 Still to do on this pattern: the programme page's body (still the phone's list of
 sections); title logos; a long-press menu; trailers in the hero.
 
+### 0.39.0: the whole description, trailers in the page, More like this, bigger cast (31 Dec)
+
+Mark, 12:17: how is the text on a details page opened to read it all (Nuvio just shows it);
+Nuvio plays the trailer without leaving for YouTube, has bigger cast pictures and a "More
+like this" line.
+
+- **Description.** On a TV the first screen shows the whole description, as Nuvio does.
+  Nothing to open.
+- **Trailer.** On a TV, OK on the trailer button plays it over the page in a YouTube frame
+  (`youtube-nocookie.com/embed`), not in the YouTube app. OK pauses, Left and Right skip
+  ten seconds, Back closes, and it closes itself at the end. The TV app from 0.1.5 lets a
+  frame inside the page load where it is.
+- **More like this.** `/api/title` gains `more`: TMDB's recommendations, twelve at most,
+  kept a week. A line of cards at the foot of a title's page, on every device.
+- **Cast.** Pictures 104 across on a TV (56 before).
+
 Not built yet: sound track choice, subtitles, reminders.
 
 ## Files

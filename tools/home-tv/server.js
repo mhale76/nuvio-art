@@ -78,7 +78,7 @@ const os = require('os');
 const crypto = require('crypto');
 const { spawn, spawnSync } = require('child_process');
 
-const VERSION = '0.38.1';
+const VERSION = '0.39.0';
 const DISPATCHARR = (process.env.DISPATCHARR_URL || 'http://192.168.1.29:9191').replace(/\/$/, '');
 const PORT = parseInt(process.env.PORT || '8412', 10);
 const REFRESH_MS = parseInt(process.env.REFRESH_MINUTES || '30', 10) * 60000;
@@ -1887,6 +1887,16 @@ function foldTiers(list) {
   const base = (n) => String(n).replace(/\s+premium$/i, ''), have = new Set(list.map((x) => String(x.name).toLowerCase()));
   return list.filter((x) => base(x.name) === x.name || !have.has(base(x.name).toLowerCase()));
 }
+// "More like this" for a title's page: TMDB's own recommendations, a dozen at most, kept a week.
+async function moreLike(mt, id) {
+  const list = await cached('more|' + mt + '|' + id, async () => {
+    const d = await tmdbGet('/' + mt + '/' + id + '/recommendations?language=en-GB&page=1');
+    if (d === undefined) return undefined;
+    return ((d && Array.isArray(d.results) && d.results) || []).filter((x) => x && x.id && (x.backdrop_path || x.poster_path) && (x.title || x.name)).slice(0, 12)
+      .map((x) => ({ kind: mt, tmdb: x.id, title: x.title || x.name, year: Number(yearOf(x.release_date || x.first_air_date)) || 0, backdrop: x.backdrop_path || '', poster: x.poster_path || '' }));
+  }, 7 * 86400000);
+  return list || [];
+}
 async function titleById(kind, tmdb, imdb, now) {
   const mt = kind === 'tv' ? 'tv' : 'movie';
   const id = Number(tmdb) || (await tmdbIdFor(mt, { imdb: /^tt\d+$/.test(imdb || '') ? imdb : '', tmdb: 0 }));
@@ -1907,7 +1917,7 @@ async function titleById(kind, tmdb, imdb, now) {
     nuvio: nuvioLink(mt, m), trailer, mine: await mineFor(mt, t, now), cast: (t.cast || []).slice(0, 10), seasonList: t.seasons || [],
     watch: t.watch ? { link: t.watch.link || '', list: foldTiers(t.watch.list || []).map((x) => ({ name: x.name, kind: x.kind, logo: x.logo || '',
       go: '/go?kind=' + mt + '&tmdb=' + t.id + '&svc=' + encodeURIComponent(x.name) })) } : null,
-    tv: await onTvFor(m, mt, now), seen: null };
+    tv: await onTvFor(m, mt, now), seen: null, more: await moreLike(mt, t.id) };
   if (mt === 'movie' && film) out.seen = { at: film.at };
   if (mt === 'tv' && show) out.seen = { at: show.last, episodes: Object.keys(show.eps || {}).length };
   return out;
