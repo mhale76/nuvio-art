@@ -861,6 +861,29 @@ like this" line.
   kept a week. A line of cards at the foot of a title's page, on every device.
 - **Cast.** Pictures 104 across on a TV (56 before).
 
+### 0.40.0: ratings from the rating sites; watchlist and watched buttons (31 Dec)
+
+Mark, 12:17 and 12:50: Nuvio shows more ratings, and can add to the watchlist and mark as
+watched. He agreed that Home TV may change those two things on his MDBList account, which
+until now it only read. The episode screen (Nuvio's long press) is not being built: Nuvio
+cannot be opened on an episode, so it would add a step and nothing else.
+
+- **Ratings.** `/api/title` gains `ratings`: IMDb (out of 10), Rotten Tomatoes critics and
+  audience, Metacritic, Letterboxd (out of 5) and Trakt, read from MDBList
+  (`/tmdb/movie|show/<id>`), one read a title, kept three days. A title's page shows them as a
+  line under the facts, which no longer say "Rated". On a TV they stay on one line.
+- **Watchlist.** A round button on a title's page (top right on a phone or PC, on the
+  buttons' line on a TV): add to the watchlist, or take off. Films and series.
+- **Watched.** A second round button, films only: mark as watched. Taking the mark off
+  removes the film from the history on MDBList, so it asks for a second press. A series is
+  watched episode by episode, which stays in Nuvio.
+- **How it changes the account.** `POST /api/me/mark` (`{what, on, kind, tmdb}`), taken only
+  from Home TV's own pages (header `X-Home-TV: mark`). It sends one request to MDBList
+  (`/watchlist/items/add|remove`, `/sync/watched`, `/sync/watched/remove`, the same shapes
+  Nuvio's own app sends), updates what the app holds at once, and reads the account again
+  twenty seconds later. Nothing else on the account is ever changed, and nothing is changed
+  without a button press. `MDBLIST_READONLY=1` hides the buttons and refuses the route.
+
 Not built yet: sound track choice, subtitles, reminders.
 
 ## Files
@@ -884,6 +907,8 @@ Not built yet: sound track choice, subtitles, reminders.
 | `TMDB_KEY` | empty. A TMDB v3 key or v4 token, typed into the app's settings, never into code |
 | `STREAM_KEY` | empty. A Streaming Availability API key, typed into the app's settings, never into code |
 | `STREAM_DAILY` | `90` (most requests a day to that API) |
+| `MDBLIST_READONLY` | empty. `1`: never change anything on the MDBList account |
+| `MDBLIST_RATINGS_DAILY` | `600` (most rating reads a day from MDBList; each title is kept three days) |
 | `LINKS_FILE` | `/data/links.json` (our own store of links) |
 
 ## Checks

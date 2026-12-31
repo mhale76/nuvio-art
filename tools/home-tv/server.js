@@ -38,8 +38,10 @@
      ADDON_NOW_SKIP    groups left out of the add-on's "On TV now" row, default Timeshift
      FY_SERVICES       optional. Which "New on" rows the For you page has, and their order: ids from
                        netflix,bbc,itv,c4,c5,u,sky,prime,hbo,disney,apple,paramount,discovery. Default: all but discovery
-     MDBLIST_KEY       optional. An MDBList API key. Read only: watched history, part-watched titles,
-                       watchlist and list names, for the "For you" page. Empty: off
+     MDBLIST_KEY       optional. An MDBList API key. Read: watched history, part-watched titles, watchlist,
+                       list names and a title's ratings. Changed only by a button on a title's page: the
+                       watchlist (add, take off) and a film's watched mark. Empty: off
+     MDBLIST_READONLY  optional. 1: never change anything on the MDBList account (the buttons are not shown)
      ME_FILE           where that is kept, default /data/me.json
      TMDB_KEY          optional. A TMDB API key (v3) or read access token (v4).
      STREAM_KEY        optional. A key for the Streaming Availability API (Movie of the Night).
@@ -64,6 +66,7 @@
      /go                     sends the browser on to a service's page for a title (kind, tmdb, svc), by the best link kept or found
      /api/title              one film or series by TMDB or IMDb id, for the For you hero: details, trailer, where else it is
      /api/me                 whether MDBList is connected, and how much it holds (counts only)
+     /api/me/mark   (POST)   put a title on the watchlist or take it off; mark a film watched or not. Home TV's pages only
      /addon/manifest.json    the add-on for Nuvio (Stremio-style): channels, and rows of what is on TV
      /api/programme?ch=<id>&s=<start>   one programme: guide data, other showings,
                              and TMDB details when a key is set and the title matches
@@ -78,7 +81,7 @@ const os = require('os');
 const crypto = require('crypto');
 const { spawn, spawnSync } = require('child_process');
 
-const VERSION = '0.39.0';
+const VERSION = '0.40.0';
 const DISPATCHARR = (process.env.DISPATCHARR_URL || 'http://192.168.1.29:9191').replace(/\/$/, '');
 const PORT = parseInt(process.env.PORT || '8412', 10);
 const REFRESH_MS = parseInt(process.env.REFRESH_MINUTES || '30', 10) * 60000;
@@ -1576,7 +1579,7 @@ if (tv.on) setInterval(watchLog, 500).unref();
 // ---------- http ----------
 
 // ---------- you: what has been watched, from MDBList ----------
-// Read only. With MDBLIST_KEY set, the app reads the account's watched history, part-watched titles,
+// With MDBLIST_KEY set, the app reads the account's watched history, part-watched titles,
 // watchlist and list names, keeps them in a small file, and builds the "For you" page from them.
 // Nuvio reports viewing to MDBList (and to Trakt) once MDBList is connected in Nuvio's Tracking settings.
 const MDB_KEY = (process.env.MDBLIST_KEY || '').trim();
@@ -1718,7 +1721,7 @@ async function refreshMe() {
     }
     if (!w && !pb && !wl && !ls) throw firstErr || new Error('could not be read');
     me.ok = true; me.error = null; me.at = Date.now(); fy.at = 0;
-    try { fs.writeFileSync(ME_FILE + '.tmp', JSON.stringify({ v: 1, at: me.at, user: me.user, films: me.films, shows: me.shows, playback: me.playback, watchlist: me.watchlist, lists: me.lists })); fs.renameSync(ME_FILE + '.tmp', ME_FILE); } catch (e) { /* kept in memory */ }
+    saveMe();
     log('MDBList:', me.films.length, 'films,', me.shows.length, 'series,', me.playback.length, 'part-watched,', me.watchlist.length, 'on the watchlist');
   } catch (e) {
     me.ok = false; me.error = e.message || 'could not be read';
@@ -1729,6 +1732,89 @@ async function refreshMe() {
 const meCounts = () => ({ films: me.films.length, series: me.shows.length, episodes: me.shows.reduce((n, s) => n + Object.keys(s.eps || {}).length, 0),
   part_watched: me.playback.length, watchlist: me.watchlist.length, lists: me.lists.length });
 const meStatus = () => (!MDB_KEY ? 'key not set' : me.ok ? 'connected' : me.error || (me.at ? 'using the last read' : 'not read yet'));
+// ---------- the two things Home TV may change on the MDBList account ----------
+// Agreed with Mark on 31 Dec: add to or take off the watchlist, and mark a film watched or not watched. Nothing else
+// is ever written, and only when a button is pressed on one of Home TV's own pages. MDBLIST_READONLY=1 turns it off.
+const MDB_WRITE = !!MDB_KEY && !/^(1|true|yes)$/i.test(process.env.MDBLIST_READONLY || '');
+async function mdbPost(pathq, body, query) {
+  const u = new URL(MDB + pathq);
+  for (const [k, v] of Object.entries(query || {})) u.searchParams.set(k, v);
+  u.searchParams.set('apikey', MDB_KEY);
+  const r = await fetch(u, { method: 'POST', headers: { Accept: 'application/json', 'Content-Type': 'application/json', 'User-Agent': UA }, body: JSON.stringify(body), signal: AbortSignal.timeout(15000) });
+  if (r.status === 401 || r.status === 403) throw new Error('key rejected');
+  if (r.status === 429) throw new Error('MDBList asked us to slow down');
+  if (!r.ok) throw new Error('MDBList answered ' + r.status);
+  return r.json().catch(() => ({}));
+}
+// How many of one kind an answer counts under a name: {added: {movies: 1}} or {added: 1}; a list counts by its length.
+function mdbCount(body, name, bucket) {
+  const v = body && body[name];
+  const n = v && typeof v === 'object' && !Array.isArray(v) ? v[bucket] : v;
+  return Array.isArray(n) ? n.length : Number(n) || 0;
+}
+const sameTitle = (x, mt, t) => (x.kind === undefined || x.kind === mt) && ((x.tmdb && x.tmdb === t.id) || (x.imdb && t.imdb && x.imdb === t.imdb));
+function saveMe() {
+  try { fs.writeFileSync(ME_FILE + '.tmp', JSON.stringify({ v: 1, at: me.at, user: me.user, films: me.films, shows: me.shows, playback: me.playback, watchlist: me.watchlist, lists: me.lists })); fs.renameSync(ME_FILE + '.tmp', ME_FILE); } catch (e) { /* kept in memory */ }
+}
+// what: 'watchlist' (a film or a series) or 'watched' (a film only: a series is watched episode by episode, in Nuvio).
+async function markTitle(what, on, mt, t) {
+  if (!MDB_WRITE) throw Object.assign(new Error(MDB_KEY ? 'changes are switched off' : 'MDBList is not connected'), { code: 409 });
+  if (what === 'watched' && mt !== 'movie') throw Object.assign(new Error('a series is marked episode by episode, in Nuvio'), { code: 400 });
+  const ids = {};
+  if (t.imdb) ids.imdb = t.imdb;
+  ids.tmdb = t.id;
+  const bucket = mt === 'movie' ? 'movies' : 'shows';
+  let body, done, missing;
+  if (what === 'watchlist') {
+    body = await mdbPost('/watchlist/items/' + (on ? 'add' : 'remove'), { [bucket]: [{ ids }] });
+    done = on ? mdbCount(body, 'added', bucket) + mdbCount(body, 'existing', bucket) : mdbCount(body, 'removed', bucket) + mdbCount(body, 'deleted', bucket);
+    missing = mdbCount(body, 'not_found', bucket);
+    if (on && missing) throw Object.assign(new Error('MDBList does not know this title'), { code: 502 });
+    me.watchlist = me.watchlist.filter((x) => !sameTitle(x, mt, t));
+    if (on) me.watchlist.unshift({ imdb: t.imdb || '', tmdb: t.id, title: t.title, year: parseInt(t.year, 10) || 0, poster: t.poster ? TMDB_IMG + 'w342' + t.poster : '', backdrop: t.backdrop ? TMDB_IMG + 'w780' + t.backdrop : '',
+      kind: mt, desc: t.overview || '', genres: (t.genres || []).slice(0, 3) });
+  } else {
+    const at = Date.now();
+    body = on ? await mdbPost('/sync/watched', { movies: [{ ids, watched_at: new Date(at).toISOString() }] }, { report_added: 'true' })
+      : await mdbPost('/sync/watched/remove', { movies: [{ ids }] });
+    done = on ? mdbCount(body, 'updated', 'movies') + mdbCount(body, 'added', 'movies') + mdbCount(body, 'existing', 'movies') : mdbCount(body, 'deleted', 'movies') + mdbCount(body, 'removed', 'movies');
+    missing = mdbCount(body, 'not_found', 'movies');
+    if (on && missing) throw Object.assign(new Error('MDBList does not know this title'), { code: 502 });
+    me.films = me.films.filter((x) => !sameTitle(x, 'movie', t));
+    if (on) me.films.unshift({ imdb: t.imdb || '', tmdb: t.id, title: t.title, year: parseInt(t.year, 10) || 0, poster: '', backdrop: '', at });
+    else me.playback = me.playback.filter((x) => !(x.kind === 'movie' && sameTitle({ tmdb: x.tmdb, imdb: x.imdb }, 'movie', t)));
+  }
+  saveMe(); fy.at = 0;
+  log('MDBList: ' + what + (on ? ' on' : ' off') + ' for "' + t.title + '"' + (done ? '' : ' (sent; the answer did not count it)'));
+  setTimeout(() => { refreshMe().catch(() => {}); }, 20000);   // then read the account again, so what is shown is what MDBList holds
+  return { ok: true, confirmed: done > 0, listed: me.watchlist.some((x) => sameTitle(x, mt, t)), seen: mt === 'movie' && me.films.some((x) => sameTitle(x, 'movie', t)) };
+}
+// What the rating sites say, from MDBList (one read a title, kept three days): IMDb out of 10, Letterboxd out of 5,
+// the rest out of 100. Left out when a site has no figure.
+const RATE_ORDER = ['imdb', 'tomatoes', 'audience', 'metacritic', 'letterboxd', 'trakt'];
+const rateDay = { day: '', n: 0, max: Math.max(0, parseInt(process.env.MDBLIST_RATINGS_DAILY || '600', 10) || 0) };   // most rating reads a day, so browsing cannot run the account's allowance down
+async function ratingsFor(mt, id) {
+  if (!MDB_KEY) return [];
+  const got = await cached('mdbr|' + mt + '|' + id, async () => {
+    const today = new Date().toISOString().slice(0, 10);
+    if (rateDay.day !== today) { rateDay.day = today; rateDay.n = 0; }
+    if (rateDay.n >= rateDay.max) return undefined;
+    rateDay.n++;
+    let d;
+    try { d = await mdbGet('/tmdb/' + (mt === 'movie' ? 'movie' : 'show') + '/' + id); } catch (e) { return undefined; }
+    const out = {};
+    for (const r of (d && Array.isArray(d.ratings) ? d.ratings : [])) {
+      const src = /^(popcorn|audience|tomatoesaudience)$/.test(r.source) ? 'audience' : r.source;
+      if (!RATE_ORDER.includes(src) || out[src] !== undefined) continue;
+      const v = src === 'letterboxd' && r.score != null ? Number(r.score) / 20 : Number(r.value);
+      const max = src === 'imdb' ? 10 : src === 'letterboxd' ? 5 : 100;
+      if (!(v > 0 && v <= max)) continue;
+      out[src] = src === 'imdb' || src === 'letterboxd' ? Math.round(v * 10) / 10 : Math.round(v);
+    }
+    return { list: RATE_ORDER.filter((k) => out[k] !== undefined).map((k) => ({ src: k, value: out[k] })) };
+  }, 3 * 86400000);
+  return (got && got.list) || [];
+}
 const nuvioLink = (kind, m) => (m.imdb ? 'nuvio://' + (kind === 'tv' ? 'series' : 'movie') + '/' + m.imdb : m.tmdb ? 'nuvio://tmdb/' + (kind === 'tv' ? 'tv' : 'movie') + '/' + m.tmdb : '');
 // Showings of a title in the guide, now or in the days ahead, soonest first. A film must be film-length.
 // A series is never matched to a showing that looks like a film (the film of the same name), and the
@@ -1917,7 +2003,8 @@ async function titleById(kind, tmdb, imdb, now) {
     nuvio: nuvioLink(mt, m), trailer, mine: await mineFor(mt, t, now), cast: (t.cast || []).slice(0, 10), seasonList: t.seasons || [],
     watch: t.watch ? { link: t.watch.link || '', list: foldTiers(t.watch.list || []).map((x) => ({ name: x.name, kind: x.kind, logo: x.logo || '',
       go: '/go?kind=' + mt + '&tmdb=' + t.id + '&svc=' + encodeURIComponent(x.name) })) } : null,
-    tv: await onTvFor(m, mt, now), seen: null, more: await moreLike(mt, t.id) };
+    tv: await onTvFor(m, mt, now), seen: null, more: await moreLike(mt, t.id), ratings: await ratingsFor(mt, t.id),
+    listed: me.watchlist.some((x) => sameTitle(x, mt, t)), canMark: MDB_WRITE };
   if (mt === 'movie' && film) out.seen = { at: film.at };
   if (mt === 'tv' && show) out.seen = { at: show.last, episodes: Object.keys(show.eps || {}).length };
   return out;
@@ -3156,6 +3243,20 @@ async function handle(req, res) {
     const kind = url.searchParams.get('kind') === 'tv' ? 'tv' : 'movie';
     const t = await titleById(kind, url.searchParams.get('tmdb'), url.searchParams.get('imdb') || '', now);
     return t ? json(res, 200, Object.assign({ img: TMDB_IMG }, t)) : json(res, 404, { error: 'not found' });
+  }
+  if (p === '/api/me/mark' && req.method === 'POST') {
+    // only from Home TV's own pages: another website cannot set this header
+    if (req.headers['x-home-tv'] !== 'mark') return json(res, 403, { error: 'not from Home TV' });
+    let raw = '';
+    for await (const chunk of req) { raw += chunk; if (raw.length > 2000) return json(res, 413, { error: 'too long' }); }
+    let b = {};
+    try { b = JSON.parse(raw); } catch (e) { return json(res, 400, { error: 'bad request' }); }
+    const what = b.what === 'watched' ? 'watched' : b.what === 'watchlist' ? 'watchlist' : '', mt = b.kind === 'tv' ? 'tv' : 'movie';
+    if (!what || typeof b.on !== 'boolean' || !(Number(b.tmdb) > 0)) return json(res, 400, { error: 'bad request' });
+    const t = await titleById(mt, Number(b.tmdb), '', now);
+    if (!t) return json(res, 404, { error: 'unknown title' });
+    try { return json(res, 200, await markTitle(what, b.on, mt, { id: t.tmdb, imdb: t.imdb, title: t.title, year: t.year, poster: t.poster, backdrop: t.backdrop, overview: t.overview, genres: t.genres })); }
+    catch (e) { return json(res, e.code || 502, { error: e.message || 'could not be changed' }); }
   }
   if (p === '/api/me') {
     if (url.searchParams.get('refresh') === '1' && now - me.at > 20000) await refreshMe();

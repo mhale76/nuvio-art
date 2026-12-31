@@ -253,7 +253,20 @@ window.htvPic = function (u, logoId, esc) {
     film: '<svg viewBox="0 0 24 24" aria-hidden="true" style="fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M10 9l5 3-5 3z" style="fill:currentColor"/></svg>',
     info: '<svg viewBox="0 0 24 24" aria-hidden="true" style="fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round"><circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7.5v.5"/></svg>',
     prev: '<svg viewBox="0 0 24 24" aria-hidden="true" style="fill:none;stroke:currentColor;stroke-width:2.5;stroke-linecap:round;stroke-linejoin:round"><path d="M15 5l-7 7 7 7"/></svg>',
-    next: '<svg viewBox="0 0 24 24" aria-hidden="true" style="fill:none;stroke:currentColor;stroke-width:2.5;stroke-linecap:round;stroke-linejoin:round"><path d="M9 5l7 7-7 7"/></svg>' };
+    next: '<svg viewBox="0 0 24 24" aria-hidden="true" style="fill:none;stroke:currentColor;stroke-width:2.5;stroke-linecap:round;stroke-linejoin:round"><path d="M9 5l7 7-7 7"/></svg>',
+    list: '<svg viewBox="0 0 24 24" aria-hidden="true" style="fill:none;stroke:currentColor;stroke-width:2;stroke-linejoin:round"><path d="M7 4h10v16l-5-4-5 4z"/></svg>',
+    tick: '<svg viewBox="0 0 24 24" aria-hidden="true" style="fill:none;stroke:currentColor;stroke-width:2.6;stroke-linecap:round;stroke-linejoin:round"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>',
+    eye: '<svg viewBox="0 0 24 24" aria-hidden="true" style="fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round"><path d="M2 12s3.6-6.5 10-6.5S22 12 22 12s-3.6 6.5-10 6.5S2 12 2 12z"/><circle cx="12" cy="12" r="2.8"/></svg>' };
+  // What the rating sites say, as short labels: IMDb out of 10, Letterboxd out of 5, the rest out of 100.
+  const RATE = { imdb: ['IMDb', ''], tomatoes: ['Tomatoes', '%'], audience: ['Audience', '%'], metacritic: ['Metacritic', ''], letterboxd: ['Letterboxd', ''], trakt: ['Trakt', '%'] };
+  const fyRates = (d) => (d && (d.ratings || []).length ? '<div class="nhrate">' + d.ratings.filter((r) => RATE[r.src]).map((r) => '<span class="rt rt-' + r.src + '"><i>' + RATE[r.src][0] + '</i><b>' + r.value + RATE[r.src][1] + '</b></span>').join('') + '</div>' : '');
+  // A short message at the foot of the screen, gone in a few seconds.
+  function fySay(text) {
+    let el = document.getElementById('fysay');
+    if (!el) { el = document.createElement('div'); el.id = 'fysay'; el.setAttribute('role', 'status'); document.body.appendChild(el); }
+    el.textContent = text; el.classList.add('on');
+    clearTimeout(fySay.t); fySay.t = setTimeout(() => el.classList.remove('on'), 3200);
+  }
   function fyTv(tv) { return tv.loop ? 'Always on, ' + tv.name : tv.on ? 'On now, ' + (tv.num == null ? '' : tv.num + ' ') + tv.name : whenText(tv.s) + ', ' + (tv.num == null ? '' : tv.num + ' ') + tv.name; }
   // The Nuvio button says what Nuvio itself will offer: its Resume button names the episode the viewer is on.
   function fyNuvioLabel(x, mine, reason) {
@@ -283,7 +296,7 @@ window.htvPic = function (u, logoId, esc) {
     const mins = d && d.runtime ? (d.runtime >= 60 ? Math.floor(d.runtime / 60) + ' h ' + (d.runtime % 60 ? (d.runtime % 60) + ' min' : '') : d.runtime + ' min') : '';
     const seen = d && d.seen ? (x.kind === 'tv' ? d.seen.episodes + ' episodes watched' : 'Seen ' + agoText(d.seen.at, S.now).toLowerCase()) : (x.seen ? 'Seen' : '');
     const meta = [fyEp(x) + (fyEp(x) && x.epTitle ? ' ' + x.epTitle : ''), x.kind === 'tv' ? 'Series' : 'Film', (d && (d.years || d.year)) || x.year || '', d && d.cert, mins.trim(),
-      d && d.rating ? 'Rated ' + d.rating : (x.rating ? 'Rated ' + x.rating : ''), d && d.genres && d.genres.slice(0, 2).join(', '), seen].filter(Boolean).join(' \u00b7 ');
+      d && (d.ratings || []).length ? (o.rates ? '' : 'IMDb ' + ((d.ratings.find((r) => r.src === 'imdb') || {}).value || d.rating)) : d && d.rating ? 'Rated ' + d.rating : (x.rating ? 'Rated ' + x.rating : ''), d && d.genres && d.genres.slice(0, 2).join(', '), seen].filter(Boolean).join(' \u00b7 ');
     const nuvio = (d && d.nuvio) || x.nuvio;
     // Other places to watch, as round buttons: the channel it is on, then the services that have it.
     const src = [];
@@ -314,14 +327,17 @@ window.htvPic = function (u, logoId, esc) {
     const wide = window.innerWidth >= 600;
     const date = new Date(S.now).toLocaleDateString('en-GB', { weekday: wide ? 'long' : 'short', day: 'numeric', month: wide ? 'long' : 'short' });
     const page = nav && o.x && o.x.tmdb ? '#/title/' + o.x.kind + '/' + o.x.tmdb : '';
+    const det = !nav && o.x ? F.det.get(o.x.kind + '|' + (o.x.tmdb || o.x.imdb)) || null : null;   // a title's own page: its ratings, and the two things that can be changed
     return (m.img ? '<img class="nhspotart" src="' + esc(m.img) + '" alt="" onerror="this.remove()">' : '') + '<div class="nhshade"></div>' +
       (nav ? '<div class="fytop"><span>' + esc(date) + ', ' + hm(S.now) + '</span><b>For you</b></div>'
         : '<button class="fyarr fyback" data-fyback aria-label="Back">' + fyIcon.prev + '</button>') +
       '<div class="fyctl">' + (m.trailer ? '<a class="fyarr fytr" href="' + esc(m.trailer) + '" target="_blank" rel="noopener" aria-label="Play trailer" title="Trailer">' + fyIcon.film + '</a>' : '') +
+      (det && det.canMark ? '<button class="fyarr fymark fywl' + (det.listed ? ' on' : '') + '" data-mark="watchlist" data-kind="' + det.kind + '" data-id="' + det.tmdb + '" aria-pressed="' + !!det.listed + '" aria-label="' + (det.listed ? 'On your watchlist. Take it off' : 'Add to watchlist') + '" title="' + (det.listed ? 'On your watchlist' : 'Add to watchlist') + '">' + fyIcon.list + '</button>' +
+        (det.kind === 'movie' ? '<button class="fyarr fymark fyseen' + (det.seen ? ' on' : '') + '" data-mark="watched" data-kind="movie" data-id="' + det.tmdb + '" aria-pressed="' + !!det.seen + '" aria-label="' + (det.seen ? 'Watched. Mark as not watched' : 'Mark as watched') + '" title="' + (det.seen ? 'Watched' : 'Mark as watched') + '">' + (det.seen ? fyIcon.tick : fyIcon.eye) + '</button>' : '') : '') +
       (page ? '<a class="fyarr fyinfo" href="' + page + '" aria-label="Full details" title="Full details">' + fyIcon.info + '</a>' : '') +
       (nav && n > 1 ? '<button class="fyarr fyprev" data-fystep="-1" aria-label="Previous pick">' + fyIcon.prev + '</button><button class="fyarr fynext" data-fystep="1" aria-label="Next pick">' + fyIcon.next + '</button>' : '') + '</div>' +
       '<div class="nhspottext"><div class="nhchips"><span class="fyreason">' + esc(m.reason) + '</span><span>' + esc(m.where) + '</span></div>' +
-      '<h2 class="nht">' + (page ? '<a href="' + page + '">' + esc(m.title) + '</a>' : esc(m.title)) + '</h2>' + (m.meta ? '<div class="nhmeta">' + esc(m.meta) + '</div>' : '') + (m.desc ? '<p>' + esc(m.desc) + '</p>' : '') + (o.extra ? '<div class="nhextra">' + esc(o.extra) + '</div>' : '') +
+      '<h2 class="nht">' + (page ? '<a href="' + page + '">' + esc(m.title) + '</a>' : esc(m.title)) + '</h2>' + (m.meta ? '<div class="nhmeta">' + esc(m.meta) + '</div>' : '') + (o.rates ? fyRates(det) : '') + (m.desc ? '<p>' + esc(m.desc) + '</p>' : '') + (o.extra ? '<div class="nhextra">' + esc(o.extra) + '</div>' : '') +
       '<div class="nhbtns' + (m.second ? ' two' + (m.second.label.length > 6 ? ' long' : '') : '') + '" data-fytap="' + esc(m.tap || '') + '" data-fytitle="' + esc(m.title) + '" data-fywhy="' + esc((o.x && o.x.why) || o.why || (o.ch ? 'ch' : '')) + '">' +
         fyLink(m.main, 'nhbtn nhmain', fyIcon.play + esc(m.main.label)) +
         (m.second ? '<a class="nhbtn dnuvio" href="' + esc(m.second.href) + '" aria-label="' + esc(m.second.say) + '" title="' + esc(m.second.say) + '">' + esc(m.second.label) + '</a>' : '') +
@@ -377,7 +393,7 @@ window.htvPic = function (u, logoId, esc) {
       const d = F.det.get(key);
       if (!d) { view.innerHTML = '<div class="page nhp fyp"><section class="nhspot fyhero"><button class="fyarr fyback" data-fyback aria-label="Back">' + fyIcon.prev + '</button><div class="nhspottext"><div class="nhmeta">' + (d === null && T1.failed === key ? 'Not found' : 'Finding it') + '</div></div></section></div>'; return; }
       const x = { kind: d.kind, tmdb: d.tmdb, imdb: d.imdb, title: d.title, year: d.year, backdrop: d.backdrop, poster: d.poster, nuvio: d.nuvio, tv: d.tv, desc: d.overview };
-      const o = { x, reason: d.seen ? (kind === 'tv' ? 'You watch this' : 'Seen') : (kind === 'tv' ? 'Series' : 'Film') };
+      const o = { x, rates: true, reason: d.seen ? (kind === 'tv' ? 'You watch this' : 'Seen') : (kind === 'tv' ? 'Series' : 'Film') };
       // On a TV the first screen carries what matters and nothing is said twice: who made it sits under the buttons, and
       // the About text, the "you are on" card and the table of facts (all of it already in the hero) are left out.
       if (TVW) o.extra = [(d.by || []).length ? (kind === 'tv' ? 'Creator: ' : 'Director: ') + d.by.slice(0, 3).join(', ') : '',
@@ -592,6 +608,30 @@ window.htvPic = function (u, logoId, esc) {
     const se = ev.target.closest('[data-tseason]'), ep = ev.target.closest('[data-tep]');
     if (se && T1.load) { T1.open = 0; T1.load(+se.dataset.tseason); }
     else if (ep && T1.redraw) { T1.open = T1.open === +ep.dataset.tep ? 0 : +ep.dataset.tep; T1.redraw(); }
+  });
+  // The two things Home TV may change on the MDBList account, from a title's own page: the watchlist, and a film's
+  // watched mark. Taking the watched mark off asks for a second press, as it removes the film from the history.
+  const M1 = { ask: '', t: 0, busy: false };
+  view.addEventListener('click', async (ev) => {
+    const b = ev.target.closest('[data-mark]');
+    if (!b) return;
+    ev.preventDefault();
+    const kind = b.dataset.kind === 'tv' ? 'tv' : 'movie', key = kind + '|' + b.dataset.id, d = F.det.get(key), what = b.dataset.mark;
+    if (!d || M1.busy) return;
+    const on = what === 'watchlist' ? !d.listed : !d.seen;
+    if (what === 'watched' && !on && M1.ask !== key) { M1.ask = key; clearTimeout(M1.t); M1.t = setTimeout(() => { M1.ask = ''; }, 5000); fySay('Press again to mark as not watched'); return; }
+    M1.ask = ''; M1.busy = true;
+    try {
+      const r = await fetch('/api/me/mark', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Home-TV': 'mark' }, body: JSON.stringify({ what, on, kind, tmdb: d.tmdb }) });
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error(j.error || 'it could not be reached');
+      d.listed = !!j.listed;
+      if (kind === 'movie') d.seen = j.seen ? (d.seen || { at: Date.now() }) : null;
+      F.at = 0;   // For you is read again, so its Watchlist row follows
+      fySay(what === 'watchlist' ? (on ? 'Added to your watchlist' : 'Taken off your watchlist') : (on ? 'Marked as watched' : 'Marked as not watched'));
+    } catch (e) { fySay('Not changed: ' + e.message); }
+    M1.busy = false;
+    if (S.page === 'title' && T1.key === key && T1.redraw) T1.redraw();
   });
   view.addEventListener('click', (ev) => { if (ev.target.closest('[data-fyback]')) { ev.preventDefault(); if (history.length > 1) history.back(); else location.hash = '#/home'; } });
   // Taps and swipes on the For you page.
