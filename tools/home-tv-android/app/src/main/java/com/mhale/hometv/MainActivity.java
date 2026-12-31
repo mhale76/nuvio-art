@@ -284,6 +284,13 @@ public class MainActivity extends Activity {
                     if (start(new Intent(Intent.ACTION_VIEW, uri).setClassName(pkg, act).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TASK))) return "link, sent to " + act;
                     tried.put(act + " would not start");
                 }
+                // A Fire TV has Amazon's own link handler, which says it opens the broadcasters' links (iPlayer, Channel 4, 5,
+                // Prime Video) where their apps do not. Offer it the link before settling for the app's front page.
+                String amazon = "com.amazon.tv.intentsupport";
+                if (handlers(pm, uri).contains(amazon)) {
+                    if (start(new Intent(Intent.ACTION_VIEW, uri).setPackage(amazon))) return "link, given to " + amazon + " (the service's app is " + pkg + ")";
+                    tried.put(amazon + " would not start");
+                }
                 Intent launch = pm.getLeanbackLaunchIntentForPackage(pkg);
                 if (launch == null) launch = pm.getLaunchIntentForPackage(pkg);
                 if (launch != null && start(launch)) {
