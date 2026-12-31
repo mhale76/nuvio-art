@@ -321,7 +321,7 @@ window.htvPic = function (u, logoId, esc) {
       (page ? '<a class="fyarr fyinfo" href="' + page + '" aria-label="Full details" title="Full details">' + fyIcon.info + '</a>' : '') +
       (nav && n > 1 ? '<button class="fyarr fyprev" data-fystep="-1" aria-label="Previous pick">' + fyIcon.prev + '</button><button class="fyarr fynext" data-fystep="1" aria-label="Next pick">' + fyIcon.next + '</button>' : '') + '</div>' +
       '<div class="nhspottext"><div class="nhchips"><span class="fyreason">' + esc(m.reason) + '</span><span>' + esc(m.where) + '</span></div>' +
-      '<h2 class="nht">' + (page ? '<a href="' + page + '">' + esc(m.title) + '</a>' : esc(m.title)) + '</h2>' + (m.meta ? '<div class="nhmeta">' + esc(m.meta) + '</div>' : '') + (m.desc ? '<p>' + esc(m.desc) + '</p>' : '') +
+      '<h2 class="nht">' + (page ? '<a href="' + page + '">' + esc(m.title) + '</a>' : esc(m.title)) + '</h2>' + (m.meta ? '<div class="nhmeta">' + esc(m.meta) + '</div>' : '') + (m.desc ? '<p>' + esc(m.desc) + '</p>' : '') + (o.extra ? '<div class="nhextra">' + esc(o.extra) + '</div>' : '') +
       '<div class="nhbtns' + (m.second ? ' two' + (m.second.label.length > 6 ? ' long' : '') : '') + '" data-fytap="' + esc(m.tap || '') + '" data-fytitle="' + esc(m.title) + '" data-fywhy="' + esc((o.x && o.x.why) || o.why || (o.ch ? 'ch' : '')) + '">' +
         fyLink(m.main, 'nhbtn nhmain', fyIcon.play + esc(m.main.label)) +
         (m.second ? '<a class="nhbtn dnuvio" href="' + esc(m.second.href) + '" aria-label="' + esc(m.second.say) + '" title="' + esc(m.second.say) + '">' + esc(m.second.label) + '</a>' : '') +
@@ -378,15 +378,19 @@ window.htvPic = function (u, logoId, esc) {
       if (!d) { view.innerHTML = '<div class="page nhp fyp"><section class="nhspot fyhero"><button class="fyarr fyback" data-fyback aria-label="Back">' + fyIcon.prev + '</button><div class="nhspottext"><div class="nhmeta">' + (d === null && T1.failed === key ? 'Not found' : 'Finding it') + '</div></div></section></div>'; return; }
       const x = { kind: d.kind, tmdb: d.tmdb, imdb: d.imdb, title: d.title, year: d.year, backdrop: d.backdrop, poster: d.poster, nuvio: d.nuvio, tv: d.tv, desc: d.overview };
       const o = { x, reason: d.seen ? (kind === 'tv' ? 'You watch this' : 'Seen') : (kind === 'tv' ? 'Series' : 'Film') };
+      // On a TV the first screen carries what matters and nothing is said twice: who made it sits under the buttons, and
+      // the About text, the "you are on" card and the table of facts (all of it already in the hero) are left out.
+      if (TVW) o.extra = [(d.by || []).length ? (kind === 'tv' ? 'Creator: ' : 'Director: ') + d.by.slice(0, 3).join(', ') : '',
+        d.mine && kind === 'tv' && d.mine.next && d.mine.next.soon ? 'Next: S' + d.mine.next.s + ' E' + d.mine.next.e + ', due ' + new Date(d.mine.next.soon + 'T12:00:00').toLocaleDateString('en-GB', { day: 'numeric', month: 'short' }) : ''].filter(Boolean).join(' \u00b7 ');
       const rows = [['Genres', (d.genres || []).join(', ')], [kind === 'tv' ? 'Created by' : 'Directed by', (d.by || []).join(', ')], [kind === 'tv' ? 'Series' : '', kind === 'tv' && d.seasons ? String(d.seasons) : ''],
         ['Seen', d.seen ? (kind === 'tv' ? d.seen.episodes + ' episodes, last ' + agoText(d.seen.at, S.now).toLowerCase() : agoText(d.seen.at, S.now)) : ''],
         ['On TV', d.tv ? fyTv(d.tv) : ''], ['Also on', d.watch ? d.watch.list.map((w) => w.name).join(', ') : '']].filter((r) => r[0] && r[1]);
       view.innerHTML = '<div class="page nhp fyp"><section class="nhspot fyhero" id="fyhero">' + fyHeroBody(o, false) + '</section>' +
-        (d.overview ? '<div class="sec"><h2>About</h2></div><p class="fyabout">' + esc(d.overview) + '</p>' : '') +
-        (d.mine && kind === 'tv' && d.mine.next ? '<div class="card dmine">' + (d.mine.next.soon ? 'Next: S' + d.mine.next.s + ' E' + d.mine.next.e + ', due ' + new Date(d.mine.next.soon + 'T12:00:00').toLocaleDateString('en-GB', { day: 'numeric', month: 'short' }) + '.'
+        (d.overview && !TVW ? '<div class="sec"><h2>About</h2></div><p class="fyabout">' + esc(d.overview) + '</p>' : '') +
+        (d.mine && kind === 'tv' && d.mine.next && !TVW ? '<div class="card dmine">' + (d.mine.next.soon ? 'Next: S' + d.mine.next.s + ' E' + d.mine.next.e + ', due ' + new Date(d.mine.next.soon + 'T12:00:00').toLocaleDateString('en-GB', { day: 'numeric', month: 'short' }) + '.'
           : 'You are on <b>S' + d.mine.next.s + ' E' + d.mine.next.e + '</b>' + (d.mine.next.name ? ' ' + esc(d.mine.next.name) : '') + '.') + '</div>' : '') +
-        (rows.length ? '<div class="card">' + rows.map((r) => '<div class="kv"><span>' + r[0] + '</span><span class="mu">' + esc(r[1]) + '</span></div>').join('') + '</div>' : '') +
-        (kind === 'tv' && (d.seasonList || []).length ? '<h2 class="dh">Episodes</h2><div class="chips dseasons">' + d.seasonList.map((x) =>
+        (rows.length && !TVW ? '<div class="card">' + rows.map((r) => '<div class="kv"><span>' + r[0] + '</span><span class="mu">' + esc(r[1]) + '</span></div>').join('') + '</div>' : '') +
+        (kind === 'tv' && (d.seasonList || []).length ? (TVW ? '' : '<h2 class="dh">Episodes</h2>') + '<div class="chips dseasons">' + d.seasonList.map((x) =>
           '<button class="chip' + (T1.n === x.n ? ' on' : '') + '" data-tseason="' + x.n + '">Series ' + x.n + '</button>').join('') + '</div><div id="teps">' + tEpisodes(d) + '</div>' : '') +
         ((d.cast || []).length ? '<h2 class="dh">Cast</h2><div class="cast">' + d.cast.map((x) => {
           const ini = x.n.split(/\s+/).map((w) => w[0]).slice(0, 2).join('').toUpperCase();
@@ -424,6 +428,19 @@ window.htvPic = function (u, logoId, esc) {
     const se = T1.season;
     if (!se) return '<div class="msg mu">' + (T1.n ? 'Loading episodes' : '') + '</div>';
     const seen = new Set((d.mine && d.mine.seen) || []);
+    if (TVW) {
+      // One card per episode: its picture, number, name, what happens, how long and when. OK opens the series in Nuvio
+      // (a Nuvio link cannot name an episode; Nuvio opens on his own place in the series).
+      const cur = d.mine && d.mine.next && d.mine.next.s === se.n ? d.mine.next.e : 0;
+      return '<div class="nhtrack epcards">' + se.episodes.map((e) => {
+        const inner = (e.still ? '<img src="' + esc(d.img + 'w300' + e.still) + '" alt="" loading="lazy" onerror="this.remove()">' : '') + '<span class="epshade"></span>' +
+          (seen.has(se.n + ':' + e.n) ? '<span class="eptick" aria-label="Watched" title="Watched">' + EPTICK + '</span>' : '') +
+          '<span class="eptext"><em>Episode ' + e.n + (cur === e.n ? ' \u00b7 you are here' : '') + '</em><b>' + esc(e.name || 'Episode ' + e.n) + '</b>' + (e.o ? '<span class="epo">' + esc(e.o) + '</span>' : '') +
+          '<span class="epfoot"><span>' + (e.rt ? e.rt + ' min' : '') + '</span><span>' + (e.air ? new Date(e.air).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' }) : '') + '</span></span></span>';
+        return d.nuvio ? '<a class="epcard' + (cur === e.n ? ' cur' : '') + '" data-ep="' + e.n + '" href="' + esc(d.nuvio) + '" aria-label="' + esc(epCode({ s: se.n, e: e.n }) + ' ' + (e.name || '') + ', open the series in Nuvio') + '">' + inner + '</a>'
+          : '<div class="epcard" data-ep="' + e.n + '" tabindex="0">' + inner + '</div>';
+      }).join('') + '</div>';
+    }
     return se.episodes.map((e) => {
       const open = T1.open === e.n;
       let x = '<div class="eprow' + (open ? ' open' : '') + '"><button class="ephead" data-tep="' + e.n + '" aria-expanded="' + open + '"><span class="num">' + e.n + '</span><b>' + esc(e.name || 'Episode ' + e.n) + '</b>' +
@@ -1630,34 +1647,54 @@ window.htvPic = function (u, logoId, esc) {
     // row's left edge and the row slides under it. On For you, the row in focus always comes to the same place, just
     // under the hero, so one whole row shows with the next one peeking. Everything moves smoothly, never jumps.
     const zoomNow = () => parseFloat(root.style.zoom) || 1;
+    // Every move of the page is a glide: started fast, eased to a stop, over about a third of a second. Done here and
+    // not left to the browser, so it is the same on every TV (a TV with its animations switched off would jump).
+    const gliding = new WeakMap();
+    function glide(node, prop, to, ms) {
+      const max = prop === 'scrollTop' ? node.scrollHeight - node.clientHeight : node.scrollWidth - node.clientWidth;
+      to = Math.max(0, Math.min(Math.max(0, max), Math.round(to)));
+      const g = gliding.get(node) || {}; gliding.set(node, g);
+      if (g[prop]) cancelAnimationFrame(g[prop]);
+      const from = node[prop], t0 = performance.now(), dur = ms || 320;
+      if (Math.abs(to - from) < 2) { node[prop] = to; g[prop] = 0; return; }
+      const step = (now) => {
+        const p = Math.min(1, (now - t0) / dur), e = 1 - Math.pow(1 - p, 3);
+        node[prop] = from + (to - from) * e;
+        g[prop] = p < 1 ? requestAnimationFrame(step) : 0;
+      };
+      g[prop] = requestAnimationFrame(step);
+    }
     function reveal(el) {
-      if (el.closest('nav.tabs') || !view.contains(el)) { if (!el.closest('nav.tabs')) el.scrollIntoView({ block: 'nearest', inline: 'nearest' }); return; }
+      if (el.closest('nav.tabs')) return;
+      if (!view.contains(el) || el.closest('.grid')) { el.scrollIntoView({ block: 'nearest', inline: 'nearest' }); return; }   // the guide's grid and the panels keep the browser's own way
       const z = zoomNow();
       const track = el.closest('.nhtrack, .fychips, .cast, .chips, .pseen, .subs, .gdays');
       if (track && track.scrollWidth > track.clientWidth + 2) {
         const t = track.getBoundingClientRect(), e = el.getBoundingClientRect(), pad = parseFloat(getComputedStyle(track).paddingLeft) || 0;
-        track.scrollTo({ left: Math.max(0, track.scrollLeft + (e.left - t.left) / z - pad), behavior: 'smooth' });
+        glide(track, 'scrollLeft', track.scrollLeft + (e.left - t.left) / z - pad);
       }
+      const v = view.getBoundingClientRect(), e = el.getBoundingClientRect();
       if (onForYou()) {
-        const row = el.closest('.nhrow') || el, hero = document.getElementById('fyhero');
-        const v = view.getBoundingClientRect(), r = row.getBoundingClientRect(), e = el.getBoundingClientRect();
+        const row = el.closest('.nhrow') || el, hero = document.getElementById('fyhero'), r = row.getBoundingClientRect();
         const under = (hero ? (hero.getBoundingClientRect().bottom - v.top) / z : 0) + (parseFloat(getComputedStyle(row).marginTop) || 0);   // where a row's heading sits: the first row's own place
         let top = view.scrollTop + (r.top - v.top) / z - under;
         const over = (e.bottom - r.top) / z + under + 8 - view.clientHeight;                     // a tall row: its card still has to fit
         if (over > 0) top += over;
-        view.scrollTo({ top: Math.max(0, top), behavior: 'smooth' });
+        glide(view, 'scrollTop', top);
         return;
       }
-      // Other pages. The buttons at the top of a title's page belong to its first screen, so the page goes back to the top
-      // for them. Anything further down comes to the middle of the screen, so moving down a page glides at an even pace.
-      if (el.closest('.fyhero')) { view.scrollTo({ top: 0, behavior: 'smooth' }); return; }
+      // A title's or a programme's page. Its top buttons belong to the first screen, so the page returns to the top for
+      // them. Further down, the line in focus (with its heading or its chips above it) settles in the middle.
+      if (el.closest('.fyhero')) { glide(view, 'scrollTop', 0, 380); return; }
       if (root.classList.contains('tvdetail') || track) {
-        const v = view.getBoundingClientRect(), e = el.getBoundingClientRect();
-        const h = Math.min(e.height, v.height * 0.8), mid = (e.top - v.top + h / 2) / z - view.clientHeight / 2;
-        view.scrollTo({ top: Math.max(0, view.scrollTop + mid), behavior: 'smooth' });
+        const h = Math.min(e.height, v.height * 0.8) / z;
+        glide(view, 'scrollTop', view.scrollTop + (e.top - v.top) / z + h / 2 - view.clientHeight / 2, 380);
         return;
       }
-      el.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'smooth' });
+      // Other pages (Settings, Search): only as far as needed to bring it clear of the edges.
+      const up = (e.top - v.top) / z - 70, down = (e.bottom - v.bottom) / z + 40;
+      if (up < 0) glide(view, 'scrollTop', view.scrollTop + up);
+      else if (down > 0) glide(view, 'scrollTop', view.scrollTop + down);
     }
     // Where to start on a page: where the remote was last time on this page, else its main button, else the first thing.
     function land() {
@@ -1704,14 +1741,14 @@ window.htvPic = function (u, logoId, esc) {
       if (!best && sc === document.querySelector('.app')) {
         const side = dir === 'left' || dir === 'right';
         if (z === 'rail') { if (dir === 'right') best = (T.last && document.contains(T.last) && usable(T.last) ? T.last : null) || (land(), null); }
-        else if (dir === 'left') best = document.querySelector('nav.tabs a.on') || document.querySelector('nav.tabs a');
+        else if (dir === 'left') { const r = document.querySelector('nav.tabs a.on') || document.querySelector('nav.tabs a'); best = r && usable(r) ? r : null; }
       }
       // Reading: where the next thing is a long way off, or there is nothing more to land on, Up and Down move the
       // page itself, so text with no buttons in it (a description, a list of facts) can still be read.
       if ((dir === 'up' || dir === 'down') && sc === document.querySelector('.app') && z !== 'rail' && !onForYou()) {
         const v = view.getBoundingClientRect(), b = best && view.contains(best) ? best.getBoundingClientRect() : null;
         const far = b ? (dir === 'down' ? b.top - v.bottom : v.top - b.bottom) > v.height * 0.25 : !best;
-        if (far) { const was = view.scrollTop; view.scrollTop += (dir === 'down' ? 1 : -1) * view.clientHeight * 0.6; if (Math.abs(view.scrollTop - was) > 1) return; }
+        if (far) { const was = view.scrollTop, to = Math.max(0, Math.min(view.scrollHeight - view.clientHeight, was + (dir === 'down' ? 1 : -1) * view.clientHeight * 0.5)); if (Math.abs(to - was) > 1) { glide(view, 'scrollTop', to, 380); return; } }
       }
       if (best) focus(best);
     }
@@ -1759,9 +1796,10 @@ window.htvPic = function (u, logoId, esc) {
       if (sheet && sheet.firstElementChild) { sheet.innerHTML = ''; lift(0); focus(bySig(T.lastSig, document.querySelector('.app'))) || land(); return true; }   // the programme sheet: back to the programme it came from
       const cur = document.activeElement;
       if (S.page === 'home') {
-        // Back goes to the first card of the first row; from there, Back is for the TV app (which asks before leaving).
-        const first = focusables(view).find((e) => e.closest('.nhtrack')) || focusables(view)[0];
-        if (first && (cur !== first || view.scrollTop > 8)) { focus(first); return true; }
+        // Back opens the side menu (as in Nuvio); Back again there is for the TV app, which asks before leaving.
+        if (cur && cur.closest && cur.closest('nav.tabs')) return false;
+        const r = document.querySelector('nav.tabs a.on') || document.querySelector('nav.tabs a');
+        if (r && usable(r)) { focus(r); return true; }
         return false;
       }
       if (S.page === 'guide' || S.page === 'search' || S.page === 'settings') location.hash = '#/home';   // the four main pages: Back is Home

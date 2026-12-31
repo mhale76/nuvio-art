@@ -678,8 +678,8 @@ html.tvw a, html.tvw button, html.tvw [tabindex], html.tvw .nhart { transition: 
 html.tvw .tvf { background-color: var(--tvon) !important; background-image: none !important; color: var(--tvink) !important; border-color: var(--tvon) !important; box-shadow: none; }
 html.tvw .tvf *:not(img) { color: var(--tvink) !important; }
 html.tvw .tvf svg { stroke: currentColor; }
-html.tvw .nhcard.tvf, html.tvw .cast > .tvf, html.tvw .pseen > .tvf { background-color: transparent !important; color: inherit !important; border-color: transparent !important; }
-html.tvw .nhcard.tvf *:not(img), html.tvw .cast > .tvf *:not(img), html.tvw .pseen > .tvf *:not(img) { color: inherit !important; }
+html.tvw .nhcard.tvf, html.tvw .cast > .tvf, html.tvw .pseen > .tvf, html.tvw .epcard.tvf { background-color: transparent !important; color: inherit !important; border-color: transparent !important; }
+html.tvw .nhcard.tvf *:not(img), html.tvw .cast > .tvf *:not(img), html.tvw .pseen > .tvf *:not(img), html.tvw .epcard.tvf *:not(img) { color: inherit !important; }
 html.tvw .nhcard.tvf .nhart { box-shadow: 0 0 0 2px var(--tvon); transform: scale(1.03); }
 html.tvw .nhcard.tvf .nhart span, html.tvw .nhcard.tvf .nhart em { color: #F2F4F7 !important; }
 html.tvw .cast > .tvf img, html.tvw .cast > .tvf .ini, html.tvw .pseen > .tvf img { box-shadow: 0 0 0 2px var(--tvon); transform: scale(1.04); }
@@ -688,6 +688,20 @@ html.tvw .chip.on:not(.tvf) { background: color-mix(in srgb, var(--tx) 24%, tran
 html.tvw .seg button.on:not(.tvf) { background: var(--acc); color: var(--on-acc); }   /* the choice in use is the highlight colour, so it is not mistaken for the focus */
 html.tvw input.tvf, html.tvw textarea.tvf { background-color: var(--card) !important; color: var(--tx) !important; box-shadow: 0 0 0 2px var(--tvon); }
 html.tvw .nhcard { width: 250px; }
+/* The side menu, as in Nuvio: icons only, at the edge, on the four main pages. It opens out over the page (without moving
+   it) when the focus goes to it: Left from the first thing on a line, or Back on Home. A details page has no menu. */
+html.tvw .app { position: relative; }
+html.tvw .tabs { position: absolute; left: 0; top: 0; bottom: 0; z-index: 30; width: 68px; padding: 22px 10px; gap: 6px; border-right: 0; background: transparent; overflow: hidden;
+  transition: width var(--tvfast) var(--tvease), background-color var(--tvfast) var(--tvease), box-shadow var(--tvfast) var(--tvease); }
+html.tvw .tabs a { flex: 0 0 48px; width: 48px; padding: 0; gap: 0; justify-content: center; font-size: 0; border-radius: 14px; color: var(--mu); white-space: nowrap; overflow: hidden; }
+html.tvw .tabs a.on { background: transparent; color: var(--tx); }
+html.tvw .tabs svg { flex: 0 0 auto; width: 24px; height: 24px; }
+html.tvw .tabs:focus-within { width: 214px; background: color-mix(in srgb, var(--bar) 97%, transparent); box-shadow: 40px 0 70px rgba(4, 6, 10, 0.55); }
+html.tvw .tabs:focus-within a { width: auto; padding: 0 16px; gap: 14px; justify-content: flex-start; font-size: 16px; }
+html.tvw .tabs:focus-within a.on:not(.tvf) { background: color-mix(in srgb, var(--tx) 14%, transparent); }
+html.tvw .content { margin-left: 68px; }
+html.tvw.tvdetail .tabs { display: none; }
+html.tvw.tvdetail .content, html.tvw .content.watching { margin-left: 0; }
 html.tvw .nhtrack { gap: 14px; padding-top: 8px; padding-bottom: 8px; margin-top: -8px; scroll-snap-type: none; }
 html.tvw .nhrow { margin-top: 14px; }
 html.tvw .nhrow h2 { margin-bottom: 8px; }
@@ -733,11 +747,36 @@ html.tvw.tvdetail .fyp .fyhero { margin: 0 -32px; }
 html.tvw.tvdetail .page { max-width: none; margin: 0; padding-left: 32px; padding-right: 32px; }
 html.tvw.tvdetail .fyhero { min-height: calc(var(--tvh, 630px) * 0.84); margin: 0; border-radius: 0; overflow: visible; background: none; box-shadow: none; color: var(--tx); }
 html.tvw.tvdetail .fyhero .nhspotart, html.tvw.tvdetail .fyhero .nhshade, html.tvw.tvdetail .fyhero .fyback { display: none; }
-html.tvw.tvdetail .fyhero .nhspottext { width: 58%; padding: 0 0 22px 32px; gap: 8px; }
+html.tvw.tvdetail .fyhero .nhspottext { width: 56%; padding: 0 0 22px 32px; gap: 6px; }
 html.tvw.tvdetail .fyhero .nht { font-size: 44px; line-height: 48px; color: var(--tx); text-shadow: none; }
 html.tvw.tvdetail .fyhero .nhmeta { color: var(--tx); font-size: 14px; }
 html.tvw.tvdetail .fyhero p { max-width: none; font-size: 15px; line-height: 21px; color: var(--tx); -webkit-line-clamp: 4; }
 html.tvw.tvdetail .fyhero .nhbtns { margin-top: 6px; }
+/* Nuvio's order on the first screen: the title, the line of buttons, who made it, what it is, then the description. */
+html.tvw.tvdetail .fyhero .nhspottext > .nhchips { order: 0; }
+html.tvw.tvdetail .fyhero .nhspottext > .nht { order: 1; }
+html.tvw.tvdetail .fyhero .nhspottext > .nhbtns { order: 2; margin: 6px 0 8px; }
+html.tvw.tvdetail .fyhero .nhspottext > .nhextra { order: 3; }
+html.tvw.tvdetail .fyhero .nhspottext > .nhmeta { order: 4; }
+html.tvw.tvdetail .fyhero .nhspottext > p { order: 5; -webkit-line-clamp: 6; }
+html.tvw.tvdetail .fyhero .nhspottext > .dnow { order: 6; }
+html.tvw .nhextra { font-size: 14px; line-height: 20px; color: var(--tx); }
+html.tvw.tvdetail .fyp { padding-bottom: calc(var(--tvh, 630px) * 0.3); }
+html.tvw.tvdetail .dseasons { margin-top: 4px; }
+html.tvw.tvdetail .dh { margin-top: 26px; }
+/* Episodes, as in Nuvio: a line of picture cards that slides, one per episode. */
+html.tvw .epcards { margin-top: 12px; padding-top: 10px; padding-bottom: 10px; }
+html.tvw .epcard { position: relative; flex: 0 0 auto; width: 300px; height: 176px; border-radius: 14px; overflow: hidden; display: block; background: var(--card); color: #F2F4F7; text-decoration: none; outline: 1px solid color-mix(in srgb, #F2F4F7 22%, transparent); outline-offset: -1px; }
+html.tvw .epcard img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+html.tvw .epcard .epshade { position: absolute; inset: 0; background: linear-gradient(180deg, rgba(12, 15, 20, 0.1) 0%, rgba(12, 15, 20, 0.6) 42%, rgba(12, 15, 20, 0.94) 100%); }
+html.tvw .epcard .eptext { position: absolute; left: 14px; right: 14px; bottom: 10px; display: flex; flex-direction: column; gap: 2px; }
+html.tvw .epcard em { font-style: normal; font-size: 10px; line-height: 14px; letter-spacing: 0.08em; text-transform: uppercase; opacity: 0.85; }
+html.tvw .epcard b { font-size: 16px; line-height: 20px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+html.tvw .epcard .epo { font-size: 12px; line-height: 16px; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+html.tvw .epcard .epfoot { display: flex; justify-content: space-between; gap: 10px; margin-top: 3px; font-size: 11px; line-height: 14px; opacity: 0.85; }
+html.tvw .epcard .eptick { position: absolute; right: 10px; top: 10px; display: flex; width: 22px; height: 22px; align-items: center; justify-content: center; border-radius: 50%; background: rgba(12, 15, 20, 0.6); }
+html.tvw .epcard.tvf { background-color: var(--card) !important; color: #F2F4F7 !important; box-shadow: 0 0 0 2px var(--tvon); transform: scale(1.03); }
+html.tvw .epcard.tvf *:not(img) { color: #F2F4F7 !important; }
 html.tvw.tvdetail .fyhero .nhbtns .fyctl { position: static; display: flex; gap: 8px; margin: 0; }   /* the trailer and favourite buttons join the buttons' line (moved there by the TV layer) */
 /* Rows that slide sideways clip whatever sticks out above and below them: give them room for a card that grows in focus
    without moving anything (the padding added is taken back as margin). */

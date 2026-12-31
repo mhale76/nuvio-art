@@ -817,6 +817,31 @@ rebuilt in Home TV's own TV layer. All of it is TV mode only (`TVW`, `html.tvw`)
 Not done yet from Nuvio: the side menu collapsed to icons; a long-press menu on a card;
 trailers playing in the hero; poster-shaped cards; logos in place of titles.
 
+### 0.38.0: icon side menu, Nuvio's title page, every move a glide (31 Dec)
+
+Mark, 11:24, with 0.37 on the TV ("Great update"): the side menu uses too much space
+(Nuvio has icons, opening on Back or all the way left); the title page still jumps (to the
+Resume button, to the table of info) and says too much; copy Nuvio for series and episodes;
+use Nuvio's details page with our button strip. TV mode only.
+
+- **Side menu.** Icons only, 68 wide, on the four main pages. It opens out over the page
+  (the page does not move) when it has the focus: Left from the first thing on a line, or
+  Back on Home. Back again there is for the TV app. A title's or a programme's page has no
+  menu, so it has the full width.
+- **Title page.** Nuvio's order on the first screen: title, the line of buttons, who made
+  it, what it is, the description. The About text, the "You are on" card and the table of
+  facts are left out on a TV: everything in them is already on the first screen.
+- **Episodes.** Season chips, then one line of picture cards that slides (picture, number,
+  name, what happens, length, date, a tick when watched, "you are here"). OK on a card opens
+  the series in Nuvio; a Nuvio link cannot name an episode.
+- **Glide.** Every move of the page, down or sideways, is animated by the TV layer itself
+  (ease-out, about a third of a second), not left to the browser, so it is the same on a TV
+  whose animations are switched off. On a details page the line in focus settles in the
+  middle of the screen; the top buttons bring the page back to the top.
+
+Still to do on this pattern: the programme page's body (still the phone's list of
+sections); title logos; a long-press menu; trailers in the hero.
+
 Not built yet: sound track choice, subtitles, reminders.
 
 ## Files
