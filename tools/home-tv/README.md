@@ -839,6 +839,9 @@ use Nuvio's details page with our button strip. TV mode only.
   whose animations are switched off. On a details page the line in focus settles in the
   middle of the screen; the top buttons bring the page back to the top.
 
+0.38.1: coming up or down into a line of choices lands on the one in use (the season being
+shown, the episode he is on, the setting chosen), not whichever is nearest.
+
 Still to do on this pattern: the programme page's body (still the phone's list of
 sections); title logos; a long-press menu; trailers in the hero.
 

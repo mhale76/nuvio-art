@@ -1750,6 +1750,12 @@ window.htvPic = function (u, logoId, esc) {
         const far = b ? (dir === 'down' ? b.top - v.bottom : v.top - b.bottom) > v.height * 0.25 : !best;
         if (far) { const was = view.scrollTop, to = Math.max(0, Math.min(view.scrollHeight - view.clientHeight, was + (dir === 'down' ? 1 : -1) * view.clientHeight * 0.5)); if (Math.abs(to - was) > 1) { glide(view, 'scrollTop', to, 380); return; } }
       }
+      // Coming up or down into a line of choices, land on the one in use, not whichever is nearest: the season being
+      // shown (which may be far along the line), the episode he is on, the setting chosen.
+      if (best && (dir === 'up' || dir === 'down')) {
+        const line = best.closest('.chips, .fychips, .seg, .epcards'), from = cur.closest('.chips, .fychips, .seg, .epcards');
+        if (line && line !== from) { const pick = line.querySelector('.chip.on, button.on, .epcard.cur'); if (pick && usable(pick)) best = pick; }
+      }
       if (best) focus(best);
     }
 
