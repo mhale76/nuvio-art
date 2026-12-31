@@ -884,6 +884,26 @@ cannot be opened on an episode, so it would add a step and nothing else.
   twenty seconds later. Nothing else on the account is ever changed, and nothing is changed
   without a button press. `MDBLIST_READONLY=1` hides the buttons and refuses the route.
 
+### 0.40.1: the TV's browser may not zoom; typing starts on key release (31 Dec)
+
+Mark on the Shield with app 0.1.5, 14:36: the Guide's panel was off the side, then
+everything was scaled wrong (both edges cut off, the side menu gone); a channel started
+behind a huge play sign; OK on the Search box flashed the keyboard up and away.
+
+- **Scale.** From 0.36 the TV version asked the TV app's browser for a wider view
+  (1120 or 1280 across) and let the browser shrink it to the screen. App 0.1.4 was the first
+  to honour that, and on the Shield the browser then zoomed itself back in, showing the
+  middle 960 of 1120. Now the view is always the device's own width, fixed at scale 1 and not
+  allowed to zoom (`user-scalable=no`, minimum and maximum scale 1); the text size setting
+  works by the page's own `zoom` alone, which is how app 0.1.2 ran it. The old TV page pins
+  the scale the same way. The page also puts itself back if the browser scrolls it sideways.
+- **Typing.** OK on a box now starts the typing when the key is let go, and an Enter in the
+  first 0.7 seconds is not taken as "done": the TV's keyboard was getting the tail of the
+  same press and closing itself.
+- **Player.** The video has a blank stand-in picture, so the browser no longer draws its own
+  play sign across the screen while a channel starts.
+- The screen report to `/api/app/log` now carries the browser's own zoom and scroll width.
+
 Not built yet: sound track choice, subtitles, reminders.
 
 ## Files

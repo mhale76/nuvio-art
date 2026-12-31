@@ -1014,7 +1014,7 @@ window.htvPic = function (u, logoId, esc) {
   // the screen with the whole stage instead.
   function ensureStage() {
     if (document.getElementById('stage')) return;
-    document.getElementById('player').innerHTML = '<div class="stage show" id="stage"><video id="v" playsinline controls controlslist="nofullscreen"></video>' +
+    document.getElementById('player').innerHTML = '<div class="stage show" id="stage"><video id="v" playsinline controls controlslist="nofullscreen" poster="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7"></video>' +
       '<div class="over" id="over"></div><div class="pinfo" id="pinfo" hidden></div>' +
       '<div class="hud"><button class="rb wide" data-leave>' + ICON.back + '<span class="lbl">Back</span></button>' +
       '<button class="rb wide" data-list aria-label="Channels">' + ICON.list + '<span class="lbl">Channels</span></button><span style="flex:1"></span>' +
@@ -1630,13 +1630,15 @@ window.htvPic = function (u, logoId, esc) {
     root.classList.add('tvw');
     const T = { from: '', mem: new Map(), last: null, edit: null };
 
-    // ----- size. The page is laid out at a fixed width and fitted to the screen: a narrower layout is bigger text.
+    // ----- size. The page is drawn as if the screen were WIDTH wide and shrunk to fit: a narrower layout is bigger text.
+    // The browser's own view stays the device's width at scale 1 and is not allowed to zoom. (0.36 to 0.40 asked the
+    // TV app's browser for a wider view instead; on the Shield it then zoomed in by itself and cut both sides off.)
     const WIDTH = { normal: 1280, large: 1120, larger: 960 };
+    const PIN = 'width=device-width, initial-scale=1, minimum-scale=1, maximum-scale=1, user-scalable=no';
     function fit() {
       const want = WIDTH[store.get('tvwsize', 'large')] || WIDTH.large;
       const m = document.querySelector('meta[name="viewport"]');
-      if (m && m.getAttribute('content') !== 'width=' + want) m.setAttribute('content', 'width=' + want);
-      // Where the browser keeps its own width whatever the page asks (a PC browser, the TV app before 0.1.4): zoom instead.
+      if (m && m.getAttribute('content') !== PIN) m.setAttribute('content', PIN);
       const z = Math.abs(window.innerWidth - want) > 8 ? window.innerWidth / want : 1;
       root.style.zoom = z === 1 ? '' : String(z);
       root.style.setProperty('--tvh', Math.round(window.innerHeight / z) + 'px');
@@ -1644,7 +1646,9 @@ window.htvPic = function (u, logoId, esc) {
     }
     window.htvFit = fit;
     fit(); window.addEventListener('resize', fit);
-    setTimeout(() => { try { fetch('/api/app/log', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ kind: 'screen', ui: 'web', w: window.innerWidth, h: window.innerHeight, dpr: window.devicePixelRatio, zoom: root.style.zoom || '1', size: store.get('tvwsize', 'large'), ua: navigator.userAgent }) }).catch(() => {}); } catch (e) { /* best effort */ } }, 3000);
+    // The page itself never scrolls on a TV (the lists inside it do). If the browser moves it anyway, put it back.
+    window.addEventListener('scroll', () => { if (window.scrollX || window.scrollY) window.scrollTo(0, 0); }, { passive: true });
+    setTimeout(() => { try { fetch('/api/app/log', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ kind: 'screen', ui: 'web', w: window.innerWidth, h: window.innerHeight, dpr: window.devicePixelRatio, zoom: root.style.zoom || '1', size: store.get('tvwsize', 'large'), vv: window.visualViewport ? [Math.round(visualViewport.width), Math.round(visualViewport.height), Math.round(visualViewport.scale * 1000) / 1000, Math.round(visualViewport.offsetLeft)] : null, doc: [document.documentElement.scrollWidth, document.documentElement.clientWidth], ua: navigator.userAgent }) }).catch(() => {}); } catch (e) { /* best effort */ } }, 3000);
 
     // ----- what the focus may rest on: links, buttons, boxes, and anything a press lands on (the CLICK list)
     const NATIVE = 'a[href], button, input, select, textarea';
@@ -1829,6 +1833,11 @@ window.htvPic = function (u, logoId, esc) {
       H.moved = Date.now();
     });
     document.addEventListener('focusout', (ev) => { const el = ev.target; if (el && el.classList) el.classList.remove('tvf'); if (isBox(el) && T.edit === el) { el.readOnly = true; T.edit = null; } });
+    document.addEventListener('keyup', (ev) => {
+      if (ev.key !== 'Enter' || !T.arm) return;
+      const el = T.arm; T.arm = null;
+      if (document.activeElement === el && isBox(el) && T.edit !== el) { T.editAt = Date.now(); edit(el, true); }
+    }, true);
 
     // ----- Back. True when it did something; false at the top of Home, where the TV app then offers to leave.
     function goBack() {
@@ -1914,7 +1923,9 @@ window.htvPic = function (u, logoId, esc) {
       // typing in a box
       if (isBox(el)) {
         const typing = T.edit === el;
-        if (k === 'Enter') { ev.preventDefault(); if (typing) { edit(el, false); move('down'); } else edit(el, true); return; }
+        // OK starts the typing when the key is let go, not when it goes down: the TV's keyboard opens on top of the page,
+        // and a key still held as it opens is taken by that keyboard as its own "done", which shut it again at once.
+        if (k === 'Enter') { ev.preventDefault(); if (ev.repeat) return; if (typing) { if (Date.now() - (T.editAt || 0) > 700) { edit(el, false); move('down'); } } else T.arm = el; return; }
         if (typing && (k === 'ArrowDown' || k === 'ArrowUp')) { ev.preventDefault(); edit(el, false); move(DIR[k]); return; }
         if (typing && BACK.includes(k)) { ev.preventDefault(); edit(el, false); return; }
         if (typing) return;                                                       // letters, Backspace, Left and Right belong to the box
@@ -2032,7 +2043,7 @@ window.htvPic = function (u, logoId, esc) {
   root.id = 'tv';
   root.innerHTML = '<div class="tvstage" id="tvstage"><header class="tvmenu" id="tvmenu"></header><div class="tvbody"><section class="f tvspot tvfyhero" id="tvhero" tabindex="0" data-k="hero" hidden></section><div class="tvscroll" id="tvscroll"></div></div>' +
     '<div class="tvpanel" id="tvpanel" hidden></div>' +
-    '<div class="tvplayer" id="tvplayer" hidden><video id="tvv" playsinline></video><div class="tvstrip" id="tvstrip"></div><div class="tvmsg" id="tvmsg" hidden></div></div></div>';
+    '<div class="tvplayer" id="tvplayer" hidden><video id="tvv" playsinline poster="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7"></video><div class="tvstrip" id="tvstrip"></div><div class="tvmsg" id="tvmsg" hidden></div></div></div>';
   document.body.appendChild(root);
   const stage = document.getElementById('tvstage'), menu = document.getElementById('tvmenu'), scroll = document.getElementById('tvscroll'),
     panel = document.getElementById('tvpanel'), player = document.getElementById('tvplayer'), video = document.getElementById('tvv');
@@ -2053,6 +2064,7 @@ window.htvPic = function (u, logoId, esc) {
     stage.style.transform = 'translate(-50%, -50%) scale(' + Math.min(vw / W, vh / H) + ')';
     return changed;
   }
+  { const m = document.querySelector('meta[name="viewport"]'); if (m) m.setAttribute('content', 'width=device-width, initial-scale=1, minimum-scale=1, maximum-scale=1, user-scalable=no'); }   // a TV's browser may not zoom by itself
   window.addEventListener('resize', () => { if (fit() && T.chans.length && !T.play) draw(true); }); fit();
   // Tell the server what size of screen this is (once per load): used to size the pages for the TVs.
   setTimeout(() => { try { fetch('/api/app/log', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ kind: 'screen', ui: 'classic', w: window.innerWidth, h: window.innerHeight, dpr: window.devicePixelRatio, size: textSize(), ua: navigator.userAgent }) }).catch(() => {}); } catch (e) { /* best effort */ } }, 3000);
