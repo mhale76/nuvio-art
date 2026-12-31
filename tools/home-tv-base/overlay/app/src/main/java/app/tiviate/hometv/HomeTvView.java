@@ -69,6 +69,8 @@ public class HomeTvView extends FrameLayout {
         void openScreen(String which);
         /** The app's look, as JSON, for the page to follow. May be called on another thread. */
         String look();
+        /** Back at the top of the page (or on the page the app opened it at): go back to the app's screen before this one. */
+        void leave();
     }
 
     private static final String DEFAULT_URL = "http://192.168.1.29:8412/tvw";
@@ -98,6 +100,9 @@ public class HomeTvView extends FrameLayout {
     // has no such hook.
     private static final String JS_BACK = "(function(){try{return typeof window.hometvBack==='function'"
             + "?(window.hometvBack()?'did':'top'):'none'}catch(e){return 'none'}})()";
+    // True when the page is still on the page the app opened it at, with nothing open over it (%s: that page, quoted).
+    private static final String JS_ENTRY = "(function(){try{var p=typeof window.hometvPlain==='function'?window.hometvPlain():true;"
+            + "return p&&location.hash===%s?'entry':'no'}catch(e){return 'no'}})()";
     // Stops anything the page itself is playing (a trailer), when the screen is left.
     private static final String JS_STOP = "(function(){try{if(typeof window.hometvStop==='function'){window.hometvStop();return}"
             + "var v=document.querySelectorAll('video');for(var i=0;i<v.length;i++){v[i].pause()}}catch(e){}})()";
@@ -115,7 +120,10 @@ public class HomeTvView extends FrameLayout {
     private WebChromeClient.CustomViewCallback fullCallback;
     private boolean offline;
     private boolean reported;
-    private long lastBack;
+    private boolean loaded;         // a Home TV page has finished loading here
+    private String entry = "";      // the page (its #... part) the app's own Discover opened this at; Back there leaves
+    private static long lastBack;
+    private static boolean startSent;
     private int softInput = -1;     // the window's keyboard behaviour before this screen changed it
 
     private final Runnable retry = new Runnable() {
@@ -192,6 +200,7 @@ public class HomeTvView extends FrameLayout {
             }
 
             @Override public void onPageFinished(WebView view, String url) {
+                if (!offline && url != null && isHomeTv(url)) loaded = true;
                 if (!reported && !offline && url != null && isHomeTv(url)) { reported = true; reportStart(); }
             }
 
@@ -263,11 +272,53 @@ public class HomeTvView extends FrameLayout {
         return prefs.getString(PREF_URL, DEFAULT_URL);
     }
 
+    private static String homeOf(Context context) {
+        return context.getSharedPreferences("hometv", Context.MODE_PRIVATE).getString(PREF_URL, DEFAULT_URL);
+    }
+
+    /** The Home TV server's address (no page, no trailing slash), for the app's own screens to ask it for data. */
+    public static String base(Context context) {
+        try {
+            Uri h = Uri.parse(homeOf(context));
+            return h.getScheme() + "://" + h.getAuthority();
+        } catch (Exception e) {
+            return "http://192.168.1.29:8412";
+        }
+    }
+
     private void load() {
         ui.removeCallbacks(retry);
         offline = false;
-        web.loadUrl(home());
+        loaded = false;
+        web.loadUrl(home() + entry);       // the page the app's Discover opened it at, if it was opened at one
         ui.post(focusWeb);
+    }
+
+    /** Opens one page of Home TV (its #... part: a title, a programme). Back on that page leaves this screen. */
+    public void openPage(String hash) {
+        if (hash == null || !hash.startsWith("#")) return;
+        entry = hash;
+        ui.removeCallbacks(retry);
+        if (loaded && !offline) {
+            web.evaluateJavascript("location.hash=" + JSONObject.quote(hash), null);
+        } else {
+            offline = false;
+            loaded = false;
+            web.loadUrl(home() + hash);
+        }
+    }
+
+    /** Opened from the menu, not at a page: if it was left on a page the app opened, it goes back to its own home. */
+    public void openHome() {
+        if (entry.isEmpty()) return;
+        entry = "";
+        if (loaded && !offline) web.evaluateJavascript("location.replace('#/home')", null);
+    }
+
+    /** Gives a link (another app's, or a service's web link) to whichever app on this TV opens it. */
+    public void openLink(String url) {
+        if (url == null || url.isEmpty()) return;
+        handOff(url);
     }
 
     /** True for an address on the Home TV server itself. */
@@ -289,6 +340,11 @@ public class HomeTvView extends FrameLayout {
     /** A short message on screen, from any thread. */
     public void tell(final String text) {
         ui.post(() -> say(text));
+    }
+
+    /** The same, for the app's own screens. */
+    public static void tell(final Context context, final String text) {
+        new Handler(Looper.getMainLooper()).post(() -> Toast.makeText(context, text, Toast.LENGTH_LONG).show());
     }
 
     /** Gives an address to whichever app on this TV opens it, and tells the server what happened. */
@@ -444,7 +500,8 @@ public class HomeTvView extends FrameLayout {
         try {
             PackageManager pm = getContext().getPackageManager();
             JSONObject note = new JSONObject();
-            note.put("kind", "start");
+            note.put("kind", startSent ? "web" : "start");
+            startSent = true;
             note.put("base", true);
             note.put("app", BuildConfig.VERSION_NAME);
             note.put("android", Build.VERSION.RELEASE + " (API " + Build.VERSION.SDK_INT + ")");
@@ -459,19 +516,46 @@ public class HomeTvView extends FrameLayout {
 
     /** A note for the Home TV server about something the app did for the page. */
     public void note(String kind, String what, boolean ok) {
+        note(getContext(), kind, what, ok);
+    }
+
+    /** The same, for the app's own screens. */
+    public static void note(Context context, String kind, String what, boolean ok) {
         try {
             JSONObject n = new JSONObject();
             n.put("kind", kind);
             n.put("what", what);
             n.put("ok", ok);
             n.put("base", true);
-            report(n);
+            report(homeOf(context), n);
         } catch (Exception ignored) { }
     }
 
+    /** Once per start, from the app's own Discover (which shows before any page loads): which TV this is and its apps. */
+    public static void started(Context context) {
+        if (startSent) return;
+        startSent = true;
+        try {
+            JSONObject note = new JSONObject();
+            note.put("kind", "start");
+            note.put("base", true);
+            note.put("screen", "discover");
+            note.put("app", BuildConfig.VERSION_NAME);
+            note.put("android", Build.VERSION.RELEASE + " (API " + Build.VERSION.SDK_INT + ")");
+            note.put("device", Build.MANUFACTURER + " " + Build.MODEL);
+            JSONArray apps = new JSONArray();
+            for (Map.Entry<String, String> a : tvApps(context.getPackageManager()).entrySet()) apps.put(a.getValue() + " | " + a.getKey());
+            note.put("apps", apps);
+            report(homeOf(context), note);
+        } catch (Exception ignored) { }
+    }
+
+    private void report(JSONObject note) {
+        report(home(), note);
+    }
+
     /** Sends a note to the Home TV server (and nowhere else), off the main thread. Losing one does not matter. */
-    private void report(final JSONObject note) {
-        final String home = home();
+    private static void report(final String home, final JSONObject note) {
         new Thread(() -> {
             try {
                 Uri h = Uri.parse(home);
@@ -500,6 +584,7 @@ public class HomeTvView extends FrameLayout {
     private void showOffline() {
         if (offline) return;
         offline = true;
+        loaded = false;
         String at = TextUtils.htmlEncode(home());
         String page = "<!doctype html><meta charset=utf-8><meta name=viewport content='width=device-width, initial-scale=1'>"
                 + "<style>body{margin:0;background:#0C0F14;color:#fff;font:28px sans-serif;display:flex;height:100vh;"
@@ -556,26 +641,45 @@ public class HomeTvView extends FrameLayout {
         fullCallback = null;
     }
 
-    /** Back on the remote: the page first; at its top, a second press leaves the app. */
+    /** Back on the remote: the page first; at its top (or on the page the app opened it at), back to the app's own screen. */
     public void back() {
         if (fullView != null) { leaveFull(); return; }
         keyboard(false);                                        // Back always puts the TV's keyboard away
-        if (offline) { leaveOrAsk(); return; }
+        if (offline) { leave(); return; }
+        if (entry.isEmpty()) { pageBack(); return; }
+        web.evaluateJavascript(String.format(JS_ENTRY, JSONObject.quote(entry)), v -> {
+            if (v != null && v.contains("entry")) {
+                entry = "";
+                web.evaluateJavascript("location.replace('#/home')", null);
+                leave();
+            } else {
+                pageBack();
+            }
+        });
+    }
+
+    private void pageBack() {
         web.evaluateJavascript(JS_BACK, v -> {
             String r = v == null ? "" : v.replace("\"", "");
             if ("did".equals(r)) return;
             if ("none".equals(r) && web.canGoBack()) { web.goBack(); return; }
-            leaveOrAsk();
+            leave();
         });
     }
 
-    private void leaveOrAsk() {
+    private void leave() {
+        entry = "";
+        if (host != null) host.leave(); else askLeave(getContext());
+    }
+
+    /** Back with nowhere left to go: a second press within a moment leaves the app. */
+    public static void askLeave(Context context) {
         long now = SystemClock.uptimeMillis();
         if (now - lastBack < 2500) {
-            if (activity != null) activity.finish();
+            if (context instanceof Activity) ((Activity) context).finish();
         } else {
             lastBack = now;
-            Toast.makeText(getContext(), "Press Back again to leave", Toast.LENGTH_SHORT).show();
+            Toast.makeText(context, "Press Back again to leave", Toast.LENGTH_SHORT).show();
         }
     }
 

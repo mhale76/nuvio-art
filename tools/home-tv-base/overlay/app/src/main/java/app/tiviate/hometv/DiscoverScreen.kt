@@ -1,5 +1,6 @@
 package app.tiviate.hometv
 
+import android.content.Context
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
@@ -8,24 +9,73 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.viewinterop.AndroidView
+import app.tiviate.AppGraph
 import app.tiviate.ui.LocalGraph
 import app.tiviate.ui.LocalNavigator
+import app.tiviate.ui.Navigator
 import app.tiviate.ui.LocalScreenActive
 import app.tiviate.ui.Screen
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
-/** What the app's own screens need to know about Home TV's Discover screen. */
+/** What the app's own screens need to know about Home TV's Discover screens, and what the two of them share. */
 object HomeTv {
     /** Discover is the app's home on a TV: Back on the bare TV guide goes there, not out of the app. */
     @JvmField var home: Boolean = true
 
     /** The channel on now was started from Discover: Back from the picture returns there, once. */
     @JvmField var fromDiscover: Boolean = false
+
+    /** The rows last shown, so Discover is drawn at once when it is come back to. */
+    internal var rows: List<DRow>? = null
+
+    /** Where the focus was on Discover (a row and a card), to come back to. */
+    internal var lastRow: String = ""
+    internal var lastCard: String = ""
+
+    /** Set while Discover's own side menu is open: closes it. */
+    internal var closeMenu: (() -> Unit)? = null
+
+    /** The side menu's Discover entry: on Discover it only closes the menu. */
+    fun goDiscover(nav: Navigator) {
+        val close = closeMenu
+        if (close != null) close() else nav.push(Screen.Discover)
+    }
+
+    /** The side menu's "Discover (web)" entry: Home TV's own page, at its home. */
+    fun goWeb(context: Context, nav: Navigator) {
+        HomeTvView.obtain(context).openHome()
+        nav.push(Screen.DiscoverWeb)
+    }
+
+    /**
+     * Plays a live channel named by Home TV in the app's own player. Home TV names the channel as it knows it; this
+     * app numbers channels its own way, so the name decides, then Home TV's id, then the start of the name.
+     */
+    fun play(graph: AppGraph, context: Context, id: String?, name: String?) {
+        graph.appScope.launch {
+            val pid = graph.settings.settings.first().activePlaylistId
+            val all: List<app.tiviate.data.db.ChannelEntity> = if (pid == null) emptyList() else graph.db.channels().allInPlaylist(pid).filter { !it.hidden }
+            val want = HomeTvView.plain(name)
+            val found = all.firstOrNull { want.isNotEmpty() && HomeTvView.plain(it.name) == want }
+                ?: all.firstOrNull { !id.isNullOrEmpty() && it.stableKey == id }
+                ?: all.firstOrNull { want.length >= 4 && HomeTvView.plain(it.name).startsWith(want) }
+            val shown = name ?: ""
+            if (found == null) {
+                HomeTvView.note(context, "play", "$shown (not in this app's list)", false)
+                HomeTvView.tell(context, "\"$shown\" is not in this app's channel list")
+                return@launch
+            }
+            HomeTvView.note(context, "play", shown + " -> " + found.number + " " + found.name, true)
+            fromDiscover = true
+            graph.openChannel.value = found.playlistId to found.stableKey
+        }
+    }
 }
 
 /**
- * Home TV's Discover screen: Home TV's own page ([HomeTvView]) shown as one of the app's screens. A live card on the
+ * Home TV's own page ([HomeTvView]) shown as one of the app's screens: "Discover (web)" in the side menu, and where
+ * the app's own Discover ([DiscoverHomeScreen]) opens a film's, a series' or a programme's page. A live card on the
  * page plays in the app's own player; its menu opens the app's guide, Sports and Radar.
  */
 @Composable
@@ -36,26 +86,7 @@ fun DiscoverScreen() {
     val view = remember(context) { HomeTvView.obtain(context) }
     val host = remember(graph, nav, view) {
         object : HomeTvView.Host {
-            // The page names the channel as Home TV knows it; this app numbers channels its own way, so the name decides.
-            override fun playChannel(id: String?, name: String?, number: Int) {
-                graph.appScope.launch {
-                    val pid = graph.settings.settings.first().activePlaylistId
-                    val all: List<app.tiviate.data.db.ChannelEntity> = if (pid == null) emptyList() else graph.db.channels().allInPlaylist(pid).filter { !it.hidden }
-                    val want = HomeTvView.plain(name)
-                    val found = all.firstOrNull { want.isNotEmpty() && HomeTvView.plain(it.name) == want }
-                        ?: all.firstOrNull { !id.isNullOrEmpty() && it.stableKey == id }
-                        ?: all.firstOrNull { want.length >= 4 && HomeTvView.plain(it.name).startsWith(want) }
-                    val shown = name ?: ""
-                    if (found == null) {
-                        view.note("play", "$shown (not in this app's list)", false)
-                        view.tell("\"$shown\" is not in this app's channel list")
-                        return@launch
-                    }
-                    view.note("play", shown + " -> " + found.number + " " + found.name, true)
-                    HomeTv.fromDiscover = true
-                    graph.openChannel.value = found.playlistId to found.stableKey
-                }
-            }
+            override fun playChannel(id: String?, name: String?, number: Int) = HomeTv.play(graph, context, id, name)
 
             override fun openScreen(which: String?) {
                 when (which) {
@@ -78,6 +109,11 @@ fun DiscoverScreen() {
                 val accent = String.format("%06X", s.accent.argb and 0xFFFFFFL)
                 return "{\"accent\":\"#" + accent + "\",\"background\":\"" + s.backgroundTheme.name + "\",\"fontScale\":" + s.fontSize.scale +
                     ",\"panelTransparency\":" + s.panelTransparency + ",\"animations\":" + s.animations + "}"
+            }
+
+            // Back at the page's top, or on the page the app's own Discover opened it at: the screen before this one.
+            override fun leave() {
+                if (!nav.back()) nav.replaceAll(Screen.Discover)
             }
         }
     }

@@ -81,7 +81,7 @@ const os = require('os');
 const crypto = require('crypto');
 const { spawn, spawnSync } = require('child_process');
 
-const VERSION = '0.42.0';
+const VERSION = '0.43.0';
 const DISPATCHARR = (process.env.DISPATCHARR_URL || 'http://192.168.1.29:9191').replace(/\/$/, '');
 const PORT = parseInt(process.env.PORT || '8412', 10);
 const REFRESH_MS = parseInt(process.env.REFRESH_MINUTES || '30', 10) * 60000;
@@ -2657,6 +2657,73 @@ async function catchUps(now, seenShow, tvPart, hide) {
   if (looked) { catchKept.at = now; catchKept.list = out; }
   return out;
 }
+// The For you page as rows of cards ready to draw, for the native Discover screen in the TVphile-based app (0.43.0).
+// Same content and order as the page's own rows (drawForYou in app.js), worked out here so the app only has to draw.
+// Each card says what it shows (title, a line under it, a tag, a picture), what the hero says when it has the focus
+// (kicker, facts, description, backdrop), and what OK does ("go"): play a channel in the app, open a page of Home TV,
+// follow a link of Home TV's (catch-up), or open another app's link.
+function discoverRows(j, now, origin) {
+  const U = (p, size) => (/^https?:\/\//.test(p || '') ? p : /^\//.test(p || '') ? j.img + size + p : '');
+  const pic = (x, still) => U(still, 'w300') || U(x.backdrop, 'w780') || U(x.poster, 'w342');
+  const lab = (c) => (c.num == null ? '' : c.num + ' ') + c.name;
+  const day0 = (t) => { const d = new Date(t); return new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime(); };
+  const dayName = (t) => { const n = Math.round((day0(t) - day0(now)) / 86400000);
+    return n === 0 ? 'Today' : n === 1 ? 'Tomorrow' : n === -1 ? 'Yesterday' : new Date(t).toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' }); };
+  const when = (t) => dayName(t) + ' ' + hhmm(t);
+  const ago = (t) => { const d = Math.floor((now - t) / 86400000); return d <= 0 ? 'Today' : d === 1 ? 'Yesterday' : d < 7 ? d + ' days ago' : d < 60 ? Math.round(d / 7) + ' weeks ago' : Math.round(d / 30) + ' months ago'; };
+  const ep = (x) => (x.s != null && x.e != null ? 'S' + x.s + ' E' + x.e : '');
+  const kindYear = (x) => [x.kind === 'tv' ? 'Series' : 'Film', x.year || '', x.rating ? 'rated ' + x.rating : ''].filter(Boolean).join(' \u00b7 ');
+  const date = (iso) => new Date(iso + 'T12:00:00').toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' });
+  // a channel with a programme on it
+  const chItem = (key, c, reason, extra) => {
+    const live = !!(c.s && c.e && c.s <= now && c.e > now);
+    return Object.assign({ k: key, t: c.t || 'No information', sub: live ? 'Until ' + hhmm(c.e) : c.s ? when(c.s) : '', tag: live ? 'On now' : '', ch: lab(c),
+      bar: live ? Math.max(0, Math.min(100, Math.round(100 * (now - c.s) / (c.e - c.s)))) : null, img: U(c.img, 'w780'), poster: '', logo: c.logo ? origin + '/logo/' + c.id : '', live,
+      kicker: reason || (live ? 'On now' : ''), where: lab(c), meta: [c.s ? hhmm(c.s) + (c.e ? ' to ' + hhmm(c.e) : '') : '', live ? Math.max(1, Math.round((c.e - now) / 60000)) + ' min left' : ''].filter(Boolean),
+      desc: c.desc || '', back: U(c.img, 'w1280'),
+      go: live ? { type: 'channel', id: String(c.id), name: c.name, num: c.num == null ? -1 : c.num } : { type: 'page', hash: '#/prog/' + c.id + '/' + c.s } }, extra);
+  };
+  // a film or series
+  const tItem = (row, x, reason, extra) => {
+    const tv = x.tv, live = !!(x.live && tv && tv.on && !tv.loop);
+    return Object.assign({ k: row + ':' + x.kind + ':' + (x.tmdb || x.imdb || x.title), t: x.title, sub: '', tag: '', ch: tv ? lab(tv) : '', bar: null,
+      img: pic(x), poster: U(x.poster, 'w342'), logo: '', live,
+      kicker: reason || '', where: tv ? lab(tv) : (x.svc || ''), meta: [ep(x), x.kind === 'tv' ? 'Series' : 'Film', x.year ? String(x.year) : '', x.rating ? 'Rated ' + x.rating : ''].filter(Boolean),
+      desc: x.desc || '', back: U(x.backdrop, 'w1280') || U(x.poster, 'w780'),
+      go: live ? { type: 'channel', id: String(tv.ch), name: tv.name, num: tv.num == null ? -1 : tv.num }
+        : x.tmdb ? { type: 'page', hash: '#/title/' + (x.kind === 'tv' ? 'tv' : 'movie') + '/' + x.tmdb } : x.nuvio ? { type: 'app', url: x.nuvio } : { type: 'page', hash: '#/search' } }, extra);
+  };
+  const on = !!(j.me && j.me.connected), rows = [];
+  const row = (id, title, shape, items) => { const seen = new Set(), list = items.filter((x) => x && !seen.has(x.k) && seen.add(x.k)); if (list.length) rows.push({ id, title, shape, items: list }); };
+  const pick = (x) => (x.chan ? chItem('pick:ch:' + x.chan.id + (x.watched != null ? ':' + x.chan.s : ''), x.chan, x.reason) : tItem('pick', x, x.reason, { sub: x.reason || '' }));
+  row('picks', 'Picks for now', 'wide', (j.picks || []).filter((x) => on || ['fresh', 'filmtv', 'sport', 'poplive'].indexOf(x.why) >= 0).map(pick));
+  row('live', 'Live now', 'wide', (j.liveNow || []).filter((x) => on || ['sport', 'poplive'].indexOf(x.why) >= 0).map((x) => (x.chan ? chItem('live:ch:' + x.chan.id, x.chan, x.reason)
+    : x.tv ? tItem('live', x, x.reason, { tag: 'On now', sub: String(x.reason || '').replace(/, on now$/, '') }) : null)));
+  if (on) {
+    row('continue', 'Continue watching', 'wide', (j.tvPart || []).map((x) => { const c = x.chan, why = c.on ? 'Still on, ' + x.left + ' min left' : 'Part-watched on TV';
+      return chItem('part:ch:' + c.id + ':' + c.s, c, why, { tag: 'TV', sub: c.on ? 'Still on, ' + x.left + ' min left' : 'Watched ' + x.watched + ' min, ' + dayName(c.s).toLowerCase(),
+        bar: Math.min(100, Math.round(100 * x.watched / Math.max(1, (c.e - c.s) / 60000))) }); })
+      .concat((j.resume || []).map((x) => tItem('carry', x, 'Carry on' + (x.left ? ', ' + x.left + ' min left' : ''), { bar: Math.round(x.pct), sub: [ep(x), x.left ? x.left + ' min left' : Math.round(x.pct) + '% watched'].filter(Boolean).join(' \u00b7 ') }))));
+    row('upnext', 'Up next', 'wide', (j.next || []).map((x) => tItem('next', x, 'Next episode', { img: pic(x, x.still), sub: [ep(x), x.epTitle || 'Next episode'].filter(Boolean).join(' \u00b7 ') }))
+      .concat((j.nextFilm || []).map((x) => tItem('nextfilm', x, 'Next film, after ' + x.after, { sub: 'After ' + x.after }))));
+  }
+  const svcs = j.services || [], mixed = [];
+  for (let n = 0; n < 4; n++) svcs.forEach((r) => { if (r.items[n]) mixed.push(r.items[n]); });
+  row('new', 'New on your services', 'poster', mixed.map((x) => tItem('new', x, 'New on ' + x.svc, { tag: x.svc || '', sub: kindYear(x) + (x.seen ? ' \u00b7 seen some' : '') })));
+  row('films', 'Films on TV, today and tomorrow', 'wide', (j.filmsTv || []).map((f) => chItem('film:ch:' + f.ch + ':' + f.s, { id: f.ch, num: f.num, name: f.name, logo: f.logo, img: f.wide ? j.img + 'w780' + f.wide : f.img, t: f.t, s: f.s, e: f.e, desc: f.desc || '' },
+    f.on ? 'Film, on now' : 'Film on TV', Object.assign({ sub: (f.on ? 'Until ' + hhmm(f.e) : when(f.s)) + ' \u00b7 ' + lab(f) + (f.rating ? ' \u00b7 rated ' + f.rating : '') },
+      !f.on && f.tmdb ? { go: { type: 'page', hash: '#/title/movie/' + f.tmdb } } : {}))));
+  row('catch', 'Catch up', 'wide', (j.catchUp || []).map((m) => chItem('catch:ch:' + m.ch + ':' + m.s, { id: m.ch, num: m.num, name: m.name, logo: m.logo, img: m.wide ? j.img + 'w780' + m.wide : m.img, t: m.t, s: m.s, e: m.e },
+    (on && m.why) || 'Shown ' + dayName(m.s).toLowerCase(), { tag: m.svc || '', sub: dayName(m.s) + ', ' + hhmm(m.s) + ' \u00b7 ' + lab(m), live: false, bar: null,
+      go: { type: 'link', url: origin + '/go/catch?ch=' + encodeURIComponent(m.ch) + '&s=' + m.s } })));
+  if (on) {
+    row('soon', 'New episodes coming', 'wide', (j.soon || []).map((x) => tItem('soon', x, 'New episode on ' + date(x.soon), { img: pic(x, x.still), sub: [ep(x), date(x.soon)].filter(Boolean).join(' \u00b7 ') })));
+    row('recent', 'Watched lately', 'wide', (j.recent || []).map((x) => tItem('recent', x, 'Watched ' + ago(x.at).toLowerCase(), { tag: x.tv ? 'On TV' : '', sub: ago(x.at) })));
+    row('watchlist', 'Watchlist', 'poster', (j.watchlist || []).map((x) => tItem('wl', x, 'On your watchlist', { tag: x.seen ? 'Seen' : '', sub: kindYear(x) })));
+  }
+  return { now, connected: on, status: (j.me && j.me.status) || '', rows };
+}
+
 async function forYou(now, hol) {
   const fyKey = hol ? 'hol' : 'auto';
   if (fy.body && fy.key === fyKey && now - fy.at < 60000) return fy.body;
@@ -3110,6 +3177,7 @@ async function handle(req, res) {
   // FY_TEST=1 (tests only) lets a request say what time it is, to see another slot.
   const fyNow = process.env.FY_TEST === '1' && +url.searchParams.get('at') ? +url.searchParams.get('at') : now;
   if (p === '/api/foryou') return json(res, 200, await forYou(fyNow, url.searchParams.get('hol') === '1'));
+  if (p === '/api/discover') return json(res, 200, discoverRows(await forYou(fyNow, url.searchParams.get('hol') === '1'), fyNow, 'http://' + (req.headers.host || 'localhost')));
   if (p === '/api/fy/tap' && req.method === 'POST') {
     let raw = '';
     for await (const chunk of req) { raw += chunk; if (raw.length > 2000) return json(res, 413, { error: 'too long' }); }

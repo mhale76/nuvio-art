@@ -1967,6 +1967,9 @@ window.htvPic = function (u, logoId, esc) {
       if (typeof i.playerState === 'number') { tr.playing = i.playerState === 1 || i.playerState === 3; if (i.playerState === 0) closeTrailer(); }
     });
     window.hometvBack = goBack;
+    // For the TV app, which opens a title's page from its own Discover: true when nothing is open over the page (a trailer,
+    // a box being typed in, the programme sheet), so Back there can leave the page instead of closing something.
+    window.hometvPlain = () => { const sh = document.getElementById('sheet'); return !(tr.box || T.edit || (sh && sh.firstElementChild)); };
     window.hometvStop = () => { closeTrailer(); if (!S.play) return false; stopPlay(); if (S.page === 'watch') { if (history.length > 1) history.back(); else location.replace('#/home'); } return true; };
 
     // ----- keys

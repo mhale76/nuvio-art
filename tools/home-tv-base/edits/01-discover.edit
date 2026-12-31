@@ -1,4 +1,4 @@
-Home TV: the Discover screen, its place in the side menu, and what Back does around it.
+Home TV: the Discover screens (the app's own, and Home TV's page), their place in the side menu, and what Back does around them.
 Each block must match the named file exactly once, or the build stops.
 
 @@ file: app/src/main/java/app/tiviate/ui/Navigator.kt
@@ -6,8 +6,10 @@ Each block must match the named file exactly once, or the build stops.
     data object Player : Screen
 @@ replace
     data object Player : Screen
-    /** Home TV: Home TV's own page, the app's home on a TV (app.tiviate.hometv.DiscoverScreen). */
+    /** Home TV: Discover, the app's home on a TV, drawn by the app from Home TV's rows (app.tiviate.hometv.DiscoverHomeScreen). */
     data object Discover : Screen
+    /** Home TV: Home TV's own page: "Discover (web)", and a title's or programme's page (app.tiviate.hometv.DiscoverScreen). */
+    data object DiscoverWeb : Screen
 @@ end
 
 @@ file: app/src/main/java/app/tiviate/ui/AppRoot.kt
@@ -22,7 +24,8 @@ Each block must match the named file exactly once, or the build stops.
                 Screen.Welcome -> WelcomeScreen()
 @@ replace
                 Screen.Loading -> Unit
-                Screen.Discover -> app.tiviate.hometv.DiscoverScreen()
+                Screen.Discover -> app.tiviate.hometv.DiscoverHomeScreen()
+                Screen.DiscoverWeb -> app.tiviate.hometv.DiscoverScreen()
                 Screen.Welcome -> WelcomeScreen()
 @@ end
 
@@ -32,25 +35,40 @@ import androidx.compose.material.icons.rounded.LiveTv
 @@ replace
 import androidx.compose.material.icons.rounded.LiveTv
 import androidx.compose.material.icons.rounded.Home
+import androidx.compose.material.icons.rounded.Public
 @@ end
 @@ find
     val movable = buildMap {
         put("rail_search", RailEntryRow(Icons.Rounded.Search, t("Search"), "rail_search", onSearch))
 @@ replace
-    // Home TV: Discover (Home TV's own page) and Nuvio (opens the Nuvio app).
+    // Home TV: Discover (the app's own), Discover (web) (Home TV's page) and Nuvio (opens the Nuvio app).
     val homeNav = app.tiviate.ui.LocalNavigator.current
     val homeContext = androidx.compose.ui.platform.LocalContext.current
+    val homeOnDiscover = homeNav.current == app.tiviate.ui.Screen.Discover
     val movable = buildMap {
-        put("rail_discover", RailEntryRow(Icons.Rounded.Home, "Discover", "rail_discover", { homeNav.push(app.tiviate.ui.Screen.Discover) }))
+        put("rail_discover", RailEntryRow(Icons.Rounded.Home, "Discover", "rail_discover", { app.tiviate.hometv.HomeTv.goDiscover(homeNav) }, selected = homeOnDiscover))
+        put("rail_discover_web", RailEntryRow(Icons.Rounded.Public, "Discover (web)", "rail_discover_web", { app.tiviate.hometv.HomeTv.goWeb(homeContext, homeNav) }))
         put("rail_nuvio", RailEntryRow(Icons.Rounded.Movie, "Nuvio", "rail_nuvio", { app.tiviate.hometv.HomeTvView.openNuvio(homeContext) }))
         put("rail_search", RailEntryRow(Icons.Rounded.Search, t("Search"), "rail_search", onSearch))
+@@ end
+@@ find
+        put("rail_tv", RailEntryRow(Icons.Rounded.LiveTv, "TV", "rail_tv", onTv, selected = here == RailItem.TV))
+@@ replace
+        put("rail_tv", RailEntryRow(Icons.Rounded.LiveTv, "TV", "rail_tv", onTv, selected = here == RailItem.TV && !homeOnDiscover))
+@@ end
+@@ find
+    LaunchedEffect(Unit) { if (focusFirst != null) focusSoon(if (focusFirst == RailItem.LIBRARY) focus["rail_library"] ?: tv else tv) }
+@@ replace
+    LaunchedEffect(Unit) { if (focusFirst != null) focusSoon(if (focusFirst == RailItem.LIBRARY) focus["rail_library"] ?: tv else tv) }
+    // Home TV: the menu opened over Discover starts on Discover (on TV if that entry is hidden).
+    LaunchedEffect(Unit) { if (homeOnDiscover && focusFirst == null) focusSoon(focus["rail_discover"] ?: tv) }
 @@ end
 
 @@ file: app/src/main/java/app/tiviate/data/Settings.kt
 @@ find
 val DEFAULT_MENU_ENTRIES = listOf("rail_search", "rail_assistant", "rail_tv", "rail_sports", "rail_radar", "rail_library", "rail_recordings")
 @@ replace
-val DEFAULT_MENU_ENTRIES = listOf("rail_discover", "rail_search", "rail_assistant", "rail_tv", "rail_sports", "rail_radar", "rail_library", "rail_nuvio", "rail_recordings")
+val DEFAULT_MENU_ENTRIES = listOf("rail_discover", "rail_search", "rail_assistant", "rail_tv", "rail_sports", "rail_radar", "rail_library", "rail_nuvio", "rail_discover_web", "rail_recordings")
 @@ end
 
 @@ file: app/src/main/java/app/tiviate/ui/organise/Managers.kt
@@ -58,7 +76,7 @@ val DEFAULT_MENU_ENTRIES = listOf("rail_discover", "rail_search", "rail_assistan
     "rail_library" to "Movies & Series", "rail_recordings" to "Recordings",
 @@ replace
     "rail_library" to "Movies & Series", "rail_recordings" to "Recordings",
-    "rail_discover" to "Discover", "rail_nuvio" to "Nuvio",
+    "rail_discover" to "Discover", "rail_nuvio" to "Nuvio", "rail_discover_web" to "Discover (web)",
 @@ end
 
 @@ file: app/src/main/java/app/tiviate/ui/player/PlayerScreen.kt

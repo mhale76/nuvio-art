@@ -4,19 +4,24 @@ A build of **TVphile** (https://github.com/Amitk2108/tiviate, GPL-3.0) made on t
 label and signing key. It is the first step of the plan to put Home TV's discovery page inside TVphile
 (project doc `claude/home-tv-tvphile-base-plan.md`).
 
-## What our version adds (stage 1, 31 Dec 2026)
+## What our version adds (N1, 31 Dec 2026)
 
-- **Discover**: a new screen that shows Home TV's own page (`/tvw` on the NAS) inside the app. It is the first entry
-  of the side menu and where the app starts on a TV. A live card on the page plays in the app's own player; the
-  page's menu opens the app's Live TV, TV guide, Sports and Radar, and Nuvio. Film and catch-up links open Nuvio and
-  the services' apps, as in the thin app.
+- **Discover**: the app's home on a TV and the first entry of the side menu, drawn by the app itself in TVphile's own
+  cards, colours and focus (`DiscoverHome.kt`). A hero at the top shows whichever card has the focus; under it are
+  Home TV's rows (picks, Live now, Continue watching, Up next, New on your services, Films on TV, Catch up, New
+  episodes coming, Watched lately, Watchlist), asked for from `/api/discover` on the NAS every two minutes. OK on
+  something on now plays it in the app's player. OK on a film, a series or a later programme opens its page, which
+  for now is Home TV's own page (below); Back there returns to Discover, on the card it was opened from. OK on a
+  catch-up card opens the broadcaster's app. Left at the start of a row, or Back, opens the side menu; Back again
+  there asks before leaving the app.
+- **Discover (web)**: Home TV's own page (`/tvw`) inside the app, as stage 1 had it (`DiscoverScreen.kt`,
+  `HomeTvView.java`). Kept as a menu entry until the app's own Discover and title pages cover everything.
 - **Nuvio** in the side menu: opens the Nuvio app.
 - **Back**: from a channel started on Discover, Back returns to Discover. Back on the bare TV guide goes to Discover.
-  Back at the top of Discover asks before leaving the app.
 - Problem reports are not sent to TVphile's developer from this build.
 
-Where it lives: `overlay/` holds our own files (`app/tiviate/hometv/HomeTvView.java`, ported from the thin app, and
-`DiscoverScreen.kt`), copied into their code. `edits/` holds the few changes to their files, each a find-and-replace
+Where it lives: `overlay/` holds our own files (`app/tiviate/hometv/`: `DiscoverHome.kt`, `DiscoverScreen.kt`, and
+`HomeTvView.java`, ported from the thin app), copied into their code. `edits/` holds the few changes to their files, each a find-and-replace
 that must match exactly once; `Apply.java` makes them and stops the build if one no longer fits. That is how a newer
 TVphile is taken in: change `UPSTREAM`, build, and fix any edit the build names.
 

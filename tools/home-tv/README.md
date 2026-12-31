@@ -952,6 +952,20 @@ The app says so by offering `HomeTVApp.playChannel`. There, and only there:
 Nothing changes in a browser, on a phone, or in the thin app. Tested on the stand-in against a fake app (t47, 18 of
 18); the app itself is compiled on the NAS and first run on a TV by Mark.
 
+### 0.43.0: rows ready to draw, for the app's own Discover (31 Dec)
+
+`GET /api/discover` gives the For you page as rows of cards ready to draw: the same content and order as the page's
+own rows (`drawForYou` in `app.js`), worked out on the server (`discoverRows` in `server.js`) so the TVphile-based
+app only has to draw them. Each card carries what it shows (title, a line under it, a tag, a picture, progress), what
+the hero says when it has the focus (why it is here, facts, description, backdrop), and what OK does: `channel` (play
+it in the app), `page` (a page of Home TV, by its `#/...` part), `link` (a Home TV link that sends on to a service's
+app, as catch-up does) or `app` (another app's link). Rows: picks, live, continue, upnext, new, films, catch, soon,
+recent, watchlist; empty rows are left out, and the personal ones need MDBList connected.
+
+The page gains `window.hometvPlain` (true when no trailer, text box or programme sheet is open over it), which the
+app uses to tell when Back should leave a page it opened. Nothing else changes for a browser, a phone or the thin app.
+Tested on the stand-in: 10 rows from the test data, every card with a title and something for OK to do.
+
 ## Files
 
 | File | What |
