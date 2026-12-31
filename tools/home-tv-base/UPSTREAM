@@ -1,0 +1,4 @@
+# Which TVphile the builder builds as "Home TV base". Change both lines together, to a release tag's commit.
+# Source: https://github.com/Amitk2108/tiviate (GPL-3.0). v1.6.3, 31 Dec 2026.
+version=1.6.3
+commit=df20696a6f0b483c7ea130169a689342c5699ab9

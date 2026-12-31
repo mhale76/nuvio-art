@@ -932,6 +932,13 @@ through the same player, then progress reporting and the polish. This is step on
 
 Not built yet: sound track choice, subtitles, reminders.
 
+### 0.41.1: a second app download, /app2 (31 Dec)
+
+The NAS builder can now make a second app: TVphile's own code under our name ("Home TV base", see
+`tools/home-tv-base`). Home TV serves it at `/app2`, and `/api/app2` (with `?log=1`) says which build is there and
+how the last build went. `/app` and `/api/app` are unchanged and still serve the thin Home TV app. Nothing else in
+Home TV changed.
+
 ## Files
 
 | File | What |

@@ -81,7 +81,7 @@ const os = require('os');
 const crypto = require('crypto');
 const { spawn, spawnSync } = require('child_process');
 
-const VERSION = '0.41.0';
+const VERSION = '0.41.1';
 const DISPATCHARR = (process.env.DISPATCHARR_URL || 'http://192.168.1.29:9191').replace(/\/$/, '');
 const PORT = parseInt(process.env.PORT || '8412', 10);
 const REFRESH_MS = parseInt(process.env.REFRESH_MINUTES || '30', 10) * 60000;
@@ -3060,22 +3060,28 @@ async function handle(req, res) {
     return json(res, 200, { list: appLog });
   }
   // The Android TV app's install file, built on the NAS by the home-tv-build app into /data/app. /app is the short
-  // address typed into the Downloader app on a TV; /api/app says which build is there.
-  if (p === '/app' || p === '/app.apk' || p === '/api/app') {
+  // address typed into the Downloader app on a TV; /api/app says which build is there. /app2 and /api/app2 are the
+  // same for the second app the builder can make: TVphile's own code under our name ("Home TV base"), kept in its
+  // own files so neither build touches the other's.
+  if (p === '/app' || p === '/app.apk' || p === '/api/app' || p === '/app2' || p === '/app2.apk' || p === '/api/app2') {
     const dir = process.env.APP_DIR || '/data/app';
+    const two = p.indexOf('app2') >= 0, api = p.startsWith('/api/');
+    const F = two ? { apk: 'home-tv-base.apk', ver: 'version-base.json', st: 'build-status-base.json', log: 'build-last-base.txt', none: 'The Home TV base app has not been built yet.' }
+      : { apk: 'home-tv.apk', ver: 'version.json', st: 'build-status.json', log: 'build-last.txt', none: 'The Home TV app has not been built yet.' };
     let info = null, size = 0;
-    try { size = fs.statSync(path.join(dir, 'home-tv.apk')).size; info = JSON.parse(fs.readFileSync(path.join(dir, 'version.json'), 'utf8')); } catch (e) { /* no build yet, or no note beside it */ }
-    if (p === '/api/app') {
+    try { size = fs.statSync(path.join(dir, F.apk)).size; } catch (e) { /* no build yet */ }
+    try { info = JSON.parse(fs.readFileSync(path.join(dir, F.ver), 'utf8')); } catch (e) { /* no note beside it */ }
+    if (api) {
       // how the last build went, and the end of its log, left here by the builder
       let last = null, tail = '';
-      try { last = JSON.parse(fs.readFileSync(path.join(dir, 'build-status.json'), 'utf8')); } catch (e) { /* none yet */ }
-      if (url.searchParams.get('log') === '1') { try { tail = fs.readFileSync(path.join(dir, 'build-last.txt'), 'utf8').slice(-16000); } catch (e) { /* none yet */ } }
-      return json(res, 200, { ready: size > 0, version: (info && info.version) || '', at: (info && info.at) || '', size, last, log: tail || undefined });
+      try { last = JSON.parse(fs.readFileSync(path.join(dir, F.st), 'utf8')); } catch (e) { /* none yet */ }
+      if (url.searchParams.get('log') === '1') { try { tail = fs.readFileSync(path.join(dir, F.log), 'utf8').slice(-16000); } catch (e) { /* none yet */ } }
+      return json(res, 200, { ready: size > 0, version: (info && info.version) || '', at: (info && info.at) || '', size, upstream: (info && info.upstream) || undefined, last, log: tail || undefined });
     }
-    if (!size) { res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' }); return res.end('The Home TV app has not been built yet.\n'); }
-    res.writeHead(200, { 'Content-Type': 'application/vnd.android.package-archive', 'Content-Length': size, 'Content-Disposition': 'attachment; filename="home-tv.apk"', 'Cache-Control': 'no-store' });
+    if (!size) { res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' }); return res.end(F.none + '\n'); }
+    res.writeHead(200, { 'Content-Type': 'application/vnd.android.package-archive', 'Content-Length': size, 'Content-Disposition': 'attachment; filename="' + F.apk + '"', 'Cache-Control': 'no-store' });
     if (req.method === 'HEAD') return res.end();
-    return fs.createReadStream(path.join(dir, 'home-tv.apk')).on('error', () => res.destroy()).pipe(res);
+    return fs.createReadStream(path.join(dir, F.apk)).on('error', () => res.destroy()).pipe(res);
   }
   if (p === '/health') {
     const ahead = state.horizon ? Math.round((state.horizon - now) / 360000) / 10 : null;

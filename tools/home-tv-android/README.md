@@ -72,3 +72,8 @@ its log in Home TV's app folder, shown at `/api/app?log=1`.
 
 The Fire TV step that offered a broadcaster's link to Amazon's link handler (0.1.5) is taken out again in 0.1.6: it
 did not land on the programme.
+
+## Which app the builder makes
+
+The file `TARGET` beside `nas-build.sh` holds one word. `shell` builds this app. `base` builds TVphile's code under
+our name instead (`tools/home-tv-base`), to `/app2`. The two builds keep separate files, build numbers and logs.

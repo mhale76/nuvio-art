@@ -34,6 +34,18 @@ get() {      # get <url> <file>
   if command -v curl > /dev/null 2>&1; then curl -fsSL --retry 3 "$1" -o "$2"; else wget -q -O "$2" "$1"; fi
 }
 
+# Which app to build: the file TARGET beside this one says "shell" (the thin Home TV app, below) or "base"
+# (TVphile's code under our name, built by tools/home-tv-base/nas-build-base.sh, which then takes over).
+TARGET=shell
+if get "https://raw.githubusercontent.com/$REPO/$BRANCH/tools/home-tv-android/TARGET" /tmp/target 2> /dev/null; then
+  TARGET=$(tr -d ' \r\n' < /tmp/target)
+fi
+if [ "$TARGET" = base ]; then
+  echo "== $(stamp) TARGET says base: handing over to nas-build-base.sh"
+  get "https://raw.githubusercontent.com/$REPO/$BRANCH/tools/home-tv-base/nas-build-base.sh" /tmp/nas-build-base.sh || finish failed "the base build script could not be downloaded"
+  exec sh /tmp/nas-build-base.sh
+fi
+
 echo "== $(stamp) Home TV Android build, branch $BRANCH"
 printf '{"ok":null,"at":"%s","message":"building"}\n' "$(stamp)" > "$D/status.json"
 java -version 2>&1 | head -1
