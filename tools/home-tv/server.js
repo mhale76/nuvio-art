@@ -82,7 +82,7 @@ const os = require('os');
 const crypto = require('crypto');
 const { spawn, spawnSync } = require('child_process');
 
-const VERSION = '0.50.0';
+const VERSION = '0.50.1';
 const DISPATCHARR = (process.env.DISPATCHARR_URL || 'http://192.168.1.29:9191').replace(/\/$/, '');
 const PORT = parseInt(process.env.PORT || '8412', 10);
 const REFRESH_MS = parseInt(process.env.REFRESH_MINUTES || '30', 10) * 60000;
@@ -923,7 +923,10 @@ async function checkGuess(key, title, url) {
 const LISTINGS = !/^(0|false|no)$/i.test(process.env.LISTINGS || '');
 const ITVX_SEARCH = (process.env.ITVX_SEARCH_URL || 'https://textsearch.prd.oasvc.itv.com/search').replace(/\/+$/, '');
 const ITVX_SITE = (process.env.ITVX_SITE_URL || 'https://www.itv.com').replace(/\/+$/, '');   // where the listing is read
-const ITVX_WEB = 'https://www.itv.com';                                                       // what a link is made of
+const ITVX_WEB = 'https://www.itv.com';
+// itv.com's own pages do not answer this app (tried 1 Jan 2027: every request timed out, nine seconds each), so by
+// default only ITVX's search is asked, which gives the programme's page and a one-off's. ITVX_PAGES=1 asks the pages too.
+const ITVX_PAGES = /^(1|true|yes)$/i.test(process.env.ITVX_PAGES || '');                                                       // what a link is made of
 const C5_API = (process.env.C5_API_URL || 'https://corona.channel5.com').replace(/\/+$/, '');
 const C5_SITE = 'https://www.channel5.com';
 const LIST_GAP_MS = Math.max(0, parseInt(process.env.LIST_GAP_MS || '400', 10) || 0);
@@ -964,7 +967,7 @@ async function itvxFind(title, t, pr, epNo, chName) {
   // a one-off that belongs to a programme (a Christmas special) is an episode of it; a film or a programme stands alone
   const prog = found.of || found.id.slice(0, 2), A = (x) => x.join('a');
   const one = found.id.length === 3 ? found.id : null;
-  const page = await cached('itvx2|' + A(prog), async () => {
+  const page = !ITVX_PAGES ? null : await cached('itvx2|' + A(prog), async () => {
     let html = null;
     try { html = await catalogueGet(ITVX_SITE + '/watch/' + slug(title) + '/' + A(prog), 'text/html'); } catch (e) { return undefined; }
     const m = html && /<script id="__NEXT_DATA__"[^>]*>([\s\S]*?)<\/script>/.exec(html);
@@ -994,31 +997,46 @@ async function itvxFind(title, t, pr, epNo, chName) {
 // 5: its search gives the programme's name in addresses; a series' list gives each episode's.
 async function c5Find(title, t, pr, epNo) {
   const q = '?platform=my5desktop&friendly=1';
-  const show = await cached('c5a|' + norm(title), async () => {
-    let j = null;
-    try { j = JSON.parse(await catalogueGet(C5_API + '/shows/search.json' + q + '&limit=8&query=' + encodeURIComponent(title)) || 'null'); } catch (e) { return undefined; }
-    const hit = ((j && j.shows) || []).find((x) => /^[a-z0-9-]+$/.test(x.f_name || '') && sameName(x.title, title));
-    return hit ? { f: hit.f_name, alone: !!hit.standalone } : { none: true };
+  const show = await cached('c5a2|' + norm(title), async () => {
+    const ask = async (text) => { const j = JSON.parse(await catalogueGet(C5_API + '/shows/search.json' + q + '&limit=8&query=' + encodeURIComponent(text)) || 'null'); return ((j && j.shows) || []).filter((x) => /^[a-z0-9-]+$/.test(x.f_name || '')); };
+    try {
+      let hit = (await ask(title)).find((x) => sameName(x.title, title)), rest = '';
+      // "World's Strongest Man: 2026: The Final": the guide puts the episode after the programme's name
+      const parts = title.split(':').map((x) => x.trim()).filter(Boolean);
+      if (!hit && parts.length > 1) {
+        const found = await ask(parts[0]);
+        for (let k = parts.length - 1; k >= 1 && !hit; k--) { hit = found.find((x) => sameName(x.title, parts.slice(0, k).join(' '))); if (hit) rest = parts.slice(k).join(': '); }
+      }
+      return hit ? { f: hit.f_name, alone: !!hit.standalone, rest } : { none: true };
+    } catch (e) { log('5\'s listing did not answer:', e.message); return undefined; }
   }, 3 * 86400000);
   if (!show || show.none) return null;
   const out = { page: C5_SITE + '/show/' + show.f, ep: '', how: 'listing' };
   if (show.alone || !pr || (t && t.kind === 'movie')) return out;
-  const season = (n) => cached('c5b|' + show.f + '|' + n, async () => {
+  const season = (n) => cached('c5b2|' + show.f + '|' + n, async () => {
     let j = null;
     try { j = JSON.parse(await catalogueGet(C5_API + '/shows/' + show.f + '/seasons/' + encodeURIComponent(n) + '/episodes.json' + q) || 'null'); } catch (e) { return undefined; }
     return ((j && j.episodes) || []).filter((x) => /^[a-z0-9-]+$/.test(x.f_name || '') && /^[a-z0-9-]+$/.test(x.sea_f_name || ''))
-      .map((x) => ({ f: x.f_name, sf: x.sea_f_name, e: Number(x.ep_num) || 0, name: String(x.title || '').slice(0, 80) })).slice(0, 200);
+      .map((x) => ({ f: x.f_name, sf: x.sea_f_name, e: Number(x.ep_num) || 0, name: String(x.title || '').slice(0, 80), from: (Number(x.vod_s) || 0) * 1000 })).slice(0, 200);
   }, 6 * 3600000);
   let hit = null, how = '';
   if (epNo && epNo.s && epNo.e) { hit = ((await season(String(epNo.s))) || []).find((x) => x.e === epNo.e); how = 'by episode number'; }
-  if (!hit && pr.st && norm(pr.st)) {
-    // no numbers in the guide, but the episode has a name: looked for in the two latest series
+  if (!hit) {
+    // no numbers in the guide: by the episode's name, else by when 5 added it (around the time it was shown), in the two latest series
     const all = await cached('c5c|' + show.f, async () => {
       let j = null;
       try { j = JSON.parse(await catalogueGet(C5_API + '/shows/' + show.f + '/seasons.json' + q) || 'null'); } catch (e) { return undefined; }
       return ((j && j.seasons) || []).map((x) => String(x.seasonNumber || '')).filter((x) => /^[0-9A-Za-z-]+$/.test(x));
     }, 86400000);
-    for (const n of (all || []).slice(-2).reverse()) { hit = ((await season(n)) || []).find((x) => sameName(x.name, pr.st)); if (hit) { how = 'by episode name'; break; } }
+    const names = [pr.st, show.rest, show.rest && show.rest.split(':').pop()].filter((x) => x && norm(x));
+    const late = [];
+    for (const n of (all || []).slice(-2).reverse()) {
+      const eps = (await season(n)) || [];
+      hit = eps.find((x) => names.some((nm) => sameName(x.name, nm)));
+      if (hit) { how = 'by episode name'; break; }
+      if (pr.s) late.push(...eps.filter((x) => x.from && x.from >= pr.s - 2 * 3600000 && x.from <= (pr.e || pr.s) + 6 * 3600000));
+    }
+    if (!hit && late.length === 1) { hit = late[0]; how = 'by when it was added'; }
   }
   if (hit) { out.ep = C5_SITE + '/show/' + show.f + '/' + hit.sf + '/' + hit.f; out.how = how; }
   return out;
