@@ -26,6 +26,12 @@ label and signing key. It is the first step of the plan to put Home TV's discove
   after an episode is played to its end the next comes on by itself after a few seconds (Back stops it; three in a row
   at most); a film or episode **played to its end is reported** to Home TV, which marks it watched on MDBList; and
   **service chips** (All, Netflix, BBC...) on New on your services.
+- **Build 6 (1 Jan 2027):** a live card on Discover **opens the player's screen first**, with that channel set as the
+  one it starts on, and only then hands the channel over. Build 5 handed it over while Discover (a screen without the
+  picture) was still up: the channel was found, and the player sat loading. The channel stopped when Discover opened
+  no longer comes back first (`forgetStopped` in their `PlayerController`, one more edit). The app then tells Home TV's
+  log whether the channel came on (`started`, with the seconds) or not (`notstarted`, with how the player stands and
+  its last notes, addresses taken out).
 - **Discover (web)**: Home TV's own page (`/tvw`) inside the app, as stage 1 had it (`DiscoverScreen.kt`,
   `HomeTvView.java`). Kept as a menu entry until the app's own Discover and title pages cover everything.
 - **Nuvio** in the side menu: opens the Nuvio app.

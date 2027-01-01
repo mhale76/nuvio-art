@@ -196,7 +196,7 @@ fun DiscoverHomeScreen() {
     }
     fun open(c: DCard) {
         when (c.goType) {
-            "channel" -> HomeTv.play(graph, context, c.goId, c.goName)
+            "channel" -> HomeTv.play(graph, context, c.goId, c.goName, nav)
             // A film's or series' page is the app's own; any other page of Home TV (a programme) is still Home TV's.
             "page" -> {
                 val t = titleOf(c.goHash)

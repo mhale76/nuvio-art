@@ -15,8 +15,11 @@ import app.tiviate.ui.LocalNavigator
 import app.tiviate.ui.Navigator
 import app.tiviate.ui.LocalScreenActive
 import app.tiviate.ui.Screen
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /** What the app's own screens need to know about Home TV's Discover screens, and what the two of them share. */
 object HomeTv {
@@ -64,7 +67,7 @@ object HomeTv {
      * Plays a live channel named by Home TV in the app's own player. Home TV names the channel as it knows it; this
      * app numbers channels its own way, so the name decides, then Home TV's id, then the start of the name.
      */
-    fun play(graph: AppGraph, context: Context, id: String?, name: String?) {
+    fun play(graph: AppGraph, context: Context, id: String?, name: String?, nav: Navigator? = null) {
         graph.appScope.launch {
             val pid = graph.settings.settings.first().activePlaylistId
             val all: List<app.tiviate.data.db.ChannelEntity> = if (pid == null) emptyList() else graph.db.channels().allInPlaylist(pid).filter { !it.hidden }
@@ -79,9 +82,56 @@ object HomeTv {
                 return@launch
             }
             HomeTvView.note(context, "play", shown + " -> " + found.number + " " + found.name, true)
+            val pressedAt = System.currentTimeMillis()
+            // The picture's screen first, with this channel as the one it starts on: the way the app itself comes back to
+            // live TV. (Build 5 handed the channel over while Discover, a screen without the picture, was still up; the
+            // channel was found but did not come on.) The channel stopped for Discover must not come back before it.
+            if (nav != null) {
+                graph.settings.update { it.copy(lastChannelKey = found.stableKey, lastChannelPlaylistId = found.playlistId) }
+                withContext(Dispatchers.Main.immediate) {
+                    graph.player.forgetStopped()
+                    fromDiscover = true
+                    nav.replaceAll(Screen.Player)
+                }
+                delay(400)
+            }
             fromDiscover = true
+            // Already on from the step above: this changes nothing. Otherwise it is tuned now.
             graph.openChannel.value = found.playlistId to found.stableKey
+            watch(graph, context, shown, found.stableKey, pressedAt)
         }
+    }
+
+    /**
+     * Says in Home TV's log whether a channel started from Discover came on, and if it did not, how the player stands
+     * and what it last noted. Addresses are taken out of those notes first: they carry the sign-in.
+     */
+    private suspend fun watch(graph: AppGraph, context: Context, shown: String, key: String, pressedAt: Long) {
+        var waited = 0
+        while (waited < 15_000) {
+            delay(500)
+            waited += 500
+            val s = graph.player.engine.state.value
+            if (s.channelKey == key && s.isPlaying) {
+                HomeTvView.note(context, "started", shown + " after " + ((System.currentTimeMillis() - pressedAt) / 100) / 10.0 + " s", true)
+                return
+            }
+            if (s.channelKey == key && s.error != null) break
+        }
+        val s = graph.player.engine.state.value
+        val cur = graph.player.current.value
+        val address = Regex("[A-Za-z][A-Za-z0-9+.-]*://\\S+")
+        val last = try {
+            withContext(Dispatchers.IO) { app.tiviate.data.EventLog.text() }.lines().filter { it.isNotBlank() }.takeLast(10)
+                .joinToString(" | ") { address.replace(it, "(address)").take(170) }
+        } catch (e: Exception) { "" }
+        HomeTvView.note(
+            context, "notstarted",
+            shown + " after " + waited / 1000 + " s: on it " + (s.channelKey == key) + ", current " + (cur?.stableKey == key) + ", playing " + s.isPlaying +
+                ", loading " + s.isBuffering + ", paused " + s.isPaused + ", retry " + s.retrying + ", error " + (s.error ?: "none") +
+                ", picture " + s.videoWidth + "x" + s.videoHeight + " || " + last,
+            false,
+        )
     }
 }
 
@@ -98,7 +148,7 @@ fun DiscoverScreen() {
     val view = remember(context) { HomeTvView.obtain(context) }
     val host = remember(graph, nav, view) {
         object : HomeTvView.Host {
-            override fun playChannel(id: String?, name: String?, number: Int) = HomeTv.play(graph, context, id, name)
+            override fun playChannel(id: String?, name: String?, number: Int) = HomeTv.play(graph, context, id, name, nav)
 
             override fun openScreen(which: String?) {
                 when (which) {

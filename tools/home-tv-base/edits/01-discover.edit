@@ -99,3 +99,15 @@ val DEFAULT_MENU_ENTRIES = listOf("rail_discover", "rail_search", "rail_assistan
             app.tiviate.hometv.HomeTv.home -> nav.push(app.tiviate.ui.Screen.Discover)
             !settings.confirmExit || System.currentTimeMillis() - lastBackAt < 2_000 -> activity?.finish()
 @@ end
+
+@@ file: app/src/main/java/app/tiviate/player/PlayerController.kt
+@@ find
+    /** Back on a screen with the video: the channel [pauseForScreen] stopped plays again, live. */
+    fun resumeAfterScreen() {
+@@ replace
+    /** Home TV: a channel picked on Discover takes over, so the one stopped for that screen does not come back first. */
+    fun forgetStopped() { stoppedForScreen = null }
+
+    /** Back on a screen with the video: the channel [pauseForScreen] stopped plays again, live. */
+    fun resumeAfterScreen() {
+@@ end

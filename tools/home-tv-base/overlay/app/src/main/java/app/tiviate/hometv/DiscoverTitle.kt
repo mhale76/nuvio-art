@@ -381,7 +381,7 @@ fun DiscoverTitleScreen(kind: String, tmdb: Long) {
             "play" -> play(b.s, b.e, "")
             "sources" -> openSources(b.s, b.e)
             "app" -> HomeTvView.obtain(context).openLink(b.url)
-            "channel" -> HomeTv.play(graph, context, b.chId, b.chName)
+            "channel" -> HomeTv.play(graph, context, b.chId, b.chName, nav)
             "page" -> openPage(b.hash)
             "link" -> { scope.launch { followLink(graph, context, nav, b.url, b.label) } }
             "mark" -> mark(b)
