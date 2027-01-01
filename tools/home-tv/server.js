@@ -81,7 +81,7 @@ const os = require('os');
 const crypto = require('crypto');
 const { spawn, spawnSync } = require('child_process');
 
-const VERSION = '0.48.0';
+const VERSION = '0.48.1';
 const DISPATCHARR = (process.env.DISPATCHARR_URL || 'http://192.168.1.29:9191').replace(/\/$/, '');
 const PORT = parseInt(process.env.PORT || '8412', 10);
 const REFRESH_MS = parseInt(process.env.REFRESH_MINUTES || '30', 10) * 60000;
@@ -2804,7 +2804,7 @@ function browseLayoutFrom(b) {
   if (!b || !Array.isArray(b.collections)) return null;
   const out = b.collections.slice(0, 40).map((c) => ({ title: txt(c && c.title, 60), pin: !!(c && c.pin),
     folders: ((c && Array.isArray(c.folders)) ? c.folders : []).slice(0, 80).map((f) => ({ title: txt(f && f.title, 60), cover: pic(f && f.cover), hero: pic(f && f.hero), logo: pic(f && f.logo),
-      sources: ((f && Array.isArray(f.sources)) ? f.sources : []).slice(0, 40).filter((x) => x && /^(movie|series)$/.test(x.type) && typeof x.id === 'string' && /^[\w.:-]{1,120}$/.test(x.id)).map((x) => ({ type: x.type, id: x.id })) }))
+      sources: ((f && Array.isArray(f.sources)) ? f.sources : []).slice(0, 40).filter((x) => x && /^(movie|series)$/.test(x.type) && typeof x.id === 'string' && /^[\x21-\x7e]{1,160}$/.test(x.id)).map((x) => ({ type: x.type, id: x.id })) }))
       .filter((f) => f.title && f.sources.length) })).filter((c) => c.title && c.folders.length);
   return out.length ? out : null;
 }
