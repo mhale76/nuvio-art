@@ -298,7 +298,7 @@ private fun DiscoverRows(
                     }
                     .focusGroup(),
             ) {
-                StillList { usual ->
+                StillList {
                     LazyColumn(
                         state = listState,
                         modifier = Modifier.fillMaxSize()
@@ -309,7 +309,7 @@ private fun DiscoverRows(
                     ) {
                         items(rows, key = { it.id }) { row ->
                             Box(Modifier.homeRow(row.id)) {
-                                UsualScroll(usual) {
+                                UsualScroll {
                                     DiscoverRow(row, wide, poster, if (row.id == start.first) start.second else null, startFocus, onOpen) { c ->
                                         HomeTv.lastRow = row.id
                                         HomeTv.lastCard = c.key

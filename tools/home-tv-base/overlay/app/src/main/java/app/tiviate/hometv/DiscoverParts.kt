@@ -18,6 +18,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
@@ -127,17 +128,23 @@ private val StillScroll = object : BringIntoViewSpec {
     override fun calculateScrollDistance(offset: Float, size: Float, containerSize: Float): Float = 0f
 }
 
+// The app's usual rule, kept for the rows inside a still list. (Private, and the two functions below do not name the
+// rule's type, so the screens that call them need no opt-in of their own.)
+@OptIn(ExperimentalFoundationApi::class)
+private val LocalUsualScroll = compositionLocalOf<BringIntoViewSpec?> { null }
+
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-internal fun StillList(content: @Composable (usual: BringIntoViewSpec) -> Unit) {
+internal fun StillList(content: @Composable () -> Unit) {
     val usual = LocalBringIntoViewSpec.current
-    CompositionLocalProvider(LocalBringIntoViewSpec provides StillScroll) { content(usual) }
+    CompositionLocalProvider(LocalUsualScroll provides usual, LocalBringIntoViewSpec provides StillScroll) { content() }
 }
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-internal fun UsualScroll(usual: BringIntoViewSpec, content: @Composable () -> Unit) {
-    CompositionLocalProvider(LocalBringIntoViewSpec provides usual) { content() }
+internal fun UsualScroll(content: @Composable () -> Unit) {
+    val usual = LocalUsualScroll.current
+    if (usual == null) content() else CompositionLocalProvider(LocalBringIntoViewSpec provides usual) { content() }
 }
 
 /** Puts row [index] at the top of its list (under the list's own top padding) whenever the focus moves to another row. */

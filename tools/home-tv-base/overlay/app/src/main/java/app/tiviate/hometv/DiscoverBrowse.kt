@@ -178,9 +178,9 @@ internal fun DiscoverBrowseScreen() {
                     if (f != null) Text(f.title + "  \u00b7  " + f.rows + (if (f.rows == 1) " row" else " rows"), maxLines = 1, style = TextStyle(color = Tokens.TextSecondary, fontSize = Tokens.BodySize))
                     if (!h.ready) Text("The rows inside need the Xperience link set on the NAS.", maxLines = 1, style = TextStyle(color = Tokens.TextSecondary, fontSize = Tokens.CaptionSize))
                 }
-                StillList { usual -> LazyColumn(Modifier.weight(1f).fillMaxWidth(), state = listState, verticalArrangement = Arrangement.spacedBy(14.dp), contentPadding = PaddingValues(top = 6.dp, bottom = 28.dp)) {
+                StillList { LazyColumn(Modifier.weight(1f).fillMaxWidth(), state = listState, verticalArrangement = Arrangement.spacedBy(14.dp), contentPadding = PaddingValues(top = 6.dp, bottom = 28.dp)) {
                     itemsIndexed(h.collections, key = { _, c -> c.c }) { ci, c ->
-                        UsualScroll(usual) { Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        UsualScroll { Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             Text(c.title, maxLines = 1, overflow = TextOverflow.Ellipsis, style = TextStyle(color = Tokens.Text, fontSize = 17.sp, fontWeight = FontWeight.Bold))
                             val rowState = rememberLazyListState(initialFirstVisibleItemIndex = c.folders.indexOfFirst { f -> c.c.toString() + "|" + f.f == start }.coerceAtLeast(0))
                             LazyRow(Modifier.roomForFocus(), state = rowState, contentPadding = FocusRoom, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -289,10 +289,10 @@ internal fun DiscoverFolderScreen(c: Int, f: Int) {
                     if (x != null && x.desc.isNotBlank()) Text(x.desc, maxLines = 2, overflow = TextOverflow.Ellipsis, style = TextStyle(color = Tokens.TextSecondary, fontSize = Tokens.BodySize, lineHeight = 22.sp))
                     if (!p.ready) Text("The rows need the Xperience link set on the NAS.", maxLines = 1, style = TextStyle(color = Tokens.TextSecondary, fontSize = Tokens.BodySize))
                 }
-                StillList { usual -> LazyColumn(Modifier.weight(1f).fillMaxWidth(), state = listState, verticalArrangement = Arrangement.spacedBy(14.dp), contentPadding = PaddingValues(top = 6.dp, bottom = 28.dp)) {
+                StillList { LazyColumn(Modifier.weight(1f).fillMaxWidth(), state = listState, verticalArrangement = Arrangement.spacedBy(14.dp), contentPadding = PaddingValues(top = 6.dp, bottom = 28.dp)) {
                     itemsIndexed(p.rows) { r, name ->
                         val list = rows[r]
-                        UsualScroll(usual) { Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        UsualScroll { Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             Text(name, maxLines = 1, overflow = TextOverflow.Ellipsis, style = TextStyle(color = Tokens.Text, fontSize = 17.sp, fontWeight = FontWeight.Bold))
                             if (list == null || list.isEmpty()) {
                                 Text(if (list == null) "Reading" else "Nothing here just now", style = TextStyle(color = Tokens.TextSecondary, fontSize = Tokens.CaptionSize))
