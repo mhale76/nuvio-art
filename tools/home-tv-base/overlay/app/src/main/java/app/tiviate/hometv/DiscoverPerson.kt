@@ -152,10 +152,10 @@ internal fun DiscoverPersonScreen(id: Long) {
     }
 }
 
-/** One title on a cast member's page: its poster, its name, the part they played, and a tick when it has been watched. */
+/** One title on a cast member's page or in a search's results: its poster, its name, the part they played, and a tick when it has been watched. */
 @Composable
-private fun PersonCard(x: PTitle, onClick: () -> Unit) {
-    FocusSurface(onClick = onClick, shape = RoundedCornerShape(14.dp), scale = 1.05f) {
+internal fun PersonCard(x: PTitle, modifier: Modifier = Modifier, onClick: () -> Unit) {
+    FocusSurface(onClick = onClick, modifier = modifier, shape = RoundedCornerShape(14.dp), scale = 1.05f) {
         Column {
             Box(Modifier.fillMaxWidth().aspectRatio(2f / 3f).background(Tokens.Raised), contentAlignment = Alignment.Center) {
                 Text(x.title.take(1), style = TextStyle(color = Tokens.TextSecondary, fontSize = Tokens.TitleSize))

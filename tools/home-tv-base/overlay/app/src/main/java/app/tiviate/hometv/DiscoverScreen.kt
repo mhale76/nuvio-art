@@ -42,6 +42,10 @@ object HomeTv {
     /** Cast members' pages already read. */
     internal val people: HashMap<Long, PPerson> = HashMap()
 
+    /** What was last typed into the app's own search, and what it found: shown again when the search is come back to. */
+    internal var searchQuery: String = ""
+    internal var searchFound: SFound? = null
+
     /** The chip picked on a row that has chips (New on your services), by the row's id. */
     internal val chips: HashMap<String, String> = HashMap()
 

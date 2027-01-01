@@ -81,7 +81,7 @@ const os = require('os');
 const crypto = require('crypto');
 const { spawn, spawnSync } = require('child_process');
 
-const VERSION = '0.46.0';
+const VERSION = '0.47.0';
 const DISPATCHARR = (process.env.DISPATCHARR_URL || 'http://192.168.1.29:9191').replace(/\/$/, '');
 const PORT = parseInt(process.env.PORT || '8412', 10);
 const REFRESH_MS = parseInt(process.env.REFRESH_MINUTES || '30', 10) * 60000;
@@ -2749,6 +2749,22 @@ async function episodeAfter(id, sn, en, now) {
 }
 const gb = (n) => (n >= 1073741824 ? (n / 1073741824).toFixed(n >= 10737418240 ? 0 : 1) + ' GB' : n > 0 ? Math.round(n / 1048576) + ' MB' : '');
 
+// Programmes anywhere in the guide whose title contains the words asked for. One row per title: its next showing (or,
+// when it has none left, its last), and how many showings there are. On now first, then coming, then shown.
+function guideSearch(q, now) {
+  const out = [];
+  for (const [k, arr] of titles) {
+    const at = k.indexOf(q);
+    if (at < 0) continue;
+    const up = arr.filter((x) => x.p.e > now).sort((a, b) => a.p.s - b.p.s);
+    const gone = arr.length - up.length;      // showings in the days kept
+    const f = up.length ? up[0] : arr.reduce((a, b) => (b.p.s > a.p.s ? b : a));
+    out.push({ t: f.p.t, ch: f.c.id, num: f.c.num, name: f.c.name, s: f.p.s, e: f.p.e, n: up.length || gone, img: artFor(f.p),
+      on: !!up.length && f.p.s <= now, past: !up.length, gone, rank: at === 0 ? 0 : k.indexOf(' ' + q) >= 0 ? 1 : 2 });
+  }
+  out.sort((a, b) => (b.on - a.on) || (a.past - b.past) || (a.rank - b.rank) || (a.past ? b.s - a.s : a.s - b.s));
+  return out;
+}
 // One cast or crew member: what they have been in, best known first, marked with what he has seen, listed, or can see
 // on TV. Null: TMDB does not know them; undefined: TMDB could not be reached.
 async function personData(id, now, tvMarks) {
@@ -2847,7 +2863,7 @@ function discoverTitle(d, now, origin, v) {
     svc.forEach((b, i) => { if (play || nuv || i > 0) others.push({ label: b.label, type: 'link', url: b.url }); });
     if (src || others.length) main.push(src || { id: 'sources', label: 'Sources', type: 'sources', s: 0, e: 0 });
     Object.assign(out, { buttons: main, icons: buttons.filter((b) => b.id === 'trailer' || b.type === 'mark'), others, aio: !!src,
-      also: ((d.watch && d.watch.list) || []).slice(0, 8).map((w) => ({ name: w.name, logo: U(w.logo, 'w92') })), later: ontv ? ontv.label : '', pk: d.kind, pt: d.tmdb });
+      also: ((d.watch && d.watch.list) || []).slice(0, 8).map((w) => ({ name: w.name, logo: U(w.logo, 'w92') })), later: ontv ? ontv.label.replace(/^On (Today|Tomorrow) /, (m, w) => 'On ' + w.toLowerCase() + ' ') : '', pk: d.kind, pt: d.tmdb });
   }
   return out;
 }
@@ -2881,17 +2897,20 @@ async function discoverProg(c, pr, now, origin, v) {
   main = main.filter((x) => x.id !== 'sources');
   if (aio || others.length) main.push({ id: 'sources', label: 'Sources', type: 'sources', s: ep && d && d.kind === 'tv' ? ep.s : 0, e: ep && d && d.kind === 'tv' ? ep.e : 0 });
   if (on) { main.forEach((x) => { x.primary = false; }); main.unshift({ id: 'live', label: 'Live \u00b7 ' + lab(c), type: 'channel', chId: String(c.id), chName: c.name, primary: true }); }
-  if (d) main.push({ id: 'details', label: d.kind === 'tv' ? 'Series page' : 'Film page', type: 'title', kind: d.kind, tmdb: d.tmdb });
+  // A film's showing is the film's own page with the showing on it (no second page to go to: Mark, 1 Jan 2027, "what is
+  // the difference"). An episode's showing is about that episode, so the series has its own page, one press away.
+  const film = !!d && d.kind === 'movie';
+  if (d && !film) main.push({ id: 'details', label: 'Series page', type: 'title', kind: d.kind, tmdb: d.tmdb });
   const same = titles.get(norm(pr.t)) || [], show = (x) => ({ label: dayName(x.p.s) + ' ' + hhmm(x.p.s) + ' \u00b7 ' + lab(x.c), sub: [x.p.ep || '', x.p.st || ''].filter(Boolean).join(' \u00b7 '), ch: String(x.c.id), s: x.p.s, on: x.p.s <= now && x.p.e > now });
   const coming = same.filter((x) => x.p.e > now && !(x.c === c && x.p === pr)).sort((x, y) => x.p.s - y.p.s).slice(0, 12).map(show);
   const dn = dayName(pr.s);
   return Object.assign(base, {
-    kind: 'prog', tmdb: 0, ch: String(c.id), s: pr.s, title: pr.t,
-    kicker: (on ? 'On now' : past ? 'Shown ' + low(dn) + ', ' + hhmm(pr.s) : dn + ', ' + hhmm(pr.s)) + ' \u00b7 ' + lab(c),
-    meta: [mins + ' min', ep ? 'S' + ep.s + ' E' + ep.e : (pr.ep || ''), pr.st || ''].concat(d ? [d.cert || '', (d.genres || []).slice(0, 2).join(', ')] : []).filter(Boolean).map(String),
-    desc: pr.d || (d && d.overview) || '',
+    kind: 'prog', tmdb: 0, ch: String(c.id), s: pr.s, title: film ? d.title : pr.t,
+    kicker: [(on ? 'On now' : past ? 'Shown ' + low(dn) + ', ' + hhmm(pr.s) : dn + ', ' + hhmm(pr.s)) + ' \u00b7 ' + lab(c)].concat(film ? String(base.kicker || '').split(' \u00b7 ').slice(1) : []).join(' \u00b7 '),
+    meta: film ? base.meta : [mins + ' min', ep ? 'S' + ep.s + ' E' + ep.e : (pr.ep || ''), pr.st || ''].concat(d ? [d.cert || '', (d.genres || []).slice(0, 2).join(', ')] : []).filter(Boolean).map(String),
+    desc: film ? (d.overview || pr.d || '') : (pr.d || (d && d.overview) || ''),
     by: dn + ', ' + hhmm(pr.s) + ' to ' + hhmm(pr.e) + (past ? ', already shown' : on ? ', ' + Math.max(1, Math.round((pr.e - now) / 60000)) + ' min left' : ''),
-    back: pr.i || base.back || artFor(pr) || '', buttons: main, others, aio, plays, seasons: [], season: 0, episode: 0, showings: coming,
+    back: (film ? base.back || pr.i : pr.i || base.back) || artFor(pr) || '', buttons: main, others, aio, plays, seasons: [], season: 0, episode: 0, showings: coming,
   });
 }
 
@@ -3715,18 +3734,34 @@ async function handle(req, res) {
   if (p === '/api/search') {
     const q = norm(url.searchParams.get('q') || '');
     if (q.length < 2) return json(res, 200, { now, total: 0, progs: [] });
-    const out = [];
-    for (const [k, arr] of titles) {
-      const at = k.indexOf(q);
-      if (at < 0) continue;
-      const up = arr.filter((x) => x.p.e > now).sort((a, b) => a.p.s - b.p.s);
-      const gone = arr.length - up.length;      // showings in the days kept
-      const f = up.length ? up[0] : arr.reduce((a, b) => (b.p.s > a.p.s ? b : a));
-      out.push({ t: f.p.t, ch: f.c.id, num: f.c.num, name: f.c.name, s: f.p.s, e: f.p.e, n: up.length || gone, img: artFor(f.p),
-        on: !!up.length && f.p.s <= now, past: !up.length, gone, rank: at === 0 ? 0 : k.indexOf(' ' + q) >= 0 ? 1 : 2 });
-    }
-    out.sort((a, b) => (b.on - a.on) || (a.past - b.past) || (a.rank - b.rank) || (a.past ? b.s - a.s : a.s - b.s));
+    const out = guideSearch(q, now);
     return json(res, 200, { now, total: out.length, progs: out.slice(0, 40) });
+  }
+  // The app's own search (0.47.0, build 8): one answer ready to draw, in three parts. What is in the guide (on now
+  // first, then coming, then shown in the days kept); any film or series, on TV or not; and people. From the guide and
+  // one question to TMDB, kept for a day.
+  if (p === '/api/discover/search') {
+    const raw = String(url.searchParams.get('q') || '').trim().slice(0, 80), q = norm(raw);
+    if (q.length < 2) return json(res, 200, { q: raw, tv: [], titles: [], people: [] });
+    const lab = (x) => (x.num == null ? '' : x.num + ' ') + x.name;
+    const day0 = (t) => { const x = new Date(t); return new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime(); };
+    const dayName = (t) => { const n = Math.round((day0(t) - day0(now)) / 86400000); return n === 0 ? 'Today' : n === 1 ? 'Tomorrow' : n === -1 ? 'Yesterday' : new Date(t).toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' }); };
+    const tv = guideSearch(q, now).slice(0, 24).map((x) => ({ title: x.t, img: x.img || '', ch: String(x.ch), s: x.s, on: x.on,
+      sub: (x.on ? 'On now' : x.past ? 'Shown ' + dayName(x.s).replace(/^(Today|Yesterday)$/, (w) => w.toLowerCase()) : dayName(x.s) + ' ' + hhmm(x.s)) + ' \u00b7 ' + lab(x) + (x.n > 1 ? ' \u00b7 ' + x.n + ' showings' : '') }));
+    let found = null;
+    if (TMDB_KEY) found = await cached('findall|' + q, async () => {
+      const d = await tmdbGet('/search/multi?language=en-GB&region=GB&include_adult=false&query=' + encodeURIComponent(raw));
+      if (d === undefined) return undefined;
+      const r = (d && d.results) || [];
+      return { titles: r.filter((x) => x.media_type === 'movie' || x.media_type === 'tv').slice(0, 20).map((x) => ({ kind: x.media_type, tmdb: x.id, title: String(x.title || x.name || ''),
+          year: Number(yearOf(x.release_date || x.first_air_date)) || 0, poster: x.poster_path || '' })),
+        people: r.filter((x) => x.media_type === 'person' && x.name).slice(0, 10).map((x) => ({ id: x.id, name: String(x.name), photo: x.profile_path || '', known: String(x.known_for_department || '') })) };
+    }, 86400000);
+    const seenF = new Set(me.films.map((x) => x.tmdb).filter(Boolean)), seenS = new Set(me.shows.map((x) => x.tmdb).filter(Boolean));
+    return json(res, 200, { q: raw, tv,
+      titles: ((found && found.titles) || []).map((x) => ({ kind: x.kind, tmdb: x.tmdb, title: x.title, poster: x.poster ? TMDB_IMG + 'w342' + x.poster : '',
+        sub: [x.kind === 'tv' ? 'Series' : 'Film', x.year || ''].filter(Boolean).join(' \u00b7 '), seen: (x.kind === 'tv' ? seenS : seenF).has(x.tmdb) })),
+      people: ((found && found.people) || []).map((x) => ({ id: x.id, name: x.name, photo: x.photo ? TMDB_IMG + 'w185' + x.photo : '', sub: /act/i.test(x.known) ? 'Actor' : /direct/i.test(x.known) ? 'Director' : /writ/i.test(x.known) ? 'Writer' : x.known })) });
   }
 
   if (p === '/api/season') {

@@ -262,7 +262,9 @@ private fun DiscoverRows(
         val wide: Dp = 208.dp
         val poster: Dp = 100.dp
         // A row: its name, a card and its two lines of words, plus the focused card's growth and ring.
-        val rowHeight = 236.dp
+        // (248: the row with chips on its title line is a little taller than a plain one; at 236 the list moved to fit the
+        // focused poster and cut the chips under the hero.)
+        val rowHeight = 248.dp
         val heroHeight = (maxHeight - rowHeight - 12.dp).coerceIn(0.dp, 300.dp)
         Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             if (shown != null && heroHeight >= 110.dp) DiscoverHero(shown, Modifier.height(heroHeight), full = heroHeight >= 190.dp)
@@ -359,7 +361,7 @@ private fun DiscoverRow(row: DRow, wide: Dp, poster: Dp, startKey: String?, star
                             onClick = { picked = chip.first; HomeTv.chips[row.id] = chip.first },
                             container = if (chip.first == sel) Tokens.Selected else Tokens.Raised, shape = Tokens.PillShape, scale = 1.03f,
                         ) {
-                            Text(chip.second, Modifier.padding(horizontal = 12.dp, vertical = 5.dp), maxLines = 1, style = TextStyle(color = if (chip.first == sel) Tokens.Cyan else Tokens.Text, fontSize = Tokens.CaptionSize, fontWeight = FontWeight.SemiBold))
+                            Text(chip.second, Modifier.padding(horizontal = 12.dp, vertical = 4.dp), maxLines = 1, style = TextStyle(color = if (chip.first == sel) Tokens.Cyan else Tokens.Text, fontSize = Tokens.CaptionSize, fontWeight = FontWeight.SemiBold))
                         }
                     }
                 }
@@ -433,7 +435,9 @@ private fun DiscoverMenu(onClose: () -> Unit) {
     Box(Modifier.fillMaxSize().background(Tokens.Scrim)) {
         Row(Modifier.fillMaxHeight()) {
             NavRail(
-                onSearch = { go(Screen.Search) },
+                // Search from Discover is Home TV's own: the guide, every film and series, and people. (The app's own
+                // search, of its channels, is in the TV guide's menu.)
+                onSearch = { go(Screen.DiscoverTitle("search", 0L)) },
                 // The guide sits straight on the player, as at a normal start: picking a channel there goes fullscreen.
                 onTv = { onClose(); nav.replaceAll(Screen.Player); nav.push(Screen.Guide) },
                 onSettings = { go(Screen.Settings) },

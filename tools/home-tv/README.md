@@ -989,6 +989,19 @@ Nothing changes for a browser, a phone or the thin app. Tested on the stand-in a
 19). **Not tested against the real add-on**: what it answers is read as the usual Stremio stream list (`streams[]` with
 `url`, `name`, `description`, `behaviorHints`), which is what its documentation and other players use.
 
+### 0.47.0: the app's search, and a film's showing is the film's page (1 Jan 2027)
+
+For build 8 of the app. Nothing older changes.
+
+- `GET /api/discover/search?q=`: one answer ready to draw, in three parts. `tv`: what the guide has (the same list and
+  order as `/api/search`: on now, then coming, then shown), each with its showing and words for when and where.
+  `titles`: any film or series, on TV or not. `people`. The last two are one question to TMDB, kept for a day.
+- `GET /api/discover/prog`: a programme matched to a **film** is now the film's own page with the showing on it (the
+  film's name, facts, description and picture; when and where it is on above and below; no button to a second page).
+  An episode's showing is unchanged: its own words, and a Series page button.
+- "On later" on a title's page says "On today 18:11", not "On Today 18:11".
+- Tested on the stand-in: t52, 8 of 8; t49, t50 and t51 unchanged.
+
 ### 0.46.0: programme and cast pages for the app, three main buttons (1 Jan 2027)
 
 For build 7 of the app (`tools/home-tv-base`), which says so with `v=7`. Builds 5 and 6 are given what they had.

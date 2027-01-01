@@ -48,6 +48,12 @@ label and signing key. It is the first step of the plan to put Home TV's discove
     icon tiles** (`FilmInfo`, `FilmTile` in `DiscoverParts.kt`; one more edit, `edits/03-filmplayer.edit`). A film
     cannot run in the TV player's own screen, which is built around a channel and the guide; both use one engine.
   - Not in this build: search (still Home TV's web page), and taking "Discover (web)" out of the menu.
+- **Build 8 (1 Jan 2027):** **Search is the app's own** (`DiscoverSearch.kt`): one box (TVphile's own text field), and
+  under it what the guide has, any film or series, and people; OK opens the app's page for the result, and coming back
+  shows the same list. It opens from Search in Discover's side menu, as `Screen.DiscoverTitle("search", 0)`; TVphile's
+  own search of its channels is still in the TV guide's menu. The rows on Discover have a little more height (248),
+  because the row with chips on its title line was still cut under the hero. A film's showing is now the film's own
+  page (Home TV 0.47.0), so a film card and the film's page are no longer two nearly identical pages.
 - **Discover (web)**: Home TV's own page (`/tvw`) inside the app, as stage 1 had it (`DiscoverScreen.kt`,
   `HomeTvView.java`). Kept as a menu entry until the app's own Discover and title pages cover everything.
 - **Nuvio** in the side menu: opens the Nuvio app.

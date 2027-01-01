@@ -334,12 +334,16 @@ private fun iconFor(id: String, on: Boolean): ImageVector = when (id) {
 }
 
 /**
- * One of the app's own Discover pages, by what [titleOf] made of its address: a cast member's page, or the page of a
- * film, a series or a programme of the guide.
+ * One of the app's own Discover pages, by what [titleOf] made of its address: a cast member's page, Home TV's search
+ * ("search"), or the page of a film, a series or a programme of the guide.
  */
 @Composable
 fun DiscoverTitleScreen(kind: String, tmdb: Long) {
-    if (kind == "person") DiscoverPersonScreen(tmdb) else TitlePage(kind, tmdb)
+    when (kind) {
+        "person" -> DiscoverPersonScreen(tmdb)
+        "search" -> DiscoverSearchScreen()
+        else -> TitlePage(kind, tmdb)
+    }
 }
 
 /**
