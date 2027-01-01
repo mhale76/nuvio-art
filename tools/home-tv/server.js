@@ -82,7 +82,7 @@ const os = require('os');
 const crypto = require('crypto');
 const { spawn, spawnSync } = require('child_process');
 
-const VERSION = '0.49.2';
+const VERSION = '0.49.3';
 const DISPATCHARR = (process.env.DISPATCHARR_URL || 'http://192.168.1.29:9191').replace(/\/$/, '');
 const PORT = parseInt(process.env.PORT || '8412', 10);
 const REFRESH_MS = parseInt(process.env.REFRESH_MINUTES || '30', 10) * 60000;
@@ -3032,6 +3032,35 @@ function discoverTitle(d, now, origin, v) {
 // the top, the picture and the times are the showing's own. Live is this showing's channel. Play and Sources are for the
 // episode the guide names (a series with no episode named has no Play here: its series page has). A broadcaster's own
 // channel adds its catch-up app, as the first of the other apps and as Play when nothing else plays it.
+// The broadcaster's own link for a programme that has been shown: the episode's where it is known, else the programme's.
+async function catchLink(c, pr) {
+  try {
+    const t = await lookup(pr, c), ep = parseEp(pr.ep), b = BROADCASTERS.find((x) => x[0].test(c.name)), svc = b ? String(b[1]).toLowerCase() : '';
+    let epName = '';
+    if (t && t.kind === 'tv' && ep) { const se = await season(t.id, ep.s); epName = ((se && se.episodes || []).find((x) => x.n === ep.e) || {}).name || ''; }
+    const ways = await waysFor(t, pr, [c.name], epName, null, ep), ok = (x) => /^https:\/\//.test(x.url || '') && x.name.toLowerCase() === svc;
+    const hit = (ways.list || []).find((x) => x.ep && ok(x)) || (ways.list || []).find((x) => !x.ep && ok(x));
+    return hit ? { url: hit.url, ep: !!hit.ep } : null;
+  } catch (e) { log('catch-up link lookup failed:', e.message); return null; }
+}
+// A TEST, to be taken out again (Mark, 1 Jan 2027, "Yep"): on the TVs, iPlayer opens but not at the programme. Other
+// projects open it with links of the app's own kinds. For a BBC programme that has been shown, the Sources list offers
+// the same episode in each of those kinds, so he can say which one lands on it, on the Shield and on the Fire TV.
+// The app reports for each press whether any app took the link.
+const LINK_TEST = !/^(0|false|no)$/i.test(process.env.LINK_TEST || '');
+function bbcLinkTests(hit) {
+  const m = /^https:\/\/www\.bbc\.co\.uk\/iplayer\/(episode|episodes)\/([a-z0-9]{8,})/.exec((hit && hit.url) || '');
+  if (!m) return [];
+  const id = m[2], one = m[1] === 'episode', what = one ? 'this episode' : 'the programme';
+  const list = [
+    ['Test 1 \u00b7 iPlayer, "play" link, ' + what, 'bbciplayer://play/' + id],
+    ['Test 2 \u00b7 iPlayer, web address in the app\'s form, ' + what, 'bbciplayer://www.bbc.co.uk/iplayer/' + m[1] + '/' + id],
+    ['Test 3 \u00b7 iPlayer TV app, "playback" link, ' + what, 'bbc://iplayer/playback/' + (one ? 'episode' : 'episodes') + '/' + id],
+    ['Test 4 \u00b7 iPlayer TV app, "playback" link, second form', 'bbc://iplayer/playback/' + id + '/' + id],
+    ['Test 5 \u00b7 iPlayer TV app, "browse" link, ' + what, 'bbc://iplayer/browse/' + (one ? 'episode' : 'episodes') + '/' + id],
+  ];
+  return list.map((x) => ({ label: x[0], type: 'app', url: x[1] }));
+}
 async function discoverProg(c, pr, now, origin, v) {
   const lab = (x) => (x.num == null ? '' : x.num + ' ') + x.name;
   const day0 = (t) => { const x = new Date(t); return new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime(); };
@@ -3054,6 +3083,7 @@ async function discoverProg(c, pr, now, origin, v) {
   if (b && (past || on)) {
     const link = { label: b[1], type: 'link', url: origin + '/go/catch?ch=' + encodeURIComponent(c.id) + '&s=' + pr.s };
     others = [Object.assign({}, link, { label: 'Catch up on ' + b[1] })].concat(others.filter((x) => x.label.toLowerCase() !== String(b[1]).toLowerCase()));
+    if (LINK_TEST && past && /iplayer/i.test(b[1])) others.splice(1, 0, ...bbcLinkTests(await catchLink(c, pr)));
     if (!main.some((x) => x.id === 'play') && !tvNoPlay) main.unshift(Object.assign({}, link, { id: 'play', label: 'Play on ' + b[1], primary: !on }));
   }
   main = main.filter((x) => x.id !== 'sources');
@@ -3776,18 +3806,8 @@ async function handle(req, res) {
   if (p === '/go/catch') {
     const c = state.byId.get(url.searchParams.get('ch')), start = parseInt(url.searchParams.get('s'), 10);
     const pr = c && progsFor(c).find((x) => x.s === start), back = '/#/prog/' + encodeURIComponent(url.searchParams.get('ch') || '') + '/' + (start || 0);
-    let to = '';
-    if (pr) {
-      try {
-        const t = await lookup(pr, c), ep = parseEp(pr.ep), b = BROADCASTERS.find((x) => x[0].test(c.name)), svc = b ? String(b[1]).toLowerCase() : '';
-        let epName = '';
-        if (t && t.kind === 'tv' && ep) { const se = await season(t.id, ep.s); epName = ((se && se.episodes || []).find((x) => x.n === ep.e) || {}).name || ''; }
-        const ways = await waysFor(t, pr, [c.name], epName, null, ep), ok = (x) => /^https:\/\//.test(x.url || '') && x.name.toLowerCase() === svc;
-        const hit = (ways.list || []).find((x) => x.ep && ok(x)) || (ways.list || []).find((x) => !x.ep && ok(x));
-        if (hit) to = hit.url;
-      } catch (e) { log('go/catch: link lookup failed:', e.message); }
-    }
-    res.writeHead(302, { Location: to || back, 'Cache-Control': 'no-store' });
+    const hit = pr ? await catchLink(c, pr) : null;
+    res.writeHead(302, { Location: (hit && hit.url) || back, 'Cache-Control': 'no-store' });
     return res.end();
   }
   if (p === '/go') {
