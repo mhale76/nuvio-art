@@ -82,7 +82,7 @@ const os = require('os');
 const crypto = require('crypto');
 const { spawn, spawnSync } = require('child_process');
 
-const VERSION = '0.49.0';
+const VERSION = '0.49.1';
 const DISPATCHARR = (process.env.DISPATCHARR_URL || 'http://192.168.1.29:9191').replace(/\/$/, '');
 const PORT = parseInt(process.env.PORT || '8412', 10);
 const REFRESH_MS = parseInt(process.env.REFRESH_MINUTES || '30', 10) * 60000;
@@ -427,12 +427,14 @@ function descYear(d) {
   const s = String(d || '').slice(0, 80), m = /^\s*\(?((?:19|20)\d\d)\)?\s*[.,:;-]\s/.exec(s) || /\(((?:19|20)\d\d)\)/.exec(s);
   return m && +m[1] <= new Date().getFullYear() + 1 ? m[1] : '';
 }
+// "Part One" in the guide is "Part 1" in TMDB's name (Harry Potter and the Deathly Hallows, 1 Jan 2027).
+const partNum = (t) => t.replace(/\bpart (one|two|three|four|five|six)\b/g, (m, w) => 'part ' + (['one', 'two', 'three', 'four', 'five', 'six'].indexOf(w) + 1));
 function pickResult(results, title, kind, year, mins) {
-  const want = norm(title);
+  const want = partNum(norm(title));
   const ok = (results || []).filter((r) => {
     const mt = r.media_type || kind;
     if (mt !== 'movie' && mt !== 'tv') return false;
-    return [r.title, r.name, r.original_title, r.original_name].some((x) => x && norm(x) === want);
+    return [r.title, r.name, r.original_title, r.original_name].some((x) => x && partNum(norm(x)) === want);
   }).map((r) => Object.assign({ mt: r.media_type || kind }, r));
   if (!ok.length) return nearFilm(results, title, kind, year);
   if (year) {
@@ -1219,15 +1221,16 @@ async function lookup(p, ch) {
   const title = cleanTitle(p.t), kind = guessKind(p, ch), mins = (p.e - p.s) / 60000;
   if (norm(title).length < 2) return null;
   const yr = kind === 'tv' ? '' : p.y || descYear(p.d);
-  const key = 'find3|' + (kind || 'any') + '|' + norm(title) + '|' + yr;   // "find3": answers kept before the year rule could be a film of the same name from another time
+  const key = 'find4|' + (kind || 'any') + '|' + norm(title) + '|' + yr;   // "find4": answers kept before a title could be matched by another name TMDB has for it
   const found = await cached(key, async () => {
-    const q = encodeURIComponent(title);
+    const q = encodeURIComponent(title), asked = [];
     let res, hit = null;
     if (!kind && yr && mins >= 70) {            // film length and a year: ask for the film of that year first
       const byYear = await tmdbGet('/search/movie?language=en-GB&query=' + q + '&year=' + yr);
       if (byYear === undefined) return undefined;
       hit = pickResult(byYear && byYear.results, title, 'movie', yr, mins);
       if (hit) return { mt: hit.mt, id: hit.id };
+      asked.push(...((byYear && byYear.results) || []).slice(0, 2).map((r) => Object.assign({ mt: 'movie' }, r)));
     }
     if (kind === 'movie') res = await tmdbGet('/search/movie?language=en-GB&query=' + q + (yr ? '&year=' + yr : ''));
     else if (kind === 'tv') res = await tmdbGet('/search/tv?language=en-GB&query=' + q);
@@ -1237,6 +1240,21 @@ async function lookup(p, ch) {
     if (!hit && kind === 'movie' && yr) {      // guide year can be a little out: try without it, but not a film from another time
       const again = await tmdbGet('/search/movie?language=en-GB&query=' + q);
       hit = pickResult(((again && again.results) || []).filter((r) => !r.release_date || Math.abs(+yearOf(r.release_date) - +yr) <= 3), title, kind, '', mins);
+      asked.push(...((again && again.results) || []).slice(0, 2).map((r) => Object.assign({ mt: r.media_type || kind }, r)));
+    }
+    // TMDB found something, but under another name: the guide says "Zootropolis", TMDB's own name for it is "Zootopia".
+    // It stands only if the guide's title is one of the names TMDB lists for it (and a film is not from another time).
+    if (!hit) {
+      asked.unshift(...((res && res.results) || []).slice(0, 3).map((r) => Object.assign({ mt: r.media_type || kind }, r)));
+      const tried = new Set(), want = partNum(norm(title));
+      for (const r of asked) {
+        if ((r.mt !== 'movie' && r.mt !== 'tv') || tried.has(r.mt + r.id) || tried.size >= 3) continue;
+        if (r.mt === 'movie' && ((yr && r.release_date && Math.abs(+yearOf(r.release_date) - +yr) > 3) || (kind === 'tv'))) continue;
+        if (r.mt === 'tv' && (kind === 'movie' || (!kind && mins >= 70 && yr))) continue;
+        tried.add(r.mt + r.id);
+        const alt = await tmdbGet('/' + r.mt + '/' + r.id + '/alternative_titles');
+        if (((alt && (alt.titles || alt.results)) || []).some((x) => x && x.title && partNum(norm(x.title)) === want)) { hit = r; break; }
+      }
     }
     return hit ? { mt: hit.mt, id: hit.id } : null;
   });
@@ -2461,7 +2479,7 @@ function livePart(now) {
     const on = o.e > now;
     if (on ? (watching.has(o.ch) || sessions.has(o.ch) || now - o.end < Math.min(3 * 60000, VIEW_MIN_MS) || o.e - now < 2 * VIEW_MIN_MS) : (o.ms >= 0.8 * len || o.e - o.end < 8 * 60000)) continue;
     seen.add(k);
-    out.push({ chan: { id: c.id, num: c.num, name: c.name, logo: !!c.logo, t: o.t, s: o.s, e: o.e, img: '', on }, title: o.t, kind: 'ch', watched: Math.round(o.ms / 60000), left: Math.max(1, Math.round((on ? o.e - now : o.e - o.end) / 60000)) });
+    out.push({ at: o.end, chan: { id: c.id, num: c.num, name: c.name, logo: !!c.logo, t: o.t, s: o.s, e: o.e, img: '', on }, title: o.t, kind: 'ch', watched: Math.round(o.ms / 60000), left: Math.max(1, Math.round((on ? o.e - now : o.e - o.end) / 60000)) });
     if (out.length >= 6) break;
   }
   return out;
@@ -2592,7 +2610,7 @@ async function liveCands(now, slot, card, seenShow) {
   }
   for (const x of lives) {
     out.push({ why: 'live', score: x.base, x: asCard(x, x.tm && x.tm.kind === 'movie' ? 'movie' : 'tv'),
-      reason: x.strong ? 'A ' + (slot.day === 'weekday' ? 'weekday ' : slot.day === 'weekend' ? 'weekend ' : '') + partWord[slot.part] + ' regular' : x.seed ? 'Your ' + partWord[slot.part] + ' pick' : (x.p.s <= now ? 'On now' : 'On at ' + hhmm(x.p.s)) });
+      reason: x.strong ? ((w) => (/^[aeiou]/.test(w) ? 'An ' : 'A ') + w)((slot.day === 'weekday' ? 'weekday ' : slot.day === 'weekend' ? 'weekend ' : '') + partWord[slot.part] + ' regular') : x.seed ? 'Your ' + partWord[slot.part] + ' pick' : (x.p.s <= now ? 'On now' : 'On at ' + hhmm(x.p.s)) });
   }
   // Live sport: one pick per event. "Big" is the same event on two or more channels, on Sky Sports Main Event, or on a main channel.
   for (const o of sport.values()) {
@@ -3085,7 +3103,7 @@ function discoverRows(j, now, origin) {
   // a film or series
   const tItem = (row, x, reason, extra) => {
     const tv = x.tv, live = !!(x.live && tv && tv.on && !tv.loop);
-    return Object.assign({ k: row + ':' + x.kind + ':' + (x.tmdb || x.imdb || x.title), t: x.title, sub: '', tag: '', ch: tv ? lab(tv) : '', bar: null,
+    return Object.assign({ k: row + ':' + x.kind + ':' + (x.tmdb || x.imdb || x.title), t: x.title, sub: '', tag: live ? 'On now' : '', ch: tv ? lab(tv) : '', bar: null,
       img: pic(x), poster: U(x.poster, 'w342'), logo: '', live,
       kicker: reason || '', where: tv ? lab(tv) : (x.svc || ''), meta: [ep(x), x.kind === 'tv' ? 'Series' : 'Film', x.year ? String(x.year) : '', x.rating ? 'Rated ' + x.rating : ''].filter(Boolean),
       desc: x.desc || '', back: U(x.backdrop, 'w1280') || U(x.poster, 'w780'),
@@ -3099,10 +3117,11 @@ function discoverRows(j, now, origin) {
   row('live', 'Live now', 'wide', (j.liveNow || []).filter((x) => on || ['sport', 'poplive'].indexOf(x.why) >= 0).map((x) => (x.chan ? chItem('live:ch:' + x.chan.id, x.chan, x.reason)
     : x.tv ? tItem('live', x, x.reason, { tag: 'On now', sub: String(x.reason || '').replace(/, on now$/, '') }) : null)));
   if (on) {
+    // the latest first, whether it was live TV left part-way or a film or episode stopped part-way (0.49.1: the TV ones all came first)
     row('continue', 'Continue watching', 'wide', (j.tvPart || []).map((x) => { const c = x.chan, why = c.on ? 'Still on, ' + x.left + ' min left' : 'Part-watched on TV';
-      return chItem('part:ch:' + c.id + ':' + c.s, c, why, { tag: 'TV', sub: c.on ? 'Still on, ' + x.left + ' min left' : 'Watched ' + x.watched + ' min, ' + dayName(c.s).toLowerCase(),
-        bar: Math.min(100, Math.round(100 * x.watched / Math.max(1, (c.e - c.s) / 60000))) }); })
-      .concat((j.resume || []).map((x) => tItem('carry', x, 'Carry on' + (x.left ? ', ' + x.left + ' min left' : ''), { bar: Math.round(x.pct), sub: [ep(x), x.left ? x.left + ' min left' : Math.round(x.pct) + '% watched'].filter(Boolean).join(' \u00b7 ') }))));
+      return [x.at || c.e || 0, chItem('part:ch:' + c.id + ':' + c.s, c, why, { tag: 'TV', sub: c.on ? 'Still on, ' + x.left + ' min left' : 'Watched ' + x.watched + ' min, ' + dayName(c.s).toLowerCase(),
+        bar: Math.min(100, Math.round(100 * x.watched / Math.max(1, (c.e - c.s) / 60000))) })]; })
+      .concat((j.resume || []).map((x) => [x.at || 0, tItem('carry', x, 'Carry on' + (x.left ? ', ' + x.left + ' min left' : ''), { bar: Math.round(x.pct), sub: [ep(x), x.left ? x.left + ' min left' : Math.round(x.pct) + '% watched'].filter(Boolean).join(' \u00b7 ') })])).sort((a, b) => b[0] - a[0]).map((x) => x[1]));
     row('upnext', 'Up next', 'wide', (j.next || []).map((x) => tItem('next', x, 'Next episode', { img: pic(x, x.still), sub: [ep(x), x.epTitle || 'Next episode'].filter(Boolean).join(' \u00b7 ') }))
       .concat((j.nextFilm || []).map((x) => tItem('nextfilm', x, 'Next film, after ' + x.after, { sub: 'After ' + x.after }))));
   }
@@ -3123,7 +3142,11 @@ function discoverRows(j, now, origin) {
       // they would jump to the series page first rather than straight to itvx". Until 0.48.2 it opened the app at once.
       go: { type: 'page', hash: '#/prog/' + m.ch + '/' + m.s } })));
   if (on) {
-    row('soon', 'New episodes coming', 'wide', (j.soon || []).map((x) => tItem('soon', x, 'New episode on ' + date(x.soon), { img: pic(x, x.still), sub: [ep(x), date(x.soon)].filter(Boolean).join(' \u00b7 ') })));
+    row('soon', 'New episodes coming', 'wide', (j.soon || []).map((x) => { const tn = x.tonight, chn = tn ? (tn.num == null ? '' : tn.num + ' ') + tn.name : '';
+      // due today: when and where it is on; once it has started, OK plays the channel
+      return tn ? tItem('soon', x, tn.on ? 'New episode, on now' : 'New episode today at ' + hhmm(tn.s), Object.assign({ img: pic(x, x.still), where: chn, ch: chn, tag: tn.on ? 'On now' : 'Today', live: tn.on,
+          sub: [ep(x), tn.on ? 'On now, until ' + hhmm(tn.e) : 'Today ' + hhmm(tn.s), chn].filter(Boolean).join(' \u00b7 ') }, tn.on ? { go: { type: 'channel', id: tn.id, name: tn.name, num: tn.num == null ? -1 : tn.num } } : {}))
+        : tItem('soon', x, 'New episode on ' + date(x.soon), { img: pic(x, x.still), sub: [ep(x), date(x.soon)].filter(Boolean).join(' \u00b7 ') }); }));
     row('recent', 'Watched lately', 'wide', (j.recent || []).map((x) => tItem('recent', x, 'Watched ' + ago(x.at).toLowerCase(), { tag: x.tv ? 'On TV' : '', sub: ago(x.at) })));
     row('watchlist', 'Watchlist', 'poster', (j.watchlist || []).map((x) => tItem('wl', x, 'On your watchlist', { tag: x.seen ? 'Seen' : '', sub: kindYear(x) })));
   }
@@ -3285,10 +3308,23 @@ async function forYou(now, hol) {
   const soonKeys = new Set(), soonAll = [];
   const addSoon = (x) => { const k = meKey(x); if (!hid(x) && !soonKeys.has(k)) { soonKeys.add(k); soonAll.push(x); } };
   next.filter((x) => x.soon).forEach(addSoon);
+  const today = dayStr(now);
   for (const sh of me.shows) {
     const a = airOf.get(sh);
-    if (!a || !a.next || a.next.air <= dayStr(now) || a.next.air > dayStr(now + 45 * 86400000) || !followed(sh, a.next)) continue;
-    addSoon(card('tv', Object.assign({}, sh, { backdrop: sh.backdrop || a.backdrop, poster: sh.poster || a.poster }), { s: a.next.s, e: a.next.e, epTitle: a.next.name, still: a.next.still, soon: a.next.air, last: sh.last, tmdb: sh.tmdb || a.id }));
+    if (!a) continue;
+    const epCard = (n) => card('tv', Object.assign({}, sh, { backdrop: sh.backdrop || a.backdrop, poster: sh.poster || a.poster }), { s: n.s, e: n.e, epTitle: n.name, still: n.still, soon: n.air, last: sh.last, tmdb: sh.tmdb || a.id });
+    // Due today (0.49.1; until then it dropped out of this row on the day itself: Mark, 1 Jan 2027, The Traitors): it is
+    // "coming" until its first showing today in the guide has ended, and after that it is the next episode to watch.
+    // Not in the guide at all (a streaming release): it counts as out already.
+    const due = [a.next, a.last].find((n) => n && n.air === today);
+    if (due && followed(sh, due) && !hid(sh)) {
+      const c = epCard(due);
+      const first = (titles.get(norm(sh.title)) || []).filter((x) => !isLoop(x.c) && !fySkip(x.c) && !x.c.empty && dayStr(x.p.s) === today && !(isFilm(x.p, x.c) || guessKind(x.p, x.c) === 'movie')).sort((x, y) => x.p.s - y.p.s)[0];
+      if (first && first.p.e > now) { c.tonight = { s: first.p.s, e: first.p.e, on: first.p.s <= now, id: String(first.c.id), name: first.c.name, num: first.c.num == null ? null : first.c.num }; addSoon(c); }
+      else { c.soon = ''; if (!nextReady.some((x) => meKey(x) === meKey(c))) nextReady.push(c); }
+    }
+    if (!a.next || a.next.air <= today || a.next.air > dayStr(now + 45 * 86400000) || !followed(sh, a.next)) continue;
+    addSoon(epCard(a.next));
   }
   soonAll.sort((x, y) => (x.soon < y.soon ? -1 : x.soon > y.soon ? 1 : 0));
   const body = { now, slot: { part: slot.part, day: slot.day }, img: TMDB_IMG, me: { status: meStatus(), connected: !!me.at, user: me.user, read_at: me.at || null, counts: meCounts() },
