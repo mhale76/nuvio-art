@@ -989,6 +989,36 @@ Nothing changes for a browser, a phone or the thin app. Tested on the stand-in a
 19). **Not tested against the real add-on**: what it answers is read as the usual Stremio stream list (`streams[]` with
 `url`, `name`, `description`, `behaviorHints`), which is what its documentation and other players use.
 
+### 0.45.0: Sources, series Play, watched reports, service chips (1 Jan 2027)
+
+For build 5 of the app (`tools/home-tv-base`). Build 4 keeps working: it is given what it already understands, and
+build 5 says which it is with `v=5` on the title request.
+
+- `GET /api/discover/sources?kind=&tmdb=[&s=&e=]` (header `X-Home-TV: play`): a film's or an episode's sources in the
+  add-on's own order, each with a short name and its words in plain letters (the add-on's own layout uses symbols a TV
+  font may lack). No address is in the list.
+- `GET /api/discover/play` takes `s` and `e` for an episode and `id` for a source picked from the list (an unknown name
+  falls back to the top source). Its answer adds the key the app keeps the stop position under
+  (`hometv:tv:<number>:<s>:<e>`). A series with no episode named is given the episode the viewer is on.
+- **Series go through Series Fix first** (`SERIES_FIX_URL`; unset, it is looked for beside Dispatcharr on port 7020;
+  `off` switches it off). Series Fix answers only for shows it has a fix for; anything else goes to AIOStreams as before.
+- **One question to the add-on at a time**, with a pause after each (`AIO_GAP_MS`, 1200), and the same question inside
+  ten minutes asks nobody: the public instance refuses bursts, and a refusal there stops Nuvio on the TVs too.
+- `POST /api/discover/watched` (header `X-Home-TV: play`, body `{kind, tmdb, s, e}`): the app played a film or an
+  episode to its end. It is marked watched on the MDBList account (**agreed by Mark, 1 Jan 2027 00:48**): a film as the
+  Watched button does, an episode with the show, its series and episode numbers and the time. One already marked is
+  not sent again. The answer names the episode that follows. Home TV's own copy moves on at once and the account is
+  read again 20 seconds later, so what shows is what MDBList holds. `/health` `played_report` is the last one and
+  whether MDBList's answer counted it.
+- A title's page for build 5: a series has **Play S3 E5** (the episode the viewer is on) first, then **Sources**, then
+  Open in Nuvio; a film has Play (or Resume), Sources, Open in Nuvio.
+- `/api/discover`: New on your services carries its chips (All, then each service), and each card says which service
+  it is and whether it is in the mixed view, so the app can switch between them without asking again.
+
+Tested on the stand-in (t50, 25 of 25; t47 18, t48 17, t49 19 unchanged). **Not tested against the real MDBList**: the
+episode body is the shape the account's own watched list comes back in, and the first real report will show in
+`played_report` whether it was counted.
+
 ## Files
 
 | File | What |

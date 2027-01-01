@@ -81,7 +81,7 @@ const os = require('os');
 const crypto = require('crypto');
 const { spawn, spawnSync } = require('child_process');
 
-const VERSION = '0.44.0';
+const VERSION = '0.45.0';
 const DISPATCHARR = (process.env.DISPATCHARR_URL || 'http://192.168.1.29:9191').replace(/\/$/, '');
 const PORT = parseInt(process.env.PORT || '8412', 10);
 const REFRESH_MS = parseInt(process.env.REFRESH_MINUTES || '30', 10) * 60000;
@@ -1585,6 +1585,12 @@ if (tv.on) setInterval(watchLog, 500).unref();
 const MDB_KEY = (process.env.MDBLIST_KEY || '').trim();
 // His AIOStreams add-on's address (the manifest link, or the address without /manifest.json). It carries his own
 // details, so it lives only in this setting: it is never logged, never sent to a page or the app, and not kept in the cache file.
+// The Series Fix add-on on the same box (tools/series-fix.js): shows whose numbering the databases split (Bake Off) or
+// whose specials are numbered differently by the releases only find their sources through it. A series is asked for
+// there first; it answers nothing for a show it has no fix for, and the question then goes to AIOStreams itself.
+// SERIES_FIX_URL=off switches that off; unset, it is looked for beside Dispatcharr on port 7020.
+const FIX_URL = /^(off|no|0)$/i.test((process.env.SERIES_FIX_URL || '').trim()) ? ''
+  : ((process.env.SERIES_FIX_URL || '').trim() || DISPATCHARR.replace(/:\d+$/, '') + ':7020').replace(/\/manifest\.json.*$/, '').replace(/\/+$/, '');
 const AIO_URL = (process.env.AIOSTREAMS_URL || '').trim().replace(/^stremio:\/\//, 'https://').replace(/\/manifest\.json.*$/, '').replace(/\/+$/, '');
 const MDB = (process.env.MDBLIST_URL || 'https://api.mdblist.com').replace(/\/$/, '');
 const ME_FILE = process.env.ME_FILE || '/data/me.json';
@@ -2662,40 +2668,91 @@ async function catchUps(now, seenShow, tvPart, hide) {
 }
 // ----- a title's sources from his AIOStreams add-on (0.44.0), for the app's own player. The add-on has already put them
 // in his order, so the first that can be played from a plain address is "the top source". Kept in memory for ten minutes.
-const aio = { cache: new Map(), state: AIO_URL ? 'not asked yet' : 'address not set' };
+const aio = { cache: new Map(), state: AIO_URL ? 'not asked yet' : 'address not set', gate: Promise.resolve(), fix: FIX_URL ? 'not asked yet' : 'off', report: null };
+// One question to the add-on at a time, with a pause after each: the public instance refuses bursts, and a refusal
+// there stops Nuvio on the TVs for minutes as well.
+const aioTurn = (fn) => { const run = aio.gate.then(fn, fn); aio.gate = run.then(() => {}, () => {}).then(() => new Promise((r) => setTimeout(r, AIO_GAP_MS))); return run; };
+const AIO_GAP_MS = Number(process.env.AIO_GAP_MS) >= 0 && process.env.AIO_GAP_MS !== undefined ? Number(process.env.AIO_GAP_MS) : 1200;
+// A source's words in plain letters: the add-on's own layout uses symbols and small capitals that a TV's font may not have.
+const plainWords = (t) => String(t || '').split('\u00b7').map((x) => x.replace(/[^\x20-\x7e]/g, ' ').replace(/\s+/g, ' ').trim())
+  .filter((x) => (x.match(/[A-Za-z0-9]/g) || []).length >= 2 && !/^s \(\)?$|^\(\)$/i.test(x)).join(' \u00b7 ');
+async function aioAsk(base, key, wait) {
+  const r = await fetch(base + '/stream/' + key + '.json', { headers: { Accept: 'application/json', 'User-Agent': UA }, signal: AbortSignal.timeout(wait) });
+  if (!r.ok) throw new Error('answered ' + r.status);
+  const j = await r.json(), one = (t) => String(t || '').replace(/\s*\n\s*/g, ' \u00b7 ').replace(/\s+/g, ' ').trim();
+  return (j.streams || []).filter((x) => /^https?:\/\//.test(x.url || '')).map((x) => {
+    const h = x.behaviorHints || {}, name = one(x.name), text = one(x.description || x.title), size = Number(h.videoSize) || 0;
+    return { id: crypto.createHash('sha1').update(String(x.url)).digest('hex').slice(0, 12), url: x.url, name, text, size,
+      plain: [plainWords(name), plainWords(text)].filter(Boolean).join(' \u00b7 ').slice(0, 220) };
+  });
+}
 async function aioSources(kind, imdb, s, e) {
-  if (!AIO_URL) return { ready: false, error: 'address not set', list: [] };
-  if (!/^tt\d+$/.test(imdb || '')) return { ready: true, error: 'no IMDb number for this title', list: [] };
+  if (!AIO_URL) return { ready: false, error: 'address not set', list: [], via: '' };
+  if (!/^tt\d+$/.test(imdb || '')) return { ready: true, error: 'no IMDb number for this title', list: [], via: '' };
   const key = kind === 'tv' ? 'series/' + imdb + ':' + (Number(s) || 1) + ':' + (Number(e) || 1) : 'movie/' + imdb;
   const hit = aio.cache.get(key);
   if (hit && Date.now() - hit.at < 600000) return hit.v;
-  let v;
-  try {
-    const r = await fetch(AIO_URL + '/stream/' + key + '.json', { headers: { Accept: 'application/json', 'User-Agent': UA }, signal: AbortSignal.timeout(30000) });
-    if (!r.ok) throw new Error('the add-on answered ' + r.status);
-    const j = await r.json(), one = (t) => String(t || '').replace(/\s*\n\s*/g, ' \u00b7 ').replace(/\s+/g, ' ').trim();
-    const list = (j.streams || []).filter((x) => /^https?:\/\//.test(x.url || '')).map((x) => {
-      const h = x.behaviorHints || {};
-      return { url: x.url, name: one(x.name), text: one(x.description || x.title), file: String(h.filename || ''), size: Number(h.videoSize) || 0 };
-    });
-    v = { ready: true, error: list.length ? '' : 'the add-on found nothing to play', list };
-    aio.state = 'connected';
-  } catch (err) {
-    aio.state = 'could not be read';
-    v = { ready: true, error: 'the add-on could not be read', list: [] };
-    log('aiostreams: could not be read:', String(err && err.name === 'TimeoutError' ? 'timed out' : (err && err.message) || err).replace(/https?:\/\/\S+/g, '(address)'));
-    return v;                                                  // a failure is not kept
+  if (hit && hit.job) return hit.job;                          // the same question is already on its way
+  const job = aioTurn(async () => {
+    let list = [], via = '';
+    // a series: Series Fix first (a wrong address or the add-on being off only costs a moment)
+    if (kind === 'tv' && FIX_URL) {
+      try { list = await aioAsk(FIX_URL, key, 35000); aio.fix = 'connected'; if (list.length) via = 'Series Fix'; }
+      catch (err) { aio.fix = 'could not be read'; list = []; }
+    }
+    if (!list.length) {
+      try { list = await aioAsk(AIO_URL, key, 30000); via = 'AIOStreams'; aio.state = 'connected'; }
+      catch (err) {
+        aio.state = 'could not be read';
+        log('aiostreams: could not be read:', String(err && err.name === 'TimeoutError' ? 'timed out' : (err && err.message) || err).replace(/https?:\/\/\S+/g, '(address)'));
+        aio.cache.delete(key);                                  // a failure is not kept
+        return { ready: true, error: 'the add-on could not be read', list: [], via: '' };
+      }
+    }
+    const v = { ready: true, error: list.length ? '' : 'the add-on found nothing to play', list, via };
+    aio.cache.set(key, { at: Date.now(), v });
+    if (aio.cache.size > 60) aio.cache.delete(aio.cache.keys().next().value);
+    return v;
+  });
+  aio.cache.set(key, { at: 0, job });
+  return job;
+}
+// An episode played to its end in the app is marked watched on the MDBList account (agreed 1 Jan 2027), as a film is.
+// The body is the one the account's own watched list comes back in: the show, its season, the episode and when.
+async function markEpisode(t, sn, en) {
+  if (!MDB_WRITE) throw Object.assign(new Error(MDB_KEY ? 'changes are switched off' : 'MDBList is not connected'), { code: 409 });
+  const ids = {}, at = Date.now();
+  if (t.imdb) ids.imdb = t.imdb;
+  ids.tmdb = t.id;
+  const body = await mdbPost('/sync/watched', { shows: [{ ids, seasons: [{ number: sn, episodes: [{ number: en, watched_at: new Date(at).toISOString() }] }] }] }, { report_added: 'true' });
+  const done = ['added', 'updated', 'existing'].reduce((n, k) => n + mdbCount(body, k, 'episodes') + mdbCount(body, k, 'shows'), 0);
+  const m = { imdb: t.imdb || '', tmdb: t.id, title: t.title }, k = meKey(m);
+  let sh = me.shows.find((x) => meKey(x) === k || (x.tmdb && x.tmdb === t.id));
+  if (!sh) { sh = Object.assign({ year: parseInt(t.year, 10) || 0, poster: '', backdrop: '' }, m, { eps: {}, last: 0 }); me.shows.unshift(sh); }
+  sh.eps[sn + ':' + en] = at; sh.last = at;
+  me.playback = me.playback.filter((x) => !(x.kind === 'tv' && (x.tmdb === t.id || (x.imdb && x.imdb === t.imdb)) && x.s === sn && x.e === en));
+  saveMe(); fy.at = 0;
+  log('MDBList: watched on for "' + t.title + '" S' + sn + ' E' + en + (done ? '' : ' (sent; the answer did not count it)'));
+  setTimeout(() => { refreshMe().catch(() => {}); }, 20000);
+  return { confirmed: done > 0 };
+}
+// The episode after this one, if it has been shown: the next in the series, else the first of the next series.
+async function episodeAfter(id, sn, en, now) {
+  const today = new Date(now).toISOString().slice(0, 10);
+  for (const [n, after] of [[sn, en], [sn + 1, 0]]) {
+    let se = null;
+    try { se = await season(id, n); } catch (e) { se = null; }
+    const ep = se && (se.episodes || []).find((x) => x.n > after);
+    if (ep) return ep.air && ep.air.slice(0, 10) <= today ? { s: n, e: ep.n, name: ep.name || '' } : null;
   }
-  aio.cache.set(key, { at: Date.now(), v });
-  if (aio.cache.size > 60) aio.cache.delete(aio.cache.keys().next().value);
-  return v;
+  return null;
 }
 const gb = (n) => (n >= 1073741824 ? (n / 1073741824).toFixed(n >= 10737418240 ? 0 : 1) + ' GB' : n > 0 ? Math.round(n / 1048576) + ' MB' : '');
 
 // One film or series as a page ready to draw, for the app's own title page (0.44.0): the hero's words, the buttons in
 // order (each says what OK does), the series' seasons, the cast and More like this. Same facts as the page's own title
 // page (titlePage and fyHero in app.js).
-function discoverTitle(d, now, origin) {
+function discoverTitle(d, now, origin, v) {
   const U = (p, size) => (/^https?:\/\//.test(p || '') ? p : /^\//.test(p || '') ? TMDB_IMG + size + p : '');
   const mins = d.runtime ? (d.runtime >= 60 ? Math.floor(d.runtime / 60) + ' h' + (d.runtime % 60 ? ' ' + (d.runtime % 60) + ' min' : '') : d.runtime + ' min') : '';
   const lab = (c) => (c.num == null ? '' : c.num + ' ') + c.name, tv = d.tv, mine = d.mine, nx = mine && mine.next;
@@ -2707,9 +2764,13 @@ function discoverTitle(d, now, origin) {
   const seenText = d.seen ? (d.kind === 'tv' ? d.seen.episodes + ' episodes watched' : 'Watched') : '';
   const buttons = [];
   const resume = d.kind === 'tv' ? (nx && !nx.soon ? 'S' + nx.s + ' E' + nx.e : '') : (mine && mine.pct ? Math.round(mine.pct) + '%' : '');
-  // Play, from his AIOStreams add-on in the app's own player: films only for now, and only once the address is set.
-  if (AIO_URL && d.kind === 'movie' && d.imdb) buttons.push({ id: 'play', label: 'Play', type: 'play', primary: true });
-  if (d.nuvio) buttons.push({ id: 'nuvio', label: d.kind === 'tv' && resume ? 'Resume ' + resume + ' in Nuvio' : resume ? 'Resume in Nuvio' : 'Open in Nuvio', type: 'app', url: d.nuvio, primary: !buttons.length });
+  // Play, from his AIOStreams add-on in the app's own player, once the address is set. A film from build 4 of the app; a
+  // series (the episode the viewer is on, else the first) and the Sources list from build 5, which says so with v=5.
+  const first = ((d.seasonList || []).find((x) => x.n > 0) || (d.seasonList || [])[0] || {}).n || 1, ps = nx && !nx.soon ? { s: nx.s, e: nx.e } : { s: first, e: 1 };
+  if (AIO_URL && d.kind === 'movie' && d.imdb) buttons.push({ id: 'play', label: mine && mine.pct ? 'Resume' : 'Play', type: 'play', primary: true });
+  else if (AIO_URL && d.kind === 'tv' && d.imdb && v >= 5 && (d.seasonList || []).length) buttons.push({ id: 'play', label: 'Play S' + ps.s + ' E' + ps.e, type: 'play', primary: true, s: ps.s, e: ps.e });
+  if (buttons.length && v >= 5) buttons.push({ id: 'sources', label: 'Sources', type: 'sources', s: d.kind === 'tv' ? ps.s : 0, e: d.kind === 'tv' ? ps.e : 0 });
+  if (d.nuvio) buttons.push({ id: 'nuvio', label: buttons.length ? 'Open in Nuvio' : d.kind === 'tv' && resume ? 'Resume ' + resume + ' in Nuvio' : resume ? 'Resume in Nuvio' : 'Open in Nuvio', type: 'app', url: d.nuvio, primary: !buttons.length });
   if (tv && tv.on && !tv.loop) buttons.push({ id: 'live', label: 'Watch live, ' + lab(tv), type: 'channel', chId: String(tv.ch), chName: tv.name });
   else if (tv && tv.loop) buttons.push({ id: 'live', label: 'Always on, ' + lab(tv), type: 'channel', chId: String(tv.ch), chName: tv.name });
   else if (tv) buttons.push({ id: 'ontv', label: 'On ' + when(tv.s) + ', ' + lab(tv), type: 'page', hash: '#/prog/' + tv.ch + '/' + tv.s });
@@ -2727,7 +2788,7 @@ function discoverTitle(d, now, origin) {
     by: (d.by || []).length ? (d.kind === 'tv' ? 'Created by ' : 'Directed by ') + d.by.slice(0, 3).join(', ') : '',
     next: nx ? (nx.soon ? 'Next: S' + nx.s + ' E' + nx.e + ', due ' + new Date(nx.soon + 'T12:00:00').toLocaleDateString('en-GB', { day: 'numeric', month: 'short' }) : 'You are on S' + nx.s + ' E' + nx.e + (nx.name ? ', ' + nx.name : '')) : '',
     back: U(d.backdrop, 'w1280') || U(d.poster, 'w780'), poster: U(d.poster, 'w342'),
-    buttons,
+    buttons, plays: buttons.some((b) => b.id === 'play'),
     seasons: (d.seasonList || []).map((x) => ({ n: x.n, count: x.count || 0 })), season: nx ? nx.s : ((d.seasonList || [])[0] || {}).n || 0, episode: nx ? nx.e : 0,
     cast: (d.cast || []).slice(0, 20).map((x) => ({ name: x.n, role: x.r || '', pic: U(x.p, 'w185'), hash: x.id ? '#/person/' + x.id : '' })),
     more: (d.more || []).slice(0, 20).map((x) => ({ kind: x.kind === 'tv' ? 'tv' : 'movie', tmdb: x.tmdb, title: x.title, year: x.year ? String(x.year) : '', poster: U(x.poster, 'w342') })),
@@ -2784,9 +2845,14 @@ function discoverRows(j, now, origin) {
     row('upnext', 'Up next', 'wide', (j.next || []).map((x) => tItem('next', x, 'Next episode', { img: pic(x, x.still), sub: [ep(x), x.epTitle || 'Next episode'].filter(Boolean).join(' \u00b7 ') }))
       .concat((j.nextFilm || []).map((x) => tItem('nextfilm', x, 'Next film, after ' + x.after, { sub: 'After ' + x.after }))));
   }
-  const svcs = j.services || [], mixed = [];
-  for (let n = 0; n < 4; n++) svcs.forEach((r) => { if (r.items[n]) mixed.push(r.items[n]); });
-  row('new', 'New on your services', 'poster', mixed.map((x) => tItem('new', x, 'New on ' + x.svc, { tag: x.svc || '', sub: kindYear(x) + (x.seen ? ' \u00b7 seen some' : '') })));
+  // New on your services: every service's titles, each marked with its service, so the app can show them all mixed
+  // ("All": the first four of each, turn about) or one service's own. The mixed ones come first, in their order.
+  const svcs = j.services || [], mixed = [], rest = [];
+  const nItem = (r, x, inAll) => tItem('new:' + r.id, x, 'New on ' + (x.svc || r.name), { tag: x.svc || r.name || '', sub: kindYear(x) + (x.seen ? ' \u00b7 seen some' : ''), group: String(r.id), mixed: inAll });
+  for (let n = 0; n < 4; n++) svcs.forEach((r) => { if (r.items[n]) mixed.push(nItem(r, r.items[n], true)); });
+  svcs.forEach((r) => r.items.slice(4).forEach((x) => rest.push(nItem(r, x, false))));
+  row('new', 'New on your services', 'poster', mixed.concat(rest));
+  { const nr = rows.find((x) => x.id === 'new'); if (nr && svcs.length > 1) nr.chips = [{ id: 'all', name: 'All' }].concat(svcs.filter((r) => r.items.length).map((r) => ({ id: String(r.id), name: r.name }))); }
   row('films', 'Films on TV, today and tomorrow', 'wide', (j.filmsTv || []).map((f) => chItem('film:ch:' + f.ch + ':' + f.s, { id: f.ch, num: f.num, name: f.name, logo: f.logo, img: f.wide ? j.img + 'w780' + f.wide : f.img, t: f.t, s: f.s, e: f.e, desc: f.desc || '' },
     f.on ? 'Film, on now' : 'Film on TV', Object.assign({ sub: (f.on ? 'Until ' + hhmm(f.e) : when(f.s)) + ' \u00b7 ' + lab(f) + (f.rating ? ' \u00b7 rated ' + f.rating : '') },
       !f.on && f.tmdb ? { go: { type: 'page', hash: '#/title/movie/' + f.tmdb } } : {}))));
@@ -3239,7 +3305,7 @@ async function handle(req, res) {
       service_links: !STREAM_KEY ? 'key not set' : saState.error || (saState.ok ? 'connected' : 'not used yet'), service_links_today: saState.used,
       tv_priority: !tv.on ? 'off: ' + tv.error : tv.error ? 'error: ' + tv.error : tv.cursor ? 'on' : 'starting',
       tv_given: tv.yields, tv_last: tv.last,
-      mdblist: meStatus(), mdblist_counts: MDB_KEY ? meCounts() : undefined, aiostreams: aio.state,
+      mdblist: meStatus(), mdblist_counts: MDB_KEY ? meCounts() : undefined, aiostreams: aio.state, series_fix: aio.fix, played_report: aio.report || undefined,
       viewing_log: { plays: view.plays.length, taps: view.taps.length, from_tvs: view.plays.filter((p) => p.src === 'tv').length },
       tv_watch: !tv.on ? 'off: sign-in details not set' : tvw.error ? 'error: ' + tvw.error : tvw.at ? { watching_now: tvw.views.size, read_at: tvw.at } : 'starting',
       addon: { requests: ad.hits, streams_asked: ad.streams, last_request: ad.last || null, last_stream: ad.lastStream || null },
@@ -3257,7 +3323,7 @@ async function handle(req, res) {
   if (p === '/api/discover/title') {
     const kind = url.searchParams.get('kind') === 'tv' ? 'tv' : 'movie';
     const t = await titleById(kind, url.searchParams.get('tmdb'), '', now);
-    return t ? json(res, 200, discoverTitle(t, now, 'http://' + (req.headers.host || 'localhost'))) : json(res, 404, { error: 'not found' });
+    return t ? json(res, 200, discoverTitle(t, now, 'http://' + (req.headers.host || 'localhost'), Number(url.searchParams.get('v')) || 0)) : json(res, 404, { error: 'not found' });
   }
   if (p === '/api/discover/season') {
     const id = parseInt(url.searchParams.get('tmdb'), 10), n = parseInt(url.searchParams.get('n'), 10);
@@ -3269,17 +3335,53 @@ async function handle(req, res) {
       foot: [e.rt ? e.rt + ' min' : '', e.air ? new Date(e.air).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' }) : ''].filter(Boolean).join(' \u00b7 '),
       seen: seen.has(n + ':' + e.n), cur: cur === e.n })) });
   }
-  // The top source for a film, for the app's own player. Only the app asks (the header), and the answer goes nowhere else:
-  // the address it gives is the one thing here that is worth keeping to the home network.
-  if (p === '/api/discover/play') {
+  // A film's or an episode's sources from the add-on, for the app's own player. Only the app asks (the header). The
+  // list carries each source's words and a short name for it, never its address; Play gives the one address it is
+  // about to play (the top source, or the one picked from the list by that short name).
+  if (p === '/api/discover/sources' || p === '/api/discover/play') {
     if (req.headers['x-home-tv'] !== 'play') return json(res, 403, { error: 'not from Home TV' });
     const kind = url.searchParams.get('kind') === 'tv' ? 'tv' : 'movie';
     const t = await titleById(kind, url.searchParams.get('tmdb'), '', now);
     if (!t) return json(res, 404, { error: 'not found' });
-    const v = await aioSources(kind, t.imdb, url.searchParams.get('s'), url.searchParams.get('e')), top = v.list[0];
-    return json(res, 200, { ready: v.ready, error: v.error, count: v.list.length, title: t.title + (t.year ? ' (' + t.year + ')' : ''), poster: t.poster ? TMDB_IMG + 'w342' + t.poster : '',
-      runtime: t.runtime || 0, pct: (t.mine && t.mine.pct) || 0,
-      top: top ? { url: top.url, name: top.name, text: [top.text, gb(top.size)].filter(Boolean).join(' \u00b7 ').slice(0, 300) } : null });
+    // a series with no episode named (build 4 of the app): the episode the viewer is on, else the first
+    let sn = parseInt(url.searchParams.get('s'), 10), en = parseInt(url.searchParams.get('e'), 10);
+    if (kind === 'tv' && !(sn >= 0 && en >= 1)) { const nx = t.mine && t.mine.next; sn = nx && !nx.soon ? nx.s : (((t.seasonList || []).find((x) => x.n > 0) || {}).n || 1); en = nx && !nx.soon ? nx.e : 1; }
+    const v = await aioSources(kind, t.imdb, sn, en);
+    if (p === '/api/discover/sources') return json(res, 200, { ready: v.ready, error: v.error, via: v.via, s: kind === 'tv' ? sn : 0, e: kind === 'tv' ? en : 0,
+      list: v.list.map((x) => ({ id: x.id, text: [x.plain, gb(x.size)].filter(Boolean).join(' \u00b7 ') })) });
+    const want = url.searchParams.get('id') || '', top = v.list.find((x) => x.id === want) || v.list[0];
+    let name = '', still = '', rt = 0;
+    if (kind === 'tv') { try { const se = await season(t.tmdb, sn), ep = se && (se.episodes || []).find((x) => x.n === en); if (ep) { name = ep.name || ''; still = ep.still || ''; rt = ep.rt || 0; } } catch (e) { /* the number is enough */ } }
+    const pb = kind === 'tv' ? (t.mine && t.mine.next && t.mine.next.resume && t.mine.next.s === sn && t.mine.next.e === en ? t.mine.pct : 0) : ((t.mine && t.mine.pct) || 0);
+    return json(res, 200, { ready: v.ready, error: v.error, count: v.list.length, via: v.via,
+      title: kind === 'tv' ? t.title + ' \u00b7 S' + sn + ' E' + en + (name ? ' \u00b7 ' + name : '') : t.title + (t.year ? ' (' + t.year + ')' : ''),
+      poster: still ? TMDB_IMG + 'w300' + still : t.poster ? TMDB_IMG + 'w342' + t.poster : '', runtime: kind === 'tv' ? rt : (t.runtime || 0), pct: pb || 0,
+      s: kind === 'tv' ? sn : 0, e: kind === 'tv' ? en : 0, key: kind === 'tv' ? 'hometv:tv:' + t.tmdb + ':' + sn + ':' + en : 'hometv:movie:' + t.tmdb,
+      top: top ? { url: top.url, name: top.name, text: [top.plain, gb(top.size)].filter(Boolean).join(' \u00b7 ').slice(0, 300), picked: !!want && top.id === want } : null });
+  }
+  // The app played a film or an episode to its end: it is marked watched on the MDBList account (agreed 1 Jan 2027).
+  // Only the app says so (the header); one already marked is not sent again. The answer names the episode that follows.
+  if (p === '/api/discover/watched' && req.method === 'POST') {
+    if (req.headers['x-home-tv'] !== 'play') return json(res, 403, { error: 'not from Home TV' });
+    let raw = '';
+    for await (const chunk of req) { raw += chunk; if (raw.length > 2000) return json(res, 413, { error: 'too long' }); }
+    let b = {};
+    try { b = JSON.parse(raw); } catch (e) { return json(res, 400, { error: 'bad request' }); }
+    const kind = b.kind === 'tv' ? 'tv' : 'movie', sn = Number(b.s), en = Number(b.e);
+    if (!(Number(b.tmdb) > 0) || (kind === 'tv' && !(sn >= 0 && en >= 1))) return json(res, 400, { error: 'bad request' });
+    const t = await titleById(kind, Number(b.tmdb), '', now);
+    if (!t) return json(res, 404, { error: 'unknown title' });
+    const out = { ok: true, sent: false, confirmed: false, error: '', next: null };
+    try {
+      if (kind === 'movie') {
+        if (!(t.mine && t.mine.at)) { const r = await markTitle('watched', true, 'movie', { id: t.tmdb, imdb: t.imdb, title: t.title, year: t.year, poster: t.poster, backdrop: t.backdrop, overview: t.overview, genres: t.genres }); out.sent = true; out.confirmed = !!r.confirmed; }
+      } else if (!((t.mine && t.mine.seen) || []).includes(sn + ':' + en)) {
+        const r = await markEpisode({ id: t.tmdb, imdb: t.imdb, title: t.title, year: t.year }, sn, en); out.sent = true; out.confirmed = !!r.confirmed;
+      }
+    } catch (e) { out.ok = false; out.error = e.message || 'could not be changed'; }
+    if (kind === 'tv') out.next = await episodeAfter(t.tmdb, sn, en, now);
+    aio.report = { at: now, what: t.title + (kind === 'tv' ? ' S' + sn + ' E' + en : ''), sent: out.sent, confirmed: out.confirmed, error: out.error };
+    return json(res, 200, out);
   }
   if (p === '/api/discover') return json(res, 200, discoverRows(await forYou(fyNow, url.searchParams.get('hol') === '1'), fyNow, 'http://' + (req.headers.host || 'localhost')));
   if (p === '/api/fy/tap' && req.method === 'POST') {

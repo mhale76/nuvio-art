@@ -88,10 +88,12 @@ internal class DCard(
     val img: String, val poster: String, val logo: String, val live: Boolean,
     val kicker: String, val where: String, val meta: List<String>, val desc: String, val back: String,
     val goType: String, val goId: String, val goName: String, val goHash: String, val goUrl: String,
+    /** In a row with chips: which chip this card belongs to, and whether it is in the mixed "All" view. */
+    val group: String, val mixed: Boolean,
 )
 
-/** One row of Discover: its name and its cards, wide (16:9) or posters. */
-internal class DRow(val id: String, val title: String, val poster: Boolean, val items: List<DCard>)
+/** One row of Discover: its name and its cards, wide (16:9) or posters, and its chips (id to name) when it has them. */
+internal class DRow(val id: String, val title: String, val poster: Boolean, val items: List<DCard>, val chips: List<Pair<String, String>>)
 
 /** Home TV's answer as rows; an answer that cannot be read gives none. */
 internal fun parseDiscover(text: String): List<DRow> {
@@ -114,10 +116,18 @@ internal fun parseDiscover(text: String): List<DRow> {
                     img = x.optString("img"), poster = x.optString("poster"), logo = x.optString("logo"), live = x.optBoolean("live"),
                     kicker = x.optString("kicker"), where = x.optString("where"), meta = facts, desc = x.optString("desc"), back = x.optString("back"),
                     goType = go.optString("type"), goId = go.optString("id"), goName = go.optString("name"), goHash = go.optString("hash"), goUrl = go.optString("url"),
+                    group = x.optString("group"), mixed = x.optBoolean("mixed"),
                 ),
             )
         }
-        if (cards.isNotEmpty()) out.add(DRow(r.optString("id"), r.optString("title"), r.optString("shape") == "poster", cards))
+        val chips = ArrayList<Pair<String, String>>()
+        r.optJSONArray("chips")?.let { a ->
+            for (n in 0 until a.length()) {
+                val c = a.optJSONObject(n) ?: continue
+                chips.add(Pair(c.optString("id"), c.optString("name")))
+            }
+        }
+        if (cards.isNotEmpty()) out.add(DRow(r.optString("id"), r.optString("title"), r.optString("shape") == "poster", cards, chips))
     }
     return out
 }
@@ -147,6 +157,11 @@ fun DiscoverHomeScreen() {
     val startFocus = remember { FocusRequester() }     // the card the focus starts on when the screen opens
     var opened by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) { HomeTvView.started(context) }
+    // Back from the app's player by another way than a title's page: what was played to its end is still reported.
+    LaunchedEffect(Unit) {
+        delay(400)
+        reportPlayed(graph, context, base)
+    }
 
     // The rows, asked for again every two minutes while this screen is up (sooner after a failure).
     LaunchedEffect(base) {
@@ -323,17 +338,38 @@ private fun DiscoverHero(c: DCard, modifier: Modifier, full: Boolean) {
 /** A row of cards with its name. */
 @Composable
 private fun DiscoverRow(row: DRow, wide: Dp, poster: Dp, startKey: String?, startFocus: FocusRequester, onOpen: (DCard) -> Unit, onFocus: (DCard) -> Unit) {
-    val rowState = rememberLazyListState(initialFirstVisibleItemIndex = if (startKey == null) 0 else row.items.indexOfFirst { it.key == startKey }.coerceAtLeast(0))
+    // A row with chips (New on your services): "All" shows the mixed cards, a service's chip shows its own. The choice is kept.
+    var picked by remember(row.id) { mutableStateOf(HomeTv.chips[row.id] ?: "all") }
+    val sel = if (row.chips.any { it.first == picked }) picked else "all"
+    val shown = if (row.chips.isEmpty()) row.items else row.items.filter { if (sel == "all") it.mixed else it.group == sel }
+    // The card the screen opens on; if it is not among the cards showing, the first of them.
+    val startOn = if (startKey == null) null else if (shown.any { it.key == startKey }) startKey else shown.firstOrNull()?.key
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text(row.title, maxLines = 1, overflow = TextOverflow.Ellipsis, style = TextStyle(color = Tokens.Text, fontSize = 17.sp, fontWeight = FontWeight.Bold))
-        LazyRow(Modifier.roomForFocus(), state = rowState, contentPadding = FocusRoom, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            items(row.items, key = { it.key }) { c ->
-                // The card the screen opens on carries the requester that gives it the focus.
-                val start = if (c.key == startKey) Modifier.focusRequester(startFocus) else Modifier
-                if (row.poster) {
-                    Box(start) { PosterCard(c.title, c.poster.ifEmpty { null }, "discover_" + row.id, { if (it) onFocus(c) }, width = poster) { onOpen(c) } }
-                } else {
-                    WideCard(c, wide, start, { onFocus(c) }) { onOpen(c) }
+        if (row.chips.isNotEmpty()) {
+            LazyRow(Modifier.roomForFocus(), contentPadding = FocusRoom, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                items(row.chips, key = { it.first }) { chip ->
+                    FocusSurface(
+                        onClick = { picked = chip.first; HomeTv.chips[row.id] = chip.first },
+                        container = if (chip.first == sel) Tokens.Selected else Tokens.Raised, shape = Tokens.PillShape, scale = 1.03f,
+                    ) {
+                        Text(chip.second, Modifier.padding(horizontal = 12.dp, vertical = 5.dp), maxLines = 1, style = TextStyle(color = if (chip.first == sel) Tokens.Cyan else Tokens.Text, fontSize = Tokens.CaptionSize, fontWeight = FontWeight.SemiBold))
+                    }
+                }
+            }
+        }
+        // A new list of cards for each chip, starting at its first card (or, when the screen opens, at the card to start on).
+        androidx.compose.runtime.key(sel) {
+            val rowState = rememberLazyListState(initialFirstVisibleItemIndex = if (startOn == null) 0 else shown.indexOfFirst { it.key == startOn }.coerceAtLeast(0))
+            LazyRow(Modifier.roomForFocus(), state = rowState, contentPadding = FocusRoom, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                items(shown, key = { it.key }) { c ->
+                    // The card the screen opens on carries the requester that gives it the focus.
+                    val start = if (c.key == startOn) Modifier.focusRequester(startFocus) else Modifier
+                    if (row.poster) {
+                        Box(start) { PosterCard(c.title, c.poster.ifEmpty { null }, "discover_" + row.id, { if (it) onFocus(c) }, width = poster) { onOpen(c) } }
+                    } else {
+                        WideCard(c, wide, start, { onFocus(c) }) { onOpen(c) }
+                    }
                 }
             }
         }

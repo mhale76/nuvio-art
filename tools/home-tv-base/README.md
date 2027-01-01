@@ -4,7 +4,7 @@ A build of **TVphile** (https://github.com/Amitk2108/tiviate, GPL-3.0) made on t
 label and signing key. It is the first step of the plan to put Home TV's discovery page inside TVphile
 (project doc `claude/home-tv-tvphile-base-plan.md`).
 
-## What our version adds (N1 and N2, 31 Dec 2026)
+## What our version adds (N1 to N3, to 1 Jan 2027)
 
 - **Discover**: the app's home on a TV and the first entry of the side menu, drawn by the app itself in TVphile's own
   cards, colours and focus (`DiscoverHome.kt`). A hero at the top shows whichever card has the focus; under it are
@@ -20,6 +20,12 @@ label and signing key. It is the first step of the plan to put Home TV's discove
   Watchlist, Watched. A series shows its series and episode cards (OK opens the series in Nuvio), then the cast (OK
   opens the person's page, still Home TV's) and More like this (OK opens that title's page). A film played here
   resumes from where this app stopped it, else from how far Home TV says it was watched.
+- **Build 5 (1 Jan 2027):** a **Sources** button beside Play (the add-on's list, in its order; OK plays that one); the
+  **top source** named in a line under the buttons, read once a page has been open a moment; **series Play**: the main
+  button is "Play S3 E5", OK on an episode card plays that episode, and a series is asked for through Series Fix first;
+  after an episode is played to its end the next comes on by itself after a few seconds (Back stops it; three in a row
+  at most); a film or episode **played to its end is reported** to Home TV, which marks it watched on MDBList; and
+  **service chips** (All, Netflix, BBC...) on New on your services.
 - **Discover (web)**: Home TV's own page (`/tvw`) inside the app, as stage 1 had it (`DiscoverScreen.kt`,
   `HomeTvView.java`). Kept as a menu entry until the app's own Discover and title pages cover everything.
 - **Nuvio** in the side menu: opens the Nuvio app.

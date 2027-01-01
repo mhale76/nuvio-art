@@ -36,6 +36,15 @@ object HomeTv {
     /** Title pages already read, so one opens at once when it is come back to (from the player, say). */
     internal val titles: HashMap<String, TTitle> = HashMap()
 
+    /** The chip picked on a row that has chips (New on your services), by the row's id. */
+    internal val chips: HashMap<String, String> = HashMap()
+
+    /** What the app's player was last given, until it has been looked at again: played to its end, it is reported to Home TV. */
+    internal var played: Played? = null
+
+    /** Episodes that came on by themselves one after another; after three, the next waits for a press. */
+    internal var autoPlays: Int = 0
+
     /** Set while Discover's own side menu is open: closes it. */
     internal var closeMenu: (() -> Unit)? = null
 

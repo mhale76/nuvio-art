@@ -1,6 +1,7 @@
 package app.tiviate.hometv
 
 import android.content.Context
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -53,9 +54,12 @@ import app.tiviate.ui.components.RemoteImage
 import app.tiviate.ui.components.roomForFocus
 import app.tiviate.ui.library.MetaLine
 import app.tiviate.ui.library.PosterCard
+import app.tiviate.ui.player.Choice
+import app.tiviate.ui.player.ChoiceDialog
 import app.tiviate.ui.player.focusSoon
 import app.tiviate.ui.theme.Tokens
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -67,6 +71,8 @@ import org.json.JSONObject
 internal class TButton(
     val id: String, val label: String, val type: String, val primary: Boolean,
     val url: String, val chId: String, val chName: String, val hash: String, val what: String, val on: Boolean,
+    /** Play and Sources on a series: the episode they are for (0 and 0 on a film). */
+    val s: Int, val e: Int,
 )
 
 internal class TPerson(val name: String, val role: String, val pic: String, val hash: String)
@@ -81,7 +87,12 @@ internal class TTitle(
     val desc: String, val by: String, val next: String, val back: String, val poster: String,
     val buttons: List<TButton>, val seasons: List<Int>, val season: Int,
     val cast: List<TPerson>, val more: List<TMore>,
+    /** The app's own player can play this (the add-on's address is set on the NAS). */
+    val plays: Boolean,
 )
+
+/** What the app's player was given: a film, or one episode. [at]: when, to tell this play's record from an older one. */
+internal class Played(val kind: String, val tmdb: Long, val s: Int, val e: Int, val itemKey: String, val pid: Long, val at: Long)
 
 internal fun parseTitle(text: String): TTitle {
     val j = JSONObject(text)
@@ -102,7 +113,7 @@ internal fun parseTitle(text: String): TTitle {
                 TButton(
                     id = b.optString("id"), label = b.optString("label"), type = b.optString("type"), primary = b.optBoolean("primary"),
                     url = b.optString("url"), chId = b.optString("chId"), chName = b.optString("chName"), hash = b.optString("hash"),
-                    what = b.optString("what"), on = b.optBoolean("on"),
+                    what = b.optString("what"), on = b.optBoolean("on"), s = b.optInt("s"), e = b.optInt("e"),
                 ),
             )
         }
@@ -131,7 +142,7 @@ internal fun parseTitle(text: String): TTitle {
     return TTitle(
         kind = j.optString("kind"), tmdb = j.optLong("tmdb"), title = j.optString("title"), kicker = j.optString("kicker"), meta = meta, ratings = ratings,
         desc = j.optString("desc"), by = j.optString("by"), next = j.optString("next"), back = j.optString("back"), poster = j.optString("poster"),
-        buttons = buttons, seasons = seasons, season = j.optInt("season"), cast = cast, more = more,
+        buttons = buttons, seasons = seasons, season = j.optInt("season"), cast = cast, more = more, plays = j.optBoolean("plays"),
     )
 }
 
@@ -196,6 +207,39 @@ internal suspend fun followLink(graph: AppGraph, context: Context, nav: Navigato
 }
 
 /**
+ * After the app's player has closed: if what it was given was played to its end, Home TV is told, and marks it watched
+ * on the MDBList account (agreed 1 Jan 2027). Gives what was played and Home TV's answer (which names the episode that
+ * follows), or null when there is nothing to report.
+ */
+internal suspend fun reportPlayed(graph: AppGraph, context: Context, base: String): Pair<Played, JSONObject>? {
+    val p = HomeTv.played ?: return null
+    HomeTv.played = null
+    val row = graph.db.vod().progress(p.pid, p.itemKey) ?: return null
+    // Only this play's own record counts: one left from an earlier time is older than the moment Play was pressed.
+    if (!row.finished || row.updatedAt < p.at) return null
+    val body = JSONObject().put("kind", p.kind).put("tmdb", p.tmdb).put("s", p.s).put("e", p.e).toString()
+    val j = homePost(graph, "$base/api/discover/watched", "play", body) ?: return null
+    HomeTvView.note(context, "watched", p.kind + " " + p.tmdb + (if (p.kind == "tv") " S" + p.s + " E" + p.e else "") + (if (j.optBoolean("sent")) " sent" else " not sent") + " " + j.optString("error"), j.optBoolean("confirmed") || !j.optBoolean("sent"))
+    HomeTv.titles.remove(p.kind + "|" + p.tmdb)
+    return p to j
+}
+
+/** A film's or an episode's sources as Home TV lists them: a short name for each and its words. Null when Home TV does not answer. */
+internal suspend fun homeSources(graph: AppGraph, base: String, kind: String, tmdb: Long, s: Int, e: Int): List<Pair<String, String>>? {
+    val text = homeGet(graph, "$base/api/discover/sources?kind=$kind&tmdb=$tmdb" + (if (kind == "tv") "&s=$s&e=$e" else ""), header = "play", slow = true) ?: return null
+    return runCatching {
+        val out = ArrayList<Pair<String, String>>()
+        val a = JSONObject(text).optJSONArray("list")
+        if (a != null) for (i in 0 until a.length()) {
+            val x = a.optJSONObject(i) ?: continue
+            out.add(Pair(x.optString("id"), x.optString("text")))
+        }
+        val list: List<Pair<String, String>> = out
+        list
+    }.getOrNull()
+}
+
+/**
  * A film's or series' own page, drawn by the app from what Home TV serves: the picture behind, the title and its facts,
  * the buttons (Play from the AIOStreams add-on once its address is set on the NAS, Open in Nuvio, Watch live, the
  * services that have it, Trailer, Watchlist, Watched), a series' episodes, the cast and More like this.
@@ -216,22 +260,30 @@ fun DiscoverTitleScreen(kind: String, tmdb: Long) {
     var marks by remember(page) { mutableStateOf<Map<String, Boolean>>(emptyMap()) }
     var busy by remember(page) { mutableStateOf(false) }
     var askedUnwatch by remember(page) { mutableStateOf(false) }
+    var reload by remember(page) { mutableStateOf(0) }                 // counts up when the page must be read again
+    // The sources of the film, or of the episode Play is for: read a moment after the page opens, for the line under
+    // the buttons and the Sources list. [sourcesOf]: the episode they belong to ("0:0" on a film).
+    var sources by remember(page) { mutableStateOf<List<Pair<String, String>>?>(null) }
+    var sourcesOf by remember(page) { mutableStateOf("") }
+    var picking by remember(page) { mutableStateOf(false) }
+    // The episode that comes on by itself after one was played to its end, until it starts or Back stops it.
+    var upNext by remember(page) { mutableStateOf<Pair<Int, Int>?>(null) }
     val first = remember(page) { FocusRequester() }
     val scroll = rememberScrollState()
 
-    LaunchedEffect(page) {
-        val text = homeGet(graph, "$base/api/discover/title?kind=$kind&tmdb=$tmdb")
+    LaunchedEffect(page, reload) {
+        val text = homeGet(graph, "$base/api/discover/title?kind=$kind&tmdb=$tmdb&v=5")
         val got: TTitle? = if (text == null) null else runCatching { parseTitle(text) }.getOrNull()
         if (got != null) {
             if (HomeTv.titles.size > 30) HomeTv.titles.clear()
             HomeTv.titles[page] = got
             title = got
-            if (season == 0) season = got.season
+            if (season == 0 || reload > 0) season = got.season
         } else if (title == null) failed = true
     }
-    LaunchedEffect(page, season) {
+    LaunchedEffect(page, season, reload) {
         if (season <= 0) return@LaunchedEffect
-        episodes = null
+        if (reload == 0) episodes = null
         val text = homeGet(graph, "$base/api/discover/season?tmdb=$tmdb&n=$season")
         val got: List<TEpisode>? = if (text == null) null else runCatching { parseEpisodes(text) }.getOrNull()
         episodes = got ?: emptyList()
@@ -244,12 +296,15 @@ fun DiscoverTitleScreen(kind: String, tmdb: Long) {
         HomeTvView.obtain(context).openPage(hash)
         nav.push(Screen.DiscoverWeb)
     }
-    fun play() {
+    fun play(s: Int, e: Int, sourceId: String, auto: Boolean = false) {
         if (busy) return
         busy = true
+        upNext = null
+        if (!auto) HomeTv.autoPlays = 0
         scope.launch {
-            HomeTvView.tell(context, "Finding the best source")
-            val text = homeGet(graph, "$base/api/discover/play?kind=$kind&tmdb=$tmdb", header = "play", slow = true)
+            HomeTvView.tell(context, if (sourceId.isEmpty()) "Finding the best source" else "Opening that source")
+            val q = "kind=$kind&tmdb=$tmdb" + (if (kind == "tv") "&s=$s&e=$e" else "") + (if (sourceId.isNotEmpty()) "&id=$sourceId" else "")
+            val text = homeGet(graph, "$base/api/discover/play?$q", header = "play", slow = true)
             busy = false
             val j: JSONObject? = if (text == null) null else runCatching { JSONObject(text) }.getOrNull()
             if (j == null) { HomeTvView.tell(context, "Home TV did not answer"); return@launch }
@@ -263,7 +318,7 @@ fun DiscoverTitleScreen(kind: String, tmdb: Long) {
             val pid = graph.settings.settings.first().activePlaylistId
             if (pid == null) { HomeTvView.tell(context, "Add a playlist in the app first"); return@launch }
             // Where it was stopped: this app's own record of it first, else how far Home TV says it was watched.
-            val itemKey = "hometv:$kind:$tmdb"
+            val itemKey = j.optString("key").ifEmpty { "hometv:$kind:$tmdb" }
             val saved = graph.db.vod().progress(pid, itemKey)
             val runtimeMs = j.optLong("runtime") * 60_000L
             val startAt: Long = if (saved != null) {
@@ -271,9 +326,25 @@ fun DiscoverTitleScreen(kind: String, tmdb: Long) {
             } else {
                 ((runtimeMs * j.optDouble("pct", 0.0) / 100.0).toLong() - 10_000L).coerceAtLeast(0L)
             }
-            HomeTvView.note(context, "playfilm", j.optString("title") + " | " + (top?.optString("name") ?: "") + " | " + (top?.optString("text") ?: ""), true)
+            HomeTvView.note(context, "playfilm", j.optString("title") + " | " + j.optString("via") + " | " + (top?.optString("text") ?: ""), true)
             val poster = j.optString("poster")
+            HomeTv.played = Played(kind, tmdb, j.optInt("s"), j.optInt("e"), itemKey, pid, System.currentTimeMillis())
             nav.push(Screen.VodPlayer(VodPlay(pid, itemKey, j.optString("title"), if (poster.isEmpty()) null else poster, url, startAtMs = startAt)))
+        }
+    }
+    // The Sources list: what the add-on has for the film, or for the episode Play is for. Read now if it has not been.
+    fun openSources(s: Int, e: Int) {
+        if (sources != null && sourcesOf == "$s:$e") { picking = true; return }
+        if (busy) return
+        busy = true
+        scope.launch {
+            HomeTvView.tell(context, "Finding sources")
+            val got = homeSources(graph, base, kind, tmdb, s, e)
+            busy = false
+            if (got == null) { HomeTvView.tell(context, "Home TV did not answer"); return@launch }
+            sources = got
+            sourcesOf = "$s:$e"
+            picking = true
         }
     }
     fun mark(b: TButton) {
@@ -307,7 +378,8 @@ fun DiscoverTitleScreen(kind: String, tmdb: Long) {
     }
     fun act(b: TButton) {
         when (b.type) {
-            "play" -> play()
+            "play" -> play(b.s, b.e, "")
+            "sources" -> openSources(b.s, b.e)
             "app" -> HomeTvView.obtain(context).openLink(b.url)
             "channel" -> HomeTv.play(graph, context, b.chId, b.chName)
             "page" -> openPage(b.hash)
@@ -320,6 +392,36 @@ fun DiscoverTitleScreen(kind: String, tmdb: Long) {
         if (b.type != "mark") return b.label
         val on = marks[b.what] ?: b.on
         return if (b.what == "watchlist") (if (on) "On watchlist" else "Watchlist") else (if (on) "Watched" else "Mark watched")
+    }
+
+    // Back from the player: what was played to its end is reported, the page is read again (ticks, the episode to play),
+    // and on a series the next episode comes on by itself after a few seconds, three in a row at most.
+    LaunchedEffect(page) {
+        delay(400)
+        val r = reportPlayed(graph, context, base) ?: return@LaunchedEffect
+        reload++
+        sources = null
+        val next = r.second.optJSONObject("next")
+        if (kind == "tv" && r.first.kind == "tv" && r.first.tmdb == tmdb && next != null && HomeTv.autoPlays < 3) upNext = next.optInt("s") to next.optInt("e")
+    }
+    LaunchedEffect(upNext) {
+        val n = upNext ?: return@LaunchedEffect
+        delay(8_000)
+        if (upNext == n) {
+            HomeTv.autoPlays++
+            play(n.first, n.second, "", auto = true)
+        }
+    }
+    BackHandler(enabled = upNext != null || picking) { if (picking) picking = false else upNext = null }
+    // The line under the buttons: the top source, read once the page has been open a moment (so passing through a
+    // page asks the add-on nothing).
+    val target = t?.buttons?.firstOrNull { it.id == "play" }
+    LaunchedEffect(page, target?.s, target?.e, t?.plays) {
+        if (target == null || sources != null) return@LaunchedEffect
+        delay(2_500)
+        val got = homeSources(graph, base, kind, tmdb, target.s, target.e) ?: return@LaunchedEffect
+        sources = got
+        sourcesOf = target.s.toString() + ":" + target.e
     }
 
     Box(Modifier.fillMaxSize().background(Tokens.Background)) {
@@ -346,6 +448,9 @@ fun DiscoverTitleScreen(kind: String, tmdb: Long) {
                     if (t.desc.isNotBlank()) Text(t.desc, maxLines = 3, overflow = TextOverflow.Ellipsis, style = TextStyle(color = Tokens.Text, fontSize = Tokens.BodySize, lineHeight = 22.sp))
                     val under = listOf(t.by, t.next).filter { it.isNotEmpty() }.joinToString("  ·  ")
                     if (under.isNotEmpty()) Text(under, maxLines = 1, overflow = TextOverflow.Ellipsis, style = TextStyle(color = Tokens.TextSecondary, fontSize = Tokens.CaptionSize))
+                    upNext?.let { n ->
+                        Text("Next: S" + n.first + " E" + n.second + " starts in a few seconds. Press Back to stay here.", maxLines = 1, style = TextStyle(color = Tokens.Cyan, fontSize = Tokens.BodySize, fontWeight = FontWeight.SemiBold))
+                    }
                     androidx.compose.foundation.layout.FlowRow(
                         Modifier.padding(top = 4.dp),
                         horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -356,6 +461,9 @@ fun DiscoverTitleScreen(kind: String, tmdb: Long) {
                             ActionButton(label(b), { act(b) }, modifier = if (i == 0) top.focusRequester(first) else top, primary = b.primary)
                         }
                     }
+                    // The top source, in the add-on's own order; Sources lists the rest.
+                    val topWords = if (target != null && sourcesOf == target.s.toString() + ":" + target.e) sources?.firstOrNull()?.second else null
+                    if (topWords != null) Text("Top source: $topWords", maxLines = 1, overflow = TextOverflow.Ellipsis, style = TextStyle(color = Tokens.TextSecondary, fontSize = Tokens.CaptionSize))
                 }
                 if (t.seasons.isNotEmpty()) {
                     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -376,7 +484,8 @@ fun DiscoverTitleScreen(kind: String, tmdb: Long) {
                                 // The row opens on the episode the viewer is on.
                                 val state = rememberLazyListState(initialFirstVisibleItemIndex = eps.indexOfFirst { it.cur }.coerceAtLeast(0))
                                 LazyRow(Modifier.roomForFocus(), state = state, contentPadding = FocusRoom, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                                    items(eps, key = { it.n }) { e -> EpisodeCard(e) { t.buttons.firstOrNull { it.id == "nuvio" }?.let { act(it) } } }
+                                    // OK plays the episode here when the app can play it; else it opens the series in Nuvio.
+                                    items(eps, key = { it.n }) { e -> EpisodeCard(e) { if (t.plays) play(season, e.n, "") else t.buttons.firstOrNull { it.id == "nuvio" }?.let { act(it) } } }
                                 }
                             }
                         }
@@ -414,6 +523,22 @@ fun DiscoverTitleScreen(kind: String, tmdb: Long) {
                     }
                 }
             }
+        }
+        if (picking) {
+            // Each source: its first words large, the rest under them. OK plays that one.
+            val list = sources ?: emptyList()
+            ChoiceDialog(
+                "Sources",
+                list.map { src ->
+                    val parts = src.second.split(" \u00b7 ")
+                    Choice(parts.take(3).joinToString(" \u00b7 "), false, parts.drop(3).joinToString(" \u00b7 ").ifEmpty { null }) {
+                        picking = false
+                        play(target?.s ?: 0, target?.e ?: 0, src.first)
+                    }
+                },
+                empty = "Nothing to play was found",
+                onDismiss = { picking = false },
+            )
         }
     }
 }
