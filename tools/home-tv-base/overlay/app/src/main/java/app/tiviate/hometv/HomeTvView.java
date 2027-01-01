@@ -79,6 +79,28 @@ public class HomeTvView extends FrameLayout {
 
     // A service's web address, and how its app is named on a TV (matched against the names of the installed apps,
     // lower case, as a whole name). The link is offered to that app when no app claims the link by itself.
+    // An app's own kind of link (its first part), and how that app is named on a TV.
+    private static final String[][] OWN_LINKS = {
+            {"bbc", ".*iplayer.*"},
+            {"bbciplayer", ".*iplayer.*"},
+            {"itvx", "itvx.*|itv hub.*|itv"},
+            {"itvplayer", "itvx.*|itv hub.*|itv"},
+            {"all4", "channel 4.*|all 4"},
+            {"my5", "my5|5|channel 5"},
+            {"uktvplay", "u|uktv play"},
+    };
+    // Made-up examples of each kind of link, to ask the catch-up apps which they take (see probe). Nothing is opened.
+    private static final String[] PROBE_LINKS = {
+            "https://www.bbc.co.uk/iplayer/episode/m0000000/example", "https://www.bbc.co.uk/iplayer/episodes/m0000000/example",
+            "bbc://iplayer/browse", "bbc://iplayer/browse/episode/m0000000", "bbc://iplayer/playback/episode/m0000000", "bbc://iplayer/playback",
+            "bbciplayer://play/m0000000", "bbciplayer://www.bbc.co.uk/iplayer/episode/m0000000",
+            "https://www.itv.com/watch/example/1a1234", "https://www.itv.com/watch/example/1a1234/1a1234a0001", "itvx://watch/example", "itvplayer://freeview_app/play/1_2345_0001.001",
+            "https://www.channel4.com/programmes/example", "https://www.channel4.com/programmes/example/on-demand/12345-001", "all4://views/brands?brand=example",
+            "https://www.channel5.com/show/example", "https://www.channel5.com/example/season-1/episode-1", "https://www.my5.tv/example/season-1/episode-1", "my5://watch/C5",
+            "https://u.co.uk/shows/example/watch-online", "uktvplay://video/ABCD1234",
+    };
+    private static boolean probed = false;
+
     private static final String[][] SERVICE_APPS = {
             {"bbc.co.uk", ".*iplayer.*"},
             {"itv.com", "itvx.*|itv hub.*|itv"},
@@ -368,8 +390,15 @@ public class HomeTvView extends FrameLayout {
             } else if (!scheme.equals("http") && !scheme.equals("https")) {
                 // An app's own kind of link (nuvio: and the like): whichever app owns it. Started afresh each time: an
                 // app that is already open (Nuvio on an earlier title) otherwise comes back showing what it had.
-                getContext().startActivity(new Intent(Intent.ACTION_VIEW, uri).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK));
-                opened = "own link";
+                try {
+                    getContext().startActivity(new Intent(Intent.ACTION_VIEW, uri).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK));
+                    opened = "own link";
+                } catch (android.content.ActivityNotFoundException none) {
+                    // No app says it takes it. Some TV apps take their links only on a screen they do not announce
+                    // (the Shield's iPlayer, 1 Jan 2027): the service's own app is offered it there, by name.
+                    tried.put("no app claims it");
+                    opened = sendOwnLink(uri, scheme, tried);
+                }
             } else {
                 opened = openWebLink(uri, tried);
             }
@@ -425,6 +454,77 @@ public class HomeTvView extends FrameLayout {
         }
         tried.put("no app and no browser");
         return "";
+    }
+
+    /** An app's own kind of link that no app claims: given to that service's app, on the screen that matches it or its link screen. */
+    private String sendOwnLink(Uri uri, String scheme, JSONArray tried) {
+        PackageManager pm = getContext().getPackageManager();
+        for (String[] rule : OWN_LINKS) {
+            if (!scheme.equals(rule[0])) continue;
+            for (Map.Entry<String, String> entry : tvApps(pm).entrySet()) {
+                if (!entry.getValue().toLowerCase(Locale.ROOT).matches(rule[1])) continue;
+                String pkg = entry.getKey();
+                List<String> acts = new ArrayList<>(takers(pm, pkg, uri));
+                for (String act : screens(pm, pkg, true)) if (!acts.contains(act)) acts.add(act);
+                for (String act : acts) {
+                    if (start(new Intent(Intent.ACTION_VIEW, uri).setClassName(pkg, act).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TASK))) return "own link, sent to " + act;
+                    tried.put(act + " would not start");
+                }
+                tried.put(pkg + " has no screen for it");
+            }
+        }
+        return "";
+    }
+
+    /** The screens of one app whose declared links match this one, whether or not the app lets others start them that way. */
+    private static List<String> takers(PackageManager pm, String pkg, Uri uri) {
+        List<String> out = new ArrayList<>();
+        try {
+            for (ResolveInfo r : pm.queryIntentActivities(new Intent(Intent.ACTION_VIEW, uri).setPackage(pkg), PackageManager.MATCH_ALL)) {
+                if (r.activityInfo != null && r.activityInfo.exported && !out.contains(r.activityInfo.name)) out.add(r.activityInfo.name);
+            }
+        } catch (Exception ignored) { }
+        return out;
+    }
+
+    /**
+     * Once per start: for each catch-up app on this TV, which of its screens can be started from outside, and which kinds
+     * of link each says it takes. Sent to the Home TV server as a note, so link forms need not be guessed. Nothing is opened.
+     */
+    private static void probe(final Context context) {
+        if (probed) return;
+        probed = true;
+        final String home = homeOf(context);
+        new Thread(() -> {
+            try {
+                PackageManager pm = context.getPackageManager();
+                JSONObject note = new JSONObject();
+                note.put("kind", "probe");
+                note.put("base", true);
+                note.put("device", Build.MANUFACTURER + " " + Build.MODEL);
+                JSONArray apps = new JSONArray();
+                for (Map.Entry<String, String> a : tvApps(pm).entrySet()) {
+                    String name = a.getValue().toLowerCase(Locale.ROOT), pkg = a.getKey();
+                    if (!name.matches(".*iplayer.*|itvx.*|itv hub.*|itv|channel 4.*|all 4|my5|5|channel 5|u|uktv play")) continue;
+                    JSONObject o = new JSONObject();
+                    o.put("app", a.getValue() + " | " + pkg);
+                    try { o.put("version", String.valueOf(pm.getPackageInfo(pkg, 0).versionName)); } catch (Exception ignored) { }
+                    JSONArray open = new JSONArray();
+                    List<String> all = screens(pm, pkg, false);
+                    for (int i = 0; i < all.size() && i < 40; i++) open.put(all.get(i));
+                    o.put("screens", open);
+                    JSONObject takes = new JSONObject();
+                    for (String link : PROBE_LINKS) {
+                        List<String> t = takers(pm, pkg, Uri.parse(link));
+                        if (!t.isEmpty()) takes.put(link, new JSONArray(t));
+                    }
+                    o.put("takes", takes);
+                    apps.put(o);
+                }
+                note.put("apps", apps);
+                report(home, note);
+            } catch (Exception ignored) { }
+        }).start();
     }
 
     private boolean start(Intent i) {
@@ -512,6 +612,7 @@ public class HomeTvView extends FrameLayout {
             note.put("apps", apps);
             report(note);
         } catch (Exception ignored) { }
+        probe(getContext());
     }
 
     /** A note for the Home TV server about something the app did for the page. */
@@ -548,6 +649,7 @@ public class HomeTvView extends FrameLayout {
             note.put("apps", apps);
             report(homeOf(context), note);
         } catch (Exception ignored) { }
+        probe(context);
     }
 
     private void report(JSONObject note) {

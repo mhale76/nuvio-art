@@ -84,6 +84,12 @@ label and signing key. It is the first step of the plan to put Home TV's discove
 - **Build 12 (1 Jan 2027):** Discover asks for its rows once more just after a play has been reported (Mark: "Continue
   watching needs refreshing whenever the viewer returns to discover"). Back pressed twice quickly from the player used
   to reach Discover before the report had left the title's page, and the rows were then two minutes stale.
+  Also in build 12, for the catch-up apps (`HomeTvView.java`): **a link of an app's own kind that no app claims is
+  given to that service's app on its link screen, by name** (on the Shield all five test links, `bbciplayer://...` and
+  `bbc://iplayer/...`, gave "No app on this TV opens that link", while the ordinary web link does reach iPlayer's
+  `DeepLinkActivity` and lands nowhere); and a **probe** note once per start, which asks each catch-up app on the TV
+  which of its screens can be started from outside and which kinds of link each takes (made-up example links; nothing
+  is opened), so the forms need not be guessed.
 
 Where it lives: `overlay/` holds our own files (`app/tiviate/hometv/`: `DiscoverHome.kt`, `DiscoverTitle.kt`, `DiscoverScreen.kt`, and
 `HomeTvView.java`, ported from the thin app), copied into their code. `edits/` holds the few changes to their files, each a find-and-replace
