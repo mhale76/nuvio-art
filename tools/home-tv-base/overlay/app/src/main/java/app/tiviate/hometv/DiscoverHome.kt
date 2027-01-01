@@ -157,14 +157,21 @@ fun DiscoverHomeScreen() {
     val startFocus = remember { FocusRequester() }     // the card the focus starts on when the screen opens
     var opened by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) { HomeTvView.started(context) }
-    // Back from the app's player by another way than a title's page: what was played to its end is still reported.
+    // Back from the app's player by another way than a title's page: what was played is still reported. And when
+    // something was reported a moment ago (here, or on the title's page just left, perhaps still on its way), the rows
+    // are asked for once more, so Continue watching shows it (build 12: Back pressed twice quickly beat the report).
+    var again by remember { mutableStateOf(0) }
     LaunchedEffect(Unit) {
         delay(400)
-        reportPlayed(graph, context, base)
+        val r = reportPlayed(graph, context, base)
+        if (r != null || System.currentTimeMillis() - HomeTv.reportedAt < 20_000L) {
+            delay(1_500)
+            again++
+        }
     }
 
     // The rows, asked for again every two minutes while this screen is up (sooner after a failure).
-    LaunchedEffect(base) {
+    LaunchedEffect(base, again) {
         while (true) {
             val got: List<DRow>? = withContext(Dispatchers.IO) {
                 runCatching {

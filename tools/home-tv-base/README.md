@@ -81,6 +81,9 @@ label and signing key. It is the first step of the plan to put Home TV's discove
   Continue watching and saves it on MDBList. Play resumes from the later of this TV's own record and what Home TV holds,
   so a film stopped on one TV carries on from the same place on the other. Not reported: a play that ends because the
   app is closed or the TV is switched off while it is playing (the report is made when the player's screen closes).
+- **Build 12 (1 Jan 2027):** Discover asks for its rows once more just after a play has been reported (Mark: "Continue
+  watching needs refreshing whenever the viewer returns to discover"). Back pressed twice quickly from the player used
+  to reach Discover before the report had left the title's page, and the rows were then two minutes stale.
 
 Where it lives: `overlay/` holds our own files (`app/tiviate/hometv/`: `DiscoverHome.kt`, `DiscoverTitle.kt`, `DiscoverScreen.kt`, and
 `HomeTvView.java`, ported from the thin app), copied into their code. `edits/` holds the few changes to their files, each a find-and-replace

@@ -305,6 +305,7 @@ internal suspend fun reportPlayed(graph: AppGraph, context: Context, base: Strin
     val row = graph.db.vod().progress(p.pid, p.itemKey) ?: return null
     // Only this play's own record counts: one left from an earlier time is older than the moment Play was pressed.
     if (row.updatedAt < p.at) return null
+    HomeTv.reportedAt = System.currentTimeMillis()
     if (!row.finished) {
         if (row.positionMs <= 0L || row.durationMs <= 0L) return null
         val where = JSONObject().put("kind", p.kind).put("tmdb", p.tmdb).put("s", p.s).put("e", p.e).put("pos", row.positionMs).put("dur", row.durationMs).toString()

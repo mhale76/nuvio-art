@@ -59,6 +59,9 @@ object HomeTv {
     /** What the app's player was last given, until it has been looked at again: played to its end, it is reported to Home TV. */
     internal var played: Played? = null
 
+    /** When the app last told Home TV about a play (its end, or where it was stopped): Discover asks for its rows again just after. */
+    internal var reportedAt: Long = 0L
+
     /** Episodes that came on by themselves one after another; after three, the next waits for a press. */
     internal var autoPlays: Int = 0
 
