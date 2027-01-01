@@ -82,7 +82,7 @@ const os = require('os');
 const crypto = require('crypto');
 const { spawn, spawnSync } = require('child_process');
 
-const VERSION = '0.49.3';
+const VERSION = '0.50.0';
 const DISPATCHARR = (process.env.DISPATCHARR_URL || 'http://192.168.1.29:9191').replace(/\/$/, '');
 const PORT = parseInt(process.env.PORT || '8412', 10);
 const REFRESH_MS = parseInt(process.env.REFRESH_MINUTES || '30', 10) * 60000;
@@ -915,6 +915,115 @@ async function checkGuess(key, title, url) {
 }
 
 // t: the TMDB match or null. pr: the programme in the guide. names: channels it is shown on.
+// ---------- ITVX's and 5's own listings (0.50.0) ----------
+// Both apps take an ordinary web address for a programme and for an episode (asked of the apps on the Shield, 1 Jan
+// 2027), but the address is made of the service's own ids and names, which only its own listings give. Agreed by Mark
+// on 1 Jan 2027 ("Yes pls"), as for the BBC's schedule: home use, one question at a time with a gap, answers kept.
+// LISTINGS=0 switches both off. Nothing is played or downloaded from them: only the listing is read.
+const LISTINGS = !/^(0|false|no)$/i.test(process.env.LISTINGS || '');
+const ITVX_SEARCH = (process.env.ITVX_SEARCH_URL || 'https://textsearch.prd.oasvc.itv.com/search').replace(/\/+$/, '');
+const ITVX_SITE = (process.env.ITVX_SITE_URL || 'https://www.itv.com').replace(/\/+$/, '');   // where the listing is read
+const ITVX_WEB = 'https://www.itv.com';                                                       // what a link is made of
+const C5_API = (process.env.C5_API_URL || 'https://corona.channel5.com').replace(/\/+$/, '');
+const C5_SITE = 'https://www.channel5.com';
+const LIST_GAP_MS = Math.max(0, parseInt(process.env.LIST_GAP_MS || '400', 10) || 0);
+const listState = { asked: 0, failed: 0, last: '' };
+let listTurn = Promise.resolve();
+// One question at a time, a gap between them. Gives the answer as text, null for "not there", and throws on a refusal.
+function catalogueGet(address, accept) {
+  const run = async () => {
+    listState.asked++;
+    const r = await fetch(address, { headers: { Accept: accept || 'application/json', 'User-Agent': UA + ' (home use; github.com/mhale76/nuvio-art)' }, signal: AbortSignal.timeout(9000) });
+    if (r.status === 404) return null;
+    if (!r.ok) throw new Error(String(r.status));
+    return r.text();
+  };
+  const job = listTurn.then(run, run), gap = () => new Promise((r) => setTimeout(r, LIST_GAP_MS));
+  listTurn = job.then(gap, gap);
+  return job.catch((e) => { listState.failed++; listState.last = String(e.message || e).slice(0, 40); throw e; });
+}
+const sameName = (a, b) => !!a && !!b && partNum(norm(cleanTitle(a))) === partNum(norm(cleanTitle(b)));
+const itvId = (official) => (/^[0-9A-Za-z]+(\/[0-9A-Za-z]+){1,2}$/.test(official || '') ? official.split('/') : null);
+
+// ITVX: its search gives the programme's id; the programme's own page lists every episode with its id, its series and
+// episode numbers and when it was last broadcast. { page, ep, how } or null.
+async function itvxFind(title, t, pr, epNo, chName) {
+  const found = await cached('itvx1|' + norm(title), async () => {
+    let j = null;
+    try { j = JSON.parse(await catalogueGet(ITVX_SEARCH + '?broadcaster=itv&featureSet=clearkey,outband-webvtt,hls,aes,playready,widevine,fairplay,bbts,progressive,hd,rtmpe&onlyFree=false&platform=dotcom&size=8&query=' + encodeURIComponent(title)) || 'null'); }
+    catch (e) { log('ITVX search did not answer:', e.message); return undefined; }   // not kept: asked again next time
+    const rows = ((j && j.results) || []).map((r) => {
+      const d = r.data || {}, name = d.programmeTitle || d.filmTitle || d.specialTitle || '';
+      return { type: String(r.entityType || ''), name, id: itvId(d.legacyId && d.legacyId.officialFormat), of: d.specialProgramme ? itvId(d.specialProgramme.legacyId && d.specialProgramme.legacyId.officialFormat) : null };
+    }).filter((x) => x.id && sameName(x.name, title));
+    const want = t && t.kind === 'movie' ? 'film' : 'programme';
+    const hit = rows.find((x) => x.type === want) || rows.find((x) => x.type === 'programme') || rows[0];
+    return hit ? { type: hit.type, id: hit.id, of: hit.of } : { none: true };
+  }, 3 * 86400000);
+  if (!found || found.none) return null;
+  // a one-off that belongs to a programme (a Christmas special) is an episode of it; a film or a programme stands alone
+  const prog = found.of || found.id.slice(0, 2), A = (x) => x.join('a');
+  const one = found.id.length === 3 ? found.id : null;
+  const page = await cached('itvx2|' + A(prog), async () => {
+    let html = null;
+    try { html = await catalogueGet(ITVX_SITE + '/watch/' + slug(title) + '/' + A(prog), 'text/html'); } catch (e) { return undefined; }
+    const m = html && /<script id="__NEXT_DATA__"[^>]*>([\s\S]*?)<\/script>/.exec(html);
+    if (!m) return { slug: '', eps: [] };
+    let pp = null;
+    try { pp = (JSON.parse(m[1]).props || {}).pageProps || {}; } catch (e) { return { slug: '', eps: [] }; }
+    const eps = [];
+    for (const se of pp.seriesList || []) for (const x of se.titles || []) {
+      const id = itvId(x.episodeId);
+      if (id && id.length === 3) eps.push({ id: A(id), s: Number(x.series) || 0, e: Number(x.episode) || 0, at: Date.parse(x.broadcastDateTime || '') || 0, name: String(x.episodeTitle || '').slice(0, 80) });
+    }
+    return { slug: String((pp.programme && pp.programme.titleSlug) || '').replace(/[^a-z0-9-]/gi, ''), eps: eps.slice(0, 600) };
+  }, 6 * 3600000);
+  const sl = (page && page.slug) || slug(title), base = ITVX_WEB + '/watch/' + sl + '/' + A(prog);
+  const out = { page: base, ep: '', how: page ? 'listing' : 'search only' };
+  if (one && (!t || t.kind !== 'movie')) { out.ep = base + '/' + A(one); out.how = 'a one-off'; return out; }
+  if (!page || !page.eps.length || !pr || (t && t.kind === 'movie')) return out;
+  // which episode was in this slot: the one ITVX says went out then (an hour later on a +1 channel), else by its numbers
+  const shift = /\+ ?1\b/.test(chName || '') ? 3600000 : 0;
+  const byTime = pr.s ? page.eps.filter((x) => x.at && Math.abs(x.at - (pr.s - shift)) <= 10 * 60000) : [];
+  const byNo = epNo && epNo.s && epNo.e ? page.eps.filter((x) => x.s === epNo.s && x.e === epNo.e) : [];
+  const hit = byTime.length === 1 ? byTime[0] : byNo.length === 1 ? byNo[0] : null;
+  if (hit) { out.ep = base + '/' + hit.id; out.how = byTime.length === 1 ? 'by broadcast time' : 'by episode number'; }
+  return out;
+}
+
+// 5: its search gives the programme's name in addresses; a series' list gives each episode's.
+async function c5Find(title, t, pr, epNo) {
+  const q = '?platform=my5desktop&friendly=1';
+  const show = await cached('c5a|' + norm(title), async () => {
+    let j = null;
+    try { j = JSON.parse(await catalogueGet(C5_API + '/shows/search.json' + q + '&limit=8&query=' + encodeURIComponent(title)) || 'null'); } catch (e) { return undefined; }
+    const hit = ((j && j.shows) || []).find((x) => /^[a-z0-9-]+$/.test(x.f_name || '') && sameName(x.title, title));
+    return hit ? { f: hit.f_name, alone: !!hit.standalone } : { none: true };
+  }, 3 * 86400000);
+  if (!show || show.none) return null;
+  const out = { page: C5_SITE + '/show/' + show.f, ep: '', how: 'listing' };
+  if (show.alone || !pr || (t && t.kind === 'movie')) return out;
+  const season = (n) => cached('c5b|' + show.f + '|' + n, async () => {
+    let j = null;
+    try { j = JSON.parse(await catalogueGet(C5_API + '/shows/' + show.f + '/seasons/' + encodeURIComponent(n) + '/episodes.json' + q) || 'null'); } catch (e) { return undefined; }
+    return ((j && j.episodes) || []).filter((x) => /^[a-z0-9-]+$/.test(x.f_name || '') && /^[a-z0-9-]+$/.test(x.sea_f_name || ''))
+      .map((x) => ({ f: x.f_name, sf: x.sea_f_name, e: Number(x.ep_num) || 0, name: String(x.title || '').slice(0, 80) })).slice(0, 200);
+  }, 6 * 3600000);
+  let hit = null, how = '';
+  if (epNo && epNo.s && epNo.e) { hit = ((await season(String(epNo.s))) || []).find((x) => x.e === epNo.e); how = 'by episode number'; }
+  if (!hit && pr.st && norm(pr.st)) {
+    // no numbers in the guide, but the episode has a name: looked for in the two latest series
+    const all = await cached('c5c|' + show.f, async () => {
+      let j = null;
+      try { j = JSON.parse(await catalogueGet(C5_API + '/shows/' + show.f + '/seasons.json' + q) || 'null'); } catch (e) { return undefined; }
+      return ((j && j.seasons) || []).map((x) => String(x.seasonNumber || '')).filter((x) => /^[0-9A-Za-z-]+$/.test(x));
+    }, 86400000);
+    for (const n of (all || []).slice(-2).reverse()) { hit = ((await season(n)) || []).find((x) => sameName(x.name, pr.st)); if (hit) { how = 'by episode name'; break; } }
+  }
+  if (hit) { out.ep = C5_SITE + '/show/' + show.f + '/' + hit.sf + '/' + hit.f; out.how = how; }
+  return out;
+}
+
 async function waysFor(t, pr, names, epName, dbg, epNo) {
   const title = cleanTitle(pr.t);
   const w = (t && t.watch) || { link: '', list: [], more: false };
@@ -1001,6 +1110,22 @@ async function waysFor(t, pr, names, epName, dbg, epNo) {
         if (slot.tleo && slot.tleo !== slot.pid) offer(bbcBtn, 'https://www.bbc.co.uk/iplayer/episodes/' + slot.tleo + '/' + slug(slot.title), 'service', 'all episodes');
       }
     }
+  }
+
+  // ITVX and 5: the programme's own page and this episode's, from the service's own listing. Like the BBC's schedule,
+  // it replaces what was found another way.
+  if (LISTINGS) for (const [id, find] of [['itvx', itvxFind], ['channel5', c5Find]]) {
+    const btn = all.find((x) => canon(x.name) === id);
+    if (!btn) continue;
+    let r = null;
+    try { r = await find(title, t, pr, epNo, names && names[0]); } catch (e) { log(id + ' listing failed:', e.message); }
+    if (dbg) dbg[id] = r ? { programmePage: !!r.page, thisEpisode: !!r.ep, how: r.how } : { found: false, asked: listState.asked, failed: listState.failed, last: listState.last };
+    if (!r) continue;
+    if (r.page) btn.cands.unshift({ url: r.page, src: 'service', note: 'its own page' });
+    if (r.ep && (!t || t.kind === 'tv')) {
+      const e = { id, name: SA_NAMES[id], by: id, url: r.ep }, i = eps.findIndex((x) => x.id === id);
+      if (i >= 0) eps[i] = e; else eps.push(e);
+    } else if (r.ep && r.how === 'a one-off') btn.cands.unshift({ url: r.ep, src: 'service', note: 'its own page' });
   }
 
   // ---- our own store: what is kept wins by rank, what is found now is kept for next time
@@ -3641,7 +3766,7 @@ async function handle(req, res) {
       service_links: !STREAM_KEY ? 'key not set' : saState.error || (saState.ok ? 'connected' : 'not used yet'), service_links_today: saState.used,
       tv_priority: !tv.on ? 'off: ' + tv.error : tv.error ? 'error: ' + tv.error : tv.cursor ? 'on' : 'starting',
       tv_given: tv.yields, tv_last: tv.last,
-      mdblist: meStatus(), mdblist_counts: MDB_KEY ? meCounts() : undefined, aiostreams: aio.state, series_fix: aio.fix, xperience: browse.state, positions: positions.size, position_report: posReport || undefined, browse_layout: browse.layout ? { collections: browse.layout.length, folders: browse.layout.reduce((n, c) => n + c.folders.length, 0), at: browse.at } : 'none', played_report: aio.report || undefined,
+      mdblist: meStatus(), mdblist_counts: MDB_KEY ? meCounts() : undefined, aiostreams: aio.state, series_fix: aio.fix, xperience: browse.state, listings: LISTINGS ? { asked: listState.asked, failed: listState.failed, last: listState.last || undefined } : 'off', positions: positions.size, position_report: posReport || undefined, browse_layout: browse.layout ? { collections: browse.layout.length, folders: browse.layout.reduce((n, c) => n + c.folders.length, 0), at: browse.at } : 'none', played_report: aio.report || undefined,
       viewing_log: { plays: view.plays.length, taps: view.taps.length, from_tvs: view.plays.filter((p) => p.src === 'tv').length },
       tv_watch: !tv.on ? 'off: sign-in details not set' : tvw.error ? 'error: ' + tvw.error : tvw.at ? { watching_now: tvw.views.size, read_at: tvw.at } : 'starting',
       addon: { requests: ad.hits, streams_asked: ad.streams, last_request: ad.last || null, last_stream: ad.lastStream || null },

@@ -1059,6 +1059,28 @@ For build 11 of the app. Agreed by Mark on 1 Jan 2027 ("Yep") as a wider write t
   "Part 1"; and for two series of one name, the British one is taken on a British broadcaster's channel (The Traitors).
   Kept answers are asked again (`find4`). A film found under another name keeps the guide's name on its page.
 
+
+### 0.49.3 and 0.50.0: links into the catch-up apps (1 Jan 2027)
+
+- **0.49.3, a test, to be taken out:** a BBC programme's Sources list offers the same episode as five kinds of link
+  (`LINK_TEST=0` switches it off). On the Shield none lands on the programme: its iPlayer (Nvidia's build) declares no
+  link of any kind.
+- **0.50.0, ITVX's and 5's own listings** (agreed by Mark, "Yes pls"; `LISTINGS=0` switches both off). The apps on
+  the Shield say they take an ordinary web address for a programme and for an episode, but the address is made of the
+  service's own ids and names:
+  - **ITVX:** its search (`textsearch.prd.oasvc.itv.com/search`) gives the programme's id; the programme's page on
+    itv.com lists every episode with its id, numbers and when it last went out. Link:
+    `https://www.itv.com/watch/<ITVX's name>/<programme id>[/<episode id>]`, ids with `/` written as `a`. The episode
+    in a slot is the one ITVX says went out then (within ten minutes; an hour earlier for a +1 channel), else the one
+    with the guide's series and episode numbers, else only the programme's page.
+  - **5:** its listing (`corona.channel5.com`) gives the programme's name in addresses and each episode's. Link:
+    `https://www.channel5.com/show/<name>[/<season-N>/<episode's name>]`. The episode is found by the guide's numbers,
+    else by the episode's name in the two latest series. (An episode's address is a name, not a number, so it cannot be
+    built from the numbers alone.)
+  - One question at a time with a gap (`LIST_GAP_MS`, 400); a search is kept three days, a programme's episodes six
+    hours; asked only for a programme that is on an ITV or 5 channel, or that TMDB lists on the service. `/health`
+    `listings` counts the questions and the failures. Nothing is played or downloaded from either service.
+
 ### 0.47.0: the app's search, and a film's showing is the film's page (1 Jan 2027)
 
 For build 8 of the app. Nothing older changes.
