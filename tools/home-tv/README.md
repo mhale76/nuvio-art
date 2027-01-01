@@ -1042,6 +1042,23 @@ For build 11 of the app. Agreed by Mark on 1 Jan 2027 ("Yep") as a wider write t
   of MDBList's answer, never a key).
 - Nothing is sent for live TV, and nothing for Nuvio's own plays (Nuvio reports those itself).
 
+
+### 0.49.1 and 0.49.2: from Mark's photos of build 11 (1 Jan 2027)
+
+- **On now on a title's card.** A film or series that is on a channel now (Wonka in Picks for now) had the green
+  mark in the hero but no "On now" on its card; a channel's card had it. Also "A evening regular" is "An evening regular".
+- **Continue watching is latest first**, whether it is live TV left part-way or something stopped in the app's player
+  (the TV ones all came first, so a film just stopped was sixth).
+- **A new episode due today stays in New episodes coming until it has been shown.** On the day itself it fell out of the
+  row (the rule was "after today") and, for a series last watched long ago, out of Up next too. Now: the guide's showing
+  of it today decides (the one numbered as that episode, else the first from 17:00, else the last of the day). Until
+  that showing ends the card says "Today 20:00 · 101 BBC One" (OK plays the channel once it is on); after it, the
+  episode is in Up next. Not in the guide at all: it counts as out.
+- **Matching a guide programme to a title:** a result found under another name stands when the guide's title is one of
+  the names TMDB lists for it ("Zootropolis" is "Zootopia" there; it had only a Back button); "Part One" equals
+  "Part 1"; and for two series of one name, the British one is taken on a British broadcaster's channel (The Traitors).
+  Kept answers are asked again (`find4`). A film found under another name keeps the guide's name on its page.
+
 ### 0.47.0: the app's search, and a film's showing is the film's page (1 Jan 2027)
 
 For build 8 of the app. Nothing older changes.

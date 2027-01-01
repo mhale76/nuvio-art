@@ -82,7 +82,7 @@ const os = require('os');
 const crypto = require('crypto');
 const { spawn, spawnSync } = require('child_process');
 
-const VERSION = '0.49.1';
+const VERSION = '0.49.2';
 const DISPATCHARR = (process.env.DISPATCHARR_URL || 'http://192.168.1.29:9191').replace(/\/$/, '');
 const PORT = parseInt(process.env.PORT || '8412', 10);
 const REFRESH_MS = parseInt(process.env.REFRESH_MINUTES || '30', 10) * 60000;
@@ -429,13 +429,15 @@ function descYear(d) {
 }
 // "Part One" in the guide is "Part 1" in TMDB's name (Harry Potter and the Deathly Hallows, 1 Jan 2027).
 const partNum = (t) => t.replace(/\bpart (one|two|three|four|five|six)\b/g, (m, w) => 'part ' + (['one', 'two', 'three', 'four', 'five', 'six'].indexOf(w) + 1));
-function pickResult(results, title, kind, year, mins) {
+function pickResult(results, title, kind, year, mins, home) {
   const want = partNum(norm(title));
-  const ok = (results || []).filter((r) => {
+  let ok = (results || []).filter((r) => {
     const mt = r.media_type || kind;
     if (mt !== 'movie' && mt !== 'tv') return false;
     return [r.title, r.name, r.original_title, r.original_name].some((x) => x && partNum(norm(x)) === want);
   }).map((r) => Object.assign({ mt: r.media_type || kind }, r));
+  // Two series of one name (The Traitors, here and in America): on a British broadcaster's channel, the British one first.
+  if (home) { const gb = (r) => (r.mt === 'tv' && (r.origin_country || []).indexOf('GB') >= 0 ? 0 : 1); ok = ok.map((r, i) => [r, i]).sort((a, b) => (gb(a[0]) - gb(b[0])) || a[1] - b[1]).map((x) => x[0]); }
   if (!ok.length) return nearFilm(results, title, kind, year);
   if (year) {
     const y = ok.find((r) => r.mt === 'movie' && Math.abs(+yearOf(r.release_date) - +year) <= 1);
@@ -1221,7 +1223,8 @@ async function lookup(p, ch) {
   const title = cleanTitle(p.t), kind = guessKind(p, ch), mins = (p.e - p.s) / 60000;
   if (norm(title).length < 2) return null;
   const yr = kind === 'tv' ? '' : p.y || descYear(p.d);
-  const key = 'find4|' + (kind || 'any') + '|' + norm(title) + '|' + yr;   // "find4": answers kept before a title could be matched by another name TMDB has for it
+  const home = !!ch && BROADCASTERS.some((b) => b[0].test(ch.name || ''));
+  const key = 'find4|' + (kind || 'any') + '|' + norm(title) + '|' + yr + (home ? '|gb' : '');   // "find4": answers kept before a title could be matched by another name TMDB has for it
   const found = await cached(key, async () => {
     const q = encodeURIComponent(title), asked = [];
     let res, hit = null;
@@ -1236,7 +1239,7 @@ async function lookup(p, ch) {
     else if (kind === 'tv') res = await tmdbGet('/search/tv?language=en-GB&query=' + q);
     else res = await tmdbGet('/search/multi?language=en-GB&query=' + q);
     if (res === undefined) return undefined;
-    hit = pickResult(res && res.results, title, kind, yr, mins);
+    hit = pickResult(res && res.results, title, kind, yr, mins, home);
     if (!hit && kind === 'movie' && yr) {      // guide year can be a little out: try without it, but not a film from another time
       const again = await tmdbGet('/search/movie?language=en-GB&query=' + q);
       hit = pickResult(((again && again.results) || []).filter((r) => !r.release_date || Math.abs(+yearOf(r.release_date) - +yr) <= 3), title, kind, '', mins);
@@ -3065,7 +3068,8 @@ async function discoverProg(c, pr, now, origin, v) {
   const coming = same.filter((x) => x.p.e > now && !(x.c === c && x.p === pr)).sort((x, y) => x.p.s - y.p.s).slice(0, 12).map(show);
   const dn = dayName(pr.s);
   return Object.assign(base, {
-    kind: 'prog', tmdb: 0, ch: String(c.id), s: pr.s, title: film ? d.title : pr.t,
+    // (a film found under another name keeps the guide's: "Zootropolis" here is "Zootopia" in TMDB)
+    kind: 'prog', tmdb: 0, ch: String(c.id), s: pr.s, title: film ? (partNum(norm(d.title)) === partNum(norm(pr.t)) ? d.title : cleanTitle(pr.t)) : pr.t,
     kicker: [(on ? 'On now' : past ? 'Shown ' + low(dn) + ', ' + hhmm(pr.s) : dn + ', ' + hhmm(pr.s)) + ' \u00b7 ' + lab(c)].concat(film ? String(base.kicker || '').split(' \u00b7 ').slice(1) : []).join(' \u00b7 '),
     meta: film ? base.meta : [mins + ' min', ep ? 'S' + ep.s + ' E' + ep.e : (pr.ep || ''), pr.st || ''].concat(d ? [d.cert || '', (d.genres || []).slice(0, 2).join(', ')] : []).filter(Boolean).map(String),
     desc: film ? (d.overview || pr.d || '') : (pr.d || (d && d.overview) || ''),
@@ -3319,7 +3323,10 @@ async function forYou(now, hol) {
     const due = [a.next, a.last].find((n) => n && n.air === today);
     if (due && followed(sh, due) && !hid(sh)) {
       const c = epCard(due);
-      const first = (titles.get(norm(sh.title)) || []).filter((x) => !isLoop(x.c) && !fySkip(x.c) && !x.c.empty && dayStr(x.p.s) === today && !(isFilm(x.p, x.c) || guessKind(x.p, x.c) === 'movie')).sort((x, y) => x.p.s - y.p.s)[0];
+      // Which of today's showings is the new episode: the one the guide numbers as it; else the first from five in the
+      // evening (an earlier one is a repeat of an old episode: The Traitors, 1 Jan 2027); else the last of the day.
+      const shown = (titles.get(norm(sh.title)) || []).filter((x) => !isLoop(x.c) && !fySkip(x.c) && !x.c.empty && dayStr(x.p.s) === today && !(isFilm(x.p, x.c) || guessKind(x.p, x.c) === 'movie')).sort((x, y) => x.p.s - y.p.s);
+      const first = shown.find((x) => { const pe = parseEp(x.p.ep); return pe && pe.s === due.s && pe.e === due.e; }) || shown.find((x) => new Date(x.p.s).getHours() >= 17) || shown[shown.length - 1];
       if (first && first.p.e > now) { c.tonight = { s: first.p.s, e: first.p.e, on: first.p.s <= now, id: String(first.c.id), name: first.c.name, num: first.c.num == null ? null : first.c.num }; addSoon(c); }
       else { c.soon = ''; if (!nextReady.some((x) => meKey(x) === meKey(c))) nextReady.push(c); }
     }
