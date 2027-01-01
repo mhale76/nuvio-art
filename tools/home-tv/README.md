@@ -989,6 +989,25 @@ Nothing changes for a browser, a phone or the thin app. Tested on the stand-in a
 19). **Not tested against the real add-on**: what it answers is read as the usual Stremio stream list (`streams[]` with
 `url`, `name`, `description`, `behaviorHints`), which is what its documentation and other players use.
 
+### 0.48.0: Browse, his Nuvio collections with rows from the Xperience add-on (1 Jan 2027)
+
+For build 9 of the app. Nothing older changes.
+
+- **Two sources.** The layout (collections, folders, artwork, which catalogues each folder shows) is a copy of his
+  Nuvio account's collections, handed over with `POST /api/browse/layout` (header `X-Home-TV: browse`) and kept in
+  `BROWSE_FILE` (default `/data/browse.json`). It holds no address. The rows' contents come from his Xperience
+  catalogue add-on, whose address is the new setting **`XPERIENCE_URL`** (private: never logged, kept in a file, or sent
+  to a page or the app). One question to the add-on at a time, answers kept an hour in memory, the list of catalogues
+  six hours.
+- `GET /api/discover/browse`: the collections and their folders with covers. `GET /api/discover/folder?c=&f=`: a
+  folder's rows by name (the catalogue's name without the folder's name in front; a film row and a series row of the
+  same name each say which). `GET /api/discover/row?c=&f=&r=`: a row's titles, each with the number the app opens it by.
+- `GET /api/discover/title?tmdb=<a number below zero>` is an IMDb number (tt0162222 is -162222): the add-on names most
+  titles that way.
+- `/health`: `xperience` and `browse_layout`.
+- If the folders change in Xperience or Nuvio, the layout has to be handed over again; the rows follow by themselves.
+- Tested on the stand-in against a stand-in add-on: t53, 14 of 14; t50, t51, t52 unchanged.
+
 ### 0.47.0: the app's search, and a film's showing is the film's page (1 Jan 2027)
 
 For build 8 of the app. Nothing older changes.

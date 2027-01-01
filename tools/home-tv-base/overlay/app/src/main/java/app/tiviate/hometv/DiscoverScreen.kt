@@ -42,6 +42,13 @@ object HomeTv {
     /** Cast members' pages already read. */
     internal val people: HashMap<Long, PPerson> = HashMap()
 
+    /** Browse: the collections last read, the folder last opened ("collection|folder"), folders' pages and rows already read, and the title last opened in each folder. */
+    internal var browse: BHome? = null
+    internal var browseAt: String = ""
+    internal val folders: HashMap<String, BFolderPage> = HashMap()
+    internal val folderRows: HashMap<String, Map<Int, List<BItem>>> = HashMap()
+    internal val folderAt: HashMap<String, String> = HashMap()
+
     /** What was last typed into the app's own search, and what it found: shown again when the search is come back to. */
     internal var searchQuery: String = ""
     internal var searchFound: SFound? = null
@@ -64,10 +71,10 @@ object HomeTv {
         if (close != null) close() else nav.push(Screen.Discover)
     }
 
-    /** The side menu's "Discover (web)" entry: Home TV's own page, at its home. */
-    fun goWeb(context: Context, nav: Navigator) {
-        HomeTvView.obtain(context).openHome()
-        nav.push(Screen.DiscoverWeb)
+    /** The side menu's Browse entry: the viewer's own collections and folders. Over Discover, the menu closes first. */
+    fun goBrowse(nav: Navigator) {
+        closeMenu?.invoke()
+        nav.push(Screen.DiscoverTitle("browse", 0L))
     }
 
     /**

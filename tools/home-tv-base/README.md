@@ -54,6 +54,13 @@ label and signing key. It is the first step of the plan to put Home TV's discove
   own search of its channels is still in the TV guide's menu. The rows on Discover have a little more height (248),
   because the row with chips on its title line was still cut under the hero. A film's showing is now the film's own
   page (Home TV 0.47.0), so a film card and the film's page are no longer two nearly identical pages.
+- **Build 9 (1 Jan 2027):** **Browse** (`DiscoverBrowse.kt`): the viewer's own collections and folders, as built for
+  Nuvio in Xperience, a row of folder tiles for each collection; OK opens a folder, whose rows are posters read by Home
+  TV from the Xperience add-on, arriving one after another; OK on a poster opens the app's own title page. It takes
+  the side menu entry that was Nuvio (`rail_nuvio`, so it stays where it was put) and opens as
+  `Screen.DiscoverTitle("browse", 0)`; a folder is `("folder:<collection>", <folder>)`. **"Discover (web)" is out of
+  the menu** (Mark, 1 Jan: "I dont use discover web"); the screen itself is still in the code as a fallback for a link
+  the app has no page for. Nuvio is still reachable from a title's Sources list.
 - **Discover (web)**: Home TV's own page (`/tvw`) inside the app, as stage 1 had it (`DiscoverScreen.kt`,
   `HomeTvView.java`). Kept as a menu entry until the app's own Discover and title pages cover everything.
 - **Nuvio** in the side menu: opens the Nuvio app.

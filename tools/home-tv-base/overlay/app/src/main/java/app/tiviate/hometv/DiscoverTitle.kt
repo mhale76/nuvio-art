@@ -335,14 +335,16 @@ private fun iconFor(id: String, on: Boolean): ImageVector = when (id) {
 
 /**
  * One of the app's own Discover pages, by what [titleOf] made of its address: a cast member's page, Home TV's search
- * ("search"), or the page of a film, a series or a programme of the guide.
+ * ("search"), Browse ("browse") and one of its folders ("folder:" and its collection, with the folder as the number), or
+ * the page of a film, a series or a programme of the guide. A film's or series' number below zero is an IMDb number.
  */
 @Composable
 fun DiscoverTitleScreen(kind: String, tmdb: Long) {
     when (kind) {
         "person" -> DiscoverPersonScreen(tmdb)
         "search" -> DiscoverSearchScreen()
-        else -> TitlePage(kind, tmdb)
+        "browse" -> DiscoverBrowseScreen()
+        else -> if (kind.startsWith("folder:")) DiscoverFolderScreen(kind.substring(7).toIntOrNull() ?: 0, tmdb.toInt()) else TitlePage(kind, tmdb)
     }
 }
 
@@ -401,7 +403,8 @@ private fun TitlePage(kind: String, tmdb: Long) {
     LaunchedEffect(page, season, reload) {
         if (season <= 0) return@LaunchedEffect
         if (reload == 0) episodes = null
-        val text = homeGet(graph, "$base/api/discover/season?tmdb=$tmdb&n=$season")
+        // (the title's own number: a page opened from Browse came by its IMDb number)
+        val text = homeGet(graph, "$base/api/discover/season?tmdb=" + pTmdb() + "&n=$season")
         val got: List<TEpisode>? = if (text == null) null else runCatching { parseEpisodes(text) }.getOrNull()
         episodes = got ?: emptyList()
     }

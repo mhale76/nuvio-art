@@ -81,7 +81,7 @@ const os = require('os');
 const crypto = require('crypto');
 const { spawn, spawnSync } = require('child_process');
 
-const VERSION = '0.47.0';
+const VERSION = '0.48.0';
 const DISPATCHARR = (process.env.DISPATCHARR_URL || 'http://192.168.1.29:9191').replace(/\/$/, '');
 const PORT = parseInt(process.env.PORT || '8412', 10);
 const REFRESH_MS = parseInt(process.env.REFRESH_MINUTES || '30', 10) * 60000;
@@ -2749,6 +2749,69 @@ async function episodeAfter(id, sn, en, now) {
 }
 const gb = (n) => (n >= 1073741824 ? (n / 1073741824).toFixed(n >= 10737418240 ? 0 : 1) + ' GB' : n > 0 ? Math.round(n / 1048576) + ' MB' : '');
 
+// ---------- Browse: his Nuvio collections and folders, with each folder's rows read from his Xperience add-on (0.48.0) ----------
+// The layout (collections, folders, artwork, which catalogues each folder shows) is a copy of his Nuvio account's
+// collections, handed over once and kept in BROWSE_FILE; it holds no address of the add-on. The add-on's own address
+// (XPERIENCE_URL, private: it carries his keys) is only ever used here, to ask for catalogues; it is never logged, kept
+// in a file or sent to a page or the app. One question to the add-on at a time, answers kept an hour, in memory only.
+const XP_URL = (process.env.XPERIENCE_URL || '').trim().replace(/^stremio:\/\//, 'https://').replace(/\/manifest\.json.*$/, '').replace(/\/+$/, '');
+const BROWSE_FILE = process.env.BROWSE_FILE || '/data/browse.json';
+const browse = { layout: null, at: '', names: null, namesAt: 0, cache: new Map(), gate: Promise.resolve(), state: XP_URL ? 'not asked yet' : 'address not set' };
+try { const j = JSON.parse(fs.readFileSync(BROWSE_FILE, 'utf8')); if (j && Array.isArray(j.collections)) { browse.layout = j.collections; browse.at = j.at || ''; } } catch (e) { /* no layout yet */ }
+const xpTurn = (fn) => { const run = browse.gate.then(fn, fn); browse.gate = run.then(() => {}, () => {}).then(() => new Promise((r) => setTimeout(r, Number(process.env.XP_GAP_MS) || 250))); return run; };
+const xpWhy = (e) => String(e && e.name === 'TimeoutError' ? 'timed out' : (e && e.message) || e).replace(/https?:\/\/\S+/g, '(address)');
+async function xpGet(p) {
+  const r = await fetch(XP_URL + p, { headers: { Accept: 'application/json', 'User-Agent': UA }, signal: AbortSignal.timeout(25000) });
+  if (!r.ok) throw new Error('answered ' + r.status);
+  return r.json();
+}
+// The catalogues' names, from the add-on's manifest; kept six hours.
+async function xpNames() {
+  if (browse.names && Date.now() - browse.namesAt < 6 * 3600000) return browse.names;
+  if (!XP_URL) return new Map();
+  try {
+    const m = await xpTurn(() => xpGet('/manifest.json')), names = new Map();
+    for (const c of m.catalogs || []) names.set(c.type + '|' + c.id, String(c.name || ''));
+    browse.names = names; browse.namesAt = Date.now(); browse.state = 'connected';
+  } catch (e) { browse.state = 'could not be read'; log('xperience: the list of catalogues could not be read:', xpWhy(e)); if (!browse.names) return new Map(); }
+  return browse.names;
+}
+// One catalogue's titles; kept an hour. Null when the add-on could not be read (not kept, so the next ask tries again).
+async function xpCatalog(type, id) {
+  const key = type + '|' + id, hit = browse.cache.get(key);
+  if (hit && hit.v && Date.now() - hit.at < 3600000) return hit.v;
+  if (hit && hit.job) return hit.job;
+  const job = xpTurn(async () => {
+    try {
+      const j = await xpGet('/catalog/' + encodeURIComponent(type) + '/' + encodeURIComponent(id) + '.json');
+      const v = (j.metas || []).slice(0, 40).map((m) => {
+        const imdb = /^tt\d+$/.test(m.imdb_id || '') ? m.imdb_id : /^tt\d+$/.test(m.id || '') ? m.id : '', tm = /^tmdb:(\d+)/.exec(String(m.id || ''));
+        return { kind: (m.type || type) === 'series' ? 'tv' : 'movie', imdb, tmdb: tm ? Number(tm[1]) : 0, title: String(m.name || ''), poster: /^https:\/\//.test(m.poster || '') ? m.poster : '',
+          back: /^https:\/\//.test(m.background || '') ? m.background : '', year: String(m.releaseInfo || '').slice(0, 4), rating: m.imdbRating ? String(m.imdbRating) : '',
+          desc: String(m.description || '').slice(0, 320), genres: (m.genres || []).slice(0, 3).map(String) };
+      }).filter((x) => x.title && (x.imdb || x.tmdb));
+      browse.cache.set(key, { at: Date.now(), v }); browse.state = 'connected';
+      if (browse.cache.size > 400) browse.cache.delete(browse.cache.keys().next().value);
+      return v;
+    } catch (e) { browse.cache.delete(key); browse.state = 'could not be read'; log('xperience: a catalogue could not be read:', xpWhy(e)); return null; }
+  });
+  browse.cache.set(key, { at: 0, job });
+  return job;
+}
+// A copy of the Nuvio collections, as handed over: only what Browse draws is kept, and every picture must be an https address.
+function browseLayoutFrom(b) {
+  const pic = (u) => (typeof u === 'string' && /^https:\/\/[^\s"<>]+$/.test(u) && u.length < 600 ? u : ''), txt = (t, n) => String(t == null ? '' : t).slice(0, n);
+  if (!b || !Array.isArray(b.collections)) return null;
+  const out = b.collections.slice(0, 40).map((c) => ({ title: txt(c && c.title, 60), pin: !!(c && c.pin),
+    folders: ((c && Array.isArray(c.folders)) ? c.folders : []).slice(0, 80).map((f) => ({ title: txt(f && f.title, 60), cover: pic(f && f.cover), hero: pic(f && f.hero), logo: pic(f && f.logo),
+      sources: ((f && Array.isArray(f.sources)) ? f.sources : []).slice(0, 40).filter((x) => x && /^(movie|series)$/.test(x.type) && typeof x.id === 'string' && /^[\w.:-]{1,120}$/.test(x.id)).map((x) => ({ type: x.type, id: x.id })) }))
+      .filter((f) => f.title && f.sources.length) })).filter((c) => c.title && c.folders.length);
+  return out.length ? out : null;
+}
+// A title in a catalogue as the app opens it: its TMDB number when the add-on gives one, else its IMDb number as a
+// negative number (tt0162222 is -162222), which /api/discover/title turns back.
+const browseNum = (x) => (x.tmdb ? x.tmdb : -Number(String(x.imdb).slice(2)));
+
 // Programmes anywhere in the guide whose title contains the words asked for. One row per title: its next showing (or,
 // when it has none left, its last), and how many showings there are. On now first, then coming, then shown.
 function guideSearch(q, now) {
@@ -3424,7 +3487,7 @@ async function handle(req, res) {
       service_links: !STREAM_KEY ? 'key not set' : saState.error || (saState.ok ? 'connected' : 'not used yet'), service_links_today: saState.used,
       tv_priority: !tv.on ? 'off: ' + tv.error : tv.error ? 'error: ' + tv.error : tv.cursor ? 'on' : 'starting',
       tv_given: tv.yields, tv_last: tv.last,
-      mdblist: meStatus(), mdblist_counts: MDB_KEY ? meCounts() : undefined, aiostreams: aio.state, series_fix: aio.fix, played_report: aio.report || undefined,
+      mdblist: meStatus(), mdblist_counts: MDB_KEY ? meCounts() : undefined, aiostreams: aio.state, series_fix: aio.fix, xperience: browse.state, browse_layout: browse.layout ? { collections: browse.layout.length, folders: browse.layout.reduce((n, c) => n + c.folders.length, 0), at: browse.at } : 'none', played_report: aio.report || undefined,
       viewing_log: { plays: view.plays.length, taps: view.taps.length, from_tvs: view.plays.filter((p) => p.src === 'tv').length },
       tv_watch: !tv.on ? 'off: sign-in details not set' : tvw.error ? 'error: ' + tvw.error : tvw.at ? { watching_now: tvw.views.size, read_at: tvw.at } : 'starting',
       addon: { requests: ad.hits, streams_asked: ad.streams, last_request: ad.last || null, last_stream: ad.lastStream || null },
@@ -3440,8 +3503,9 @@ async function handle(req, res) {
   const fyNow = process.env.FY_TEST === '1' && +url.searchParams.get('at') ? +url.searchParams.get('at') : now;
   if (p === '/api/foryou') return json(res, 200, await forYou(fyNow, url.searchParams.get('hol') === '1'));
   if (p === '/api/discover/title') {
-    const kind = url.searchParams.get('kind') === 'tv' ? 'tv' : 'movie';
-    const t = await titleById(kind, url.searchParams.get('tmdb'), '', now);
+    const kind = url.searchParams.get('kind') === 'tv' ? 'tv' : 'movie', num = Number(url.searchParams.get('tmdb')) || 0;
+    // a negative number is an IMDb number (Browse: the add-on names most titles that way)
+    const t = num < 0 ? await titleById(kind, '', 'tt' + String(-num).padStart(7, '0'), now) : await titleById(kind, url.searchParams.get('tmdb'), '', now);
     return t ? json(res, 200, discoverTitle(t, now, 'http://' + (req.headers.host || 'localhost'), Number(url.searchParams.get('v')) || 0)) : json(res, 404, { error: 'not found' });
   }
   if (p === '/api/discover/prog') {
@@ -3736,6 +3800,48 @@ async function handle(req, res) {
     if (q.length < 2) return json(res, 200, { now, total: 0, progs: [] });
     const out = guideSearch(q, now);
     return json(res, 200, { now, total: out.length, progs: out.slice(0, 40) });
+  }
+  // Browse (0.48.0, build 9). The layout is handed over by a request carrying Home TV's own header; nothing else writes it.
+  if (p === '/api/browse/layout' && req.method === 'POST') {
+    if (req.headers['x-home-tv'] !== 'browse') return json(res, 403, { error: 'not from Home TV' });
+    let raw = '';
+    for await (const chunk of req) { raw += chunk; if (raw.length > 600000) return json(res, 413, { error: 'too long' }); }
+    let b = null;
+    try { b = JSON.parse(raw); } catch (e) { return json(res, 400, { error: 'bad request' }); }
+    const lay = browseLayoutFrom(b);
+    if (!lay) return json(res, 400, { error: 'no collections in it' });
+    browse.layout = lay; browse.at = new Date(now).toISOString();
+    try { fs.writeFileSync(BROWSE_FILE + '.tmp', JSON.stringify({ v: 1, at: browse.at, collections: lay })); fs.renameSync(BROWSE_FILE + '.tmp', BROWSE_FILE); }
+    catch (e) { return json(res, 500, { error: 'could not be kept: ' + e.message }); }
+    log('browse: layout kept,', lay.length, 'collections,', lay.reduce((n, c) => n + c.folders.length, 0), 'folders');
+    return json(res, 200, { ok: true, at: browse.at, collections: lay.length, folders: lay.reduce((n, c) => n + c.folders.length, 0), sources: lay.reduce((n, c) => n + c.folders.reduce((m, f) => m + f.sources.length, 0), 0) });
+  }
+  // The collections and their folders, ready to draw: each folder's name, its cover, and how many rows it has.
+  if (p === '/api/discover/browse') {
+    const lay = browse.layout || [];
+    return json(res, 200, { ready: !!XP_URL, have: lay.length > 0, at: browse.at, state: browse.state,
+      collections: lay.map((c, i) => ({ c: i, title: c.title, folders: c.folders.map((f, k) => ({ f: k, title: f.title, cover: f.cover, logo: f.logo, hero: f.hero, rows: f.sources.length })) })) });
+  }
+  // One folder: its name and pictures, and its rows by name. A row's name is the catalogue's own, without the folder's
+  // name at its front; where a film row and a series row share a name, each says which it is.
+  if (p === '/api/discover/folder') {
+    const c = (browse.layout || [])[Number(url.searchParams.get('c'))], f = c && c.folders[Number(url.searchParams.get('f'))];
+    if (!f) return json(res, 404, { error: 'unknown folder' });
+    const names = await xpNames(), esc = (t) => t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const base = f.sources.map((x) => (names.get(x.type + '|' + x.id) || '').replace(new RegExp('^' + esc(f.title) + '\\s*[-:\u2013]\\s*', 'i'), '').trim() || f.title);
+    return json(res, 200, { title: f.title, collection: c.title, hero: f.hero, logo: f.logo, ready: !!XP_URL,
+      rows: f.sources.map((x, i) => ({ r: i, title: base[i] + (base.filter((n) => n === base[i]).length > 1 ? ' \u00b7 ' + (x.type === 'series' ? 'Series' : 'Films') : '') })) });
+  }
+  // One row of a folder: the catalogue's titles, each with what the hero says about it and the number the app opens it by.
+  if (p === '/api/discover/row') {
+    const c = (browse.layout || [])[Number(url.searchParams.get('c'))], f = c && c.folders[Number(url.searchParams.get('f'))], x = f && f.sources[Number(url.searchParams.get('r'))];
+    if (!x) return json(res, 404, { error: 'unknown row' });
+    if (!XP_URL) return json(res, 200, { ready: false, error: 'address not set', items: [] });
+    const list = await xpCatalog(x.type, x.id);
+    if (!list) return json(res, 200, { ready: true, error: 'the add-on could not be read', items: [] });
+    const seenF = new Set(me.films.map((y) => y.imdb).filter(Boolean)), seenS = new Set(me.shows.map((y) => y.imdb).filter(Boolean));
+    return json(res, 200, { ready: true, error: '', items: list.map((y) => ({ kind: y.kind, num: browseNum(y), title: y.title, poster: y.poster, back: y.back,
+      meta: [y.kind === 'tv' ? 'Series' : 'Film', y.year, y.rating ? 'IMDb ' + y.rating : '', y.genres.join(', ')].filter(Boolean), desc: y.desc, seen: !!y.imdb && (y.kind === 'tv' ? seenS : seenF).has(y.imdb) })) });
   }
   // The app's own search (0.47.0, build 8): one answer ready to draw, in three parts. What is in the guide (on now
   // first, then coming, then shown in the days kept); any film or series, on TV or not; and people. From the guide and
