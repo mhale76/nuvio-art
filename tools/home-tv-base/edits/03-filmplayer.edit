@@ -1,0 +1,30 @@
+Home TV: the film player gets the TV player's info line and icon tiles (Mark, 1 Jan 2027: "lacks the info bar that
+the tv player has").
+
+@@ file: app/src/main/java/app/tiviate/ui/library/VodPlayerScreen.kt
+@@ find
+                Text(item.title, maxLines = 1, overflow = TextOverflow.Ellipsis, style = TextStyle(color = Tokens.Text, fontSize = Tokens.HeadingSize, fontWeight = FontWeight.SemiBold))
+                Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                    ActionButton(if (playback.isPaused) t("Play") else t("Pause"), { engine.togglePause(); touched() }, Modifier.focusRequester(pause), primary = true, tag = "vod_pause")
+                    ActionButton(t("Audio"), { picker = "audio" }, tag = "vod_audio")
+                    ActionButton(t("Subtitles"), { picker = "subtitles" }, tag = "vod_subtitles")
+                    val subOffset = titleSubtitleOffset ?: settings.subtitleOffsetMs
+                    ActionButton(
+                        if (subOffset == 0) t("Subtitle sync") else "${t("Subtitle sync")} ${app.tiviate.ui.player.subtitleSyncDeltaLabel(subOffset)}",
+                        { picker = "subtitle_sync" },
+                        tag = "vod_subtitle_sync",
+                    )
+                    ActionButton(t("Display"), { picker = "display" }, tag = "vod_display")
+                    if (settings.filmSpeed) ActionButton(tf("Speed %s", speedLabel(engine.speed)), { picker = "speed" }, tag = "vod_speed")
+@@ replace
+                // Home TV: the TV player's info line (title, quality, frame rate, bitrate, sound, clock) and its icon tiles.
+                app.tiviate.hometv.FilmInfo(item.title, playback)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    app.tiviate.hometv.FilmTile("option_playpause", if (playback.isPaused) t("Play") else t("Pause"), null, Modifier.focusRequester(pause)) { engine.togglePause(); touched() }
+                    app.tiviate.hometv.FilmTile("option_audio", t("Audio"), playback.audioLabel) { picker = "audio" }
+                    app.tiviate.hometv.FilmTile("option_subtitles", t("Subtitles"), engine.textTracks().firstOrNull { it.selected }?.label ?: t("Off")) { picker = "subtitles" }
+                    val subOffset = titleSubtitleOffset ?: settings.subtitleOffsetMs
+                    app.tiviate.hometv.FilmTile("option_subtitle_sync", t("Subtitle sync"), if (subOffset == 0) null else app.tiviate.ui.player.subtitleSyncDeltaLabel(subOffset)) { picker = "subtitle_sync" }
+                    app.tiviate.hometv.FilmTile("option_display", t("Display"), null) { picker = "display" }
+                    if (settings.filmSpeed) app.tiviate.hometv.FilmTile("option_speed", t("Speed"), speedLabel(engine.speed)) { picker = "speed" }
+@@ end

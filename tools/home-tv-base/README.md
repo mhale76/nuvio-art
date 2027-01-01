@@ -27,11 +27,27 @@ label and signing key. It is the first step of the plan to put Home TV's discove
   at most); a film or episode **played to its end is reported** to Home TV, which marks it watched on MDBList; and
   **service chips** (All, Netflix, BBC...) on New on your services.
 - **Build 6 (1 Jan 2027):** a live card on Discover **opens the player's screen first**, with that channel set as the
-  one it starts on, and only then hands the channel over. Build 5 handed it over while Discover (a screen without the
-  picture) was still up: the channel was found, and the player sat loading. The channel stopped when Discover opened
+  one it starts on, and only then hands the channel over. (Written when build 5's live cards sat loading; the cause
+  turned out to be Dispatcharr refusing the channel, not the app. The change is harmless and was kept.) The channel stopped when Discover opened
   no longer comes back first (`forgetStopped` in their `PlayerController`, one more edit). The app then tells Home TV's
   log whether the channel came on (`started`, with the seconds) or not (`notstarted`, with how the player stands and
   its last notes, addresses taken out).
+- **Build 7 (1 Jan 2027, from Mark's photos of build 5):**
+  - **A programme's page and a cast member's page are the app's own** (`DiscoverTitle.kt` in its programme mode,
+    `DiscoverPerson.kt`), so a programme card, a catch-up card with no link and a cast picture no longer open Home
+    TV's web page. They travel as `Screen.DiscoverTitle` with a kind of `prog:<channel>` (the number is the start
+    time) or `person`; `titleOf` makes those from Home TV's page addresses.
+  - **The title page has three main buttons at most**: Live (when it is on now), Play, Sources. **Trailer, Watchlist
+    and Watched are round icons** (what the focused one does is said beside them; a fourth opens the whole
+    description). **The services that have it are round logos**, shown and not pressed. Nuvio and the services'
+    links are in the Sources list, under the add-on's sources. When it is on TV later is a line of words.
+  - **New on your services**: the chips are on the row's title line, so the row is the height of the others and
+    stays put under the hero.
+  - **Pictures behind the hero and the title page keep their top edge** (`TopImage`), so heads are not cut off.
+  - **The film player has the TV player's info line** (title, quality, frame rate, bitrate, sound, clock) **and its
+    icon tiles** (`FilmInfo`, `FilmTile` in `DiscoverParts.kt`; one more edit, `edits/03-filmplayer.edit`). A film
+    cannot run in the TV player's own screen, which is built around a channel and the guide; both use one engine.
+  - Not in this build: search (still Home TV's web page), and taking "Discover (web)" out of the menu.
 - **Discover (web)**: Home TV's own page (`/tvw`) inside the app, as stage 1 had it (`DiscoverScreen.kt`,
   `HomeTvView.java`). Kept as a menu entry until the app's own Discover and title pages cover everything.
 - **Nuvio** in the side menu: opens the Nuvio app.

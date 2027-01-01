@@ -81,7 +81,7 @@ const os = require('os');
 const crypto = require('crypto');
 const { spawn, spawnSync } = require('child_process');
 
-const VERSION = '0.45.0';
+const VERSION = '0.46.0';
 const DISPATCHARR = (process.env.DISPATCHARR_URL || 'http://192.168.1.29:9191').replace(/\/$/, '');
 const PORT = parseInt(process.env.PORT || '8412', 10);
 const REFRESH_MS = parseInt(process.env.REFRESH_MINUTES || '30', 10) * 60000;
@@ -2749,6 +2749,45 @@ async function episodeAfter(id, sn, en, now) {
 }
 const gb = (n) => (n >= 1073741824 ? (n / 1073741824).toFixed(n >= 10737418240 ? 0 : 1) + ' GB' : n > 0 ? Math.round(n / 1048576) + ' MB' : '');
 
+// One cast or crew member: what they have been in, best known first, marked with what he has seen, listed, or can see
+// on TV. Null: TMDB does not know them; undefined: TMDB could not be reached.
+async function personData(id, now, tvMarks) {
+  const d = await cached('person2|' + id, async () => {
+    const r = await tmdbGet('/person/' + id + '?language=en-GB&append_to_response=combined_credits');
+    if (!r) return r;
+    const acting = !/direct|writ|creat|produc/i.test(r.known_for_department || ''), cc = r.combined_credits || {}, by = new Map();
+    const add = (x, role, w) => {
+      if ((x.media_type !== 'movie' && x.media_type !== 'tv') || !(x.title || x.name)) return;
+      if (x.media_type === 'tv' && ((x.genre_ids || []).some((g) => g === 10767 || g === 10763) || /^(self|himself|herself|themselves|host)\b/i.test(role || ''))) return;   // chat shows, news, appearing as themselves
+      const k = x.media_type + '|' + x.id, votes = x.vote_count || 0;
+      const score = Math.log10(1 + votes) * w * (x.media_type === 'tv' ? Math.min(1.6, 0.5 + (x.episode_count || 1) / 15) : 1);   // a series counts by how much of it they are in
+      const o = by.get(k);
+      if (!o || score > o.score) by.set(k, { kind: x.media_type, tmdb: x.id, title: String(x.title || x.name), year: Number(yearOf(x.release_date || x.first_air_date)) || 0, poster: x.poster_path || '',
+        role: String(role || '').slice(0, 60), rating: votes > 20 ? Math.round(x.vote_average * 10) / 10 : 0, votes, eps: x.episode_count || 0, score });
+    };
+    for (const x of cc.cast || []) add(x, x.character, x.media_type === 'movie' ? (x.order == null ? 0.8 : x.order < 2 ? 1.6 : x.order < 4 ? 1.2 : x.order < 8 ? 0.8 : 0.5) : 1);   // a lead counts for much more than a small part in a big film
+    for (const x of cc.crew || []) if (/^(Director|Screenplay|Writer|Creator|Novel|Story)$/.test(x.job || '')) add(x, x.job, acting ? 0.6 : 1.3);
+    return { id: r.id, name: String(r.name || ''), photo: r.profile_path || '', known: String(r.known_for_department || ''), born: r.birthday || '', died: r.deathday || '', place: String(r.place_of_birth || ''),
+      bio: String(r.biography || '').slice(0, 600), list: [...by.values()].sort((a, b) => b.score - a.score).slice(0, 80).map((x) => { delete x.score; return x; }) };
+  }, 7 * 86400000);
+  if (!d) return d;
+  const seenF = new Set(me.films.map((x) => x.tmdb).filter(Boolean)), seenS = new Set(me.shows.map((x) => x.tmdb).filter(Boolean)), wl = new Set(me.watchlist.map((x) => x.kind + '|' + x.tmdb));
+  const marks = await tvMarks(d.list);
+  return Object.assign({ now, img: TMDB_IMG }, d, { list: d.list.map((x) => Object.assign({}, x, { seen: (x.kind === 'tv' ? seenS : seenF).has(x.tmdb), listed: wl.has(x.kind + '|' + x.tmdb),
+    tv: marks.get(x.kind + '|' + x.tmdb) || null })) });
+}
+// The same as a page ready to draw, for the app's own cast page (0.46.0): the name, a line about them, the chips that
+// narrow the list, and each title with its poster and the part they played.
+function discoverPerson(d) {
+  const U = (p, size) => (/^https?:\/\//.test(p || '') ? p : /^\//.test(p || '') ? TMDB_IMG + size + p : '');
+  const n = d.list.length, seen = d.list.filter((x) => x.seen).length, films = d.list.filter((x) => x.kind === 'movie').length;
+  const job = /act/i.test(d.known) ? 'Actor' : /direct/i.test(d.known) ? 'Director' : /writ/i.test(d.known) ? 'Writer' : d.known || '';
+  return { id: d.id, name: d.name, photo: U(d.photo, 'w185'), line: [job, n ? 'you have seen ' + seen + ' of ' + n : ''].filter(Boolean).join(' \u00b7 '),
+    chips: [{ id: 'all', name: 'All ' + n }, { id: 'unseen', name: 'Not seen ' + (n - seen) }, { id: 'seen', name: 'Seen ' + seen }, { id: 'movie', name: 'Films ' + films }, { id: 'tv', name: 'Series ' + (n - films) }].filter((c) => c.id === 'all' || !/ 0$/.test(c.name)),
+    list: d.list.map((x) => ({ kind: x.kind === 'tv' ? 'tv' : 'movie', tmdb: x.tmdb, title: x.title, poster: U(x.poster, 'w342'), year: x.year ? String(x.year) : '',
+      sub: x.role ? (/^(Director|Screenplay|Writer|Creator|Novel|Story)$/.test(x.role) ? x.role : 'as ' + x.role) : '', seen: !!x.seen, listed: !!x.listed })) };
+}
+
 // One film or series as a page ready to draw, for the app's own title page (0.44.0): the hero's words, the buttons in
 // order (each says what OK does), the series' seasons, the cast and More like this. Same facts as the page's own title
 // page (titlePage and fyHero in app.js).
@@ -2780,7 +2819,7 @@ function discoverTitle(d, now, origin, v) {
     buttons.push({ id: 'watchlist', label: d.listed ? 'On watchlist' : 'Watchlist', type: 'mark', what: 'watchlist', on: !!d.listed });
     if (d.kind === 'movie') buttons.push({ id: 'watched', label: d.seen ? 'Watched' : 'Mark watched', type: 'mark', what: 'watched', on: !!d.seen });
   }
-  return {
+  const out = {
     kind: d.kind, tmdb: d.tmdb, imdb: d.imdb || '', title: d.title,
     kicker: [d.kind === 'tv' ? 'Series' : 'Film', seenText, d.listed ? 'on your watchlist' : ''].filter(Boolean).join(' \u00b7 '),
     meta: [d.years || d.year || '', d.cert || '', mins, d.kind === 'tv' && d.seasons ? d.seasons + ' series' : '', (d.genres || []).slice(0, 3).join(', ')].filter(Boolean).map(String),
@@ -2793,6 +2832,67 @@ function discoverTitle(d, now, origin, v) {
     cast: (d.cast || []).slice(0, 20).map((x) => ({ name: x.n, role: x.r || '', pic: U(x.p, 'w185'), hash: x.id ? '#/person/' + x.id : '' })),
     more: (d.more || []).slice(0, 20).map((x) => ({ kind: x.kind === 'tv' ? 'tv' : 'movie', tmdb: x.tmdb, title: x.title, year: x.year ? String(x.year) : '', poster: U(x.poster, 'w342') })),
   };
+  // Build 7 of the app (v=7, Mark's layout of 1 Jan 2027): three main buttons at most, Live (when it is on now), Play
+  // (the best way to watch it on demand: the add-on in the app's player, else Nuvio, else the first service) and
+  // Sources (one list: the add-on's sources, then the other apps). Trailer, Watchlist and Watched are round icons.
+  // The services that have it are round logos, for information. When it is on later is a line of words.
+  if (v >= 7) {
+    const by = (id) => buttons.find((b) => b.id === id), live = by('live'), play = by('play'), src = by('sources'), nuv = by('nuvio'), ontv = by('ontv');
+    const svc = buttons.filter((b) => /^svc\d/.test(b.id)), main = [], others = [];
+    if (live) main.push(Object.assign({}, live, { label: 'Live \u00b7 ' + lab(tv), primary: !play }));
+    if (play) main.push(play);
+    else if (nuv) main.push(Object.assign({}, nuv, { id: 'play', label: d.kind === 'tv' && resume ? 'Play ' + resume + ' in Nuvio' : 'Play in Nuvio', primary: !live }));
+    else if (svc.length) main.push(Object.assign({}, svc[0], { id: 'play', label: 'Play on ' + svc[0].label, primary: !live }));
+    if (nuv && play) others.push({ label: 'Open in Nuvio', type: 'app', url: nuv.url });
+    svc.forEach((b, i) => { if (play || nuv || i > 0) others.push({ label: b.label, type: 'link', url: b.url }); });
+    if (src || others.length) main.push(src || { id: 'sources', label: 'Sources', type: 'sources', s: 0, e: 0 });
+    Object.assign(out, { buttons: main, icons: buttons.filter((b) => b.id === 'trailer' || b.type === 'mark'), others, aio: !!src,
+      also: ((d.watch && d.watch.list) || []).slice(0, 8).map((w) => ({ name: w.name, logo: U(w.logo, 'w92') })), later: ontv ? ontv.label : '', pk: d.kind, pt: d.tmdb });
+  }
+  return out;
+}
+
+// One programme of the guide as a page ready to draw, for the app's own programme page (0.46.0, build 7). When the
+// programme is matched to a film or series it carries that title's ratings, cast, icons and ways to watch; the words at
+// the top, the picture and the times are the showing's own. Live is this showing's channel. Play and Sources are for the
+// episode the guide names (a series with no episode named has no Play here: its series page has). A broadcaster's own
+// channel adds its catch-up app, as the first of the other apps and as Play when nothing else plays it.
+async function discoverProg(c, pr, now, origin, v) {
+  const lab = (x) => (x.num == null ? '' : x.num + ' ') + x.name;
+  const day0 = (t) => { const x = new Date(t); return new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime(); };
+  const dayName = (t) => { const n = Math.round((day0(t) - day0(now)) / 86400000); return n === 0 ? 'Today' : n === 1 ? 'Tomorrow' : n === -1 ? 'Yesterday' : new Date(t).toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'short' }); };
+  const low = (x) => (/^(Today|Tomorrow|Yesterday)$/.test(x) ? x.toLowerCase() : x);
+  const on = pr.s <= now && pr.e > now, past = pr.e <= now, mins = Math.round((pr.e - pr.s) / 60000), ep = parseEp(pr.ep);
+  let d = null;
+  try { const t = await lookup(pr, c); d = t ? await titleById(t.kind, t.id, '', now) : null; } catch (e) { d = null; }
+  const base = d ? discoverTitle(d, now, origin, Math.max(7, v)) : { imdb: '', ratings: [], next: '', poster: '', buttons: [], icons: [], others: [], also: [], later: '', aio: false, plays: false, cast: [], more: [], pk: '', pt: 0 };
+  let main = base.buttons.filter((b) => b.id !== 'live'), others = base.others.slice(), aio = base.aio, plays = base.plays;
+  if (d && d.kind === 'tv') {
+    const pl = main.find((b) => b.id === 'play' && b.type === 'play'), sr = main.find((b) => b.id === 'sources');
+    if (ep) { if (pl) Object.assign(pl, { label: 'Play S' + ep.s + ' E' + ep.e, s: ep.s, e: ep.e }); if (sr) Object.assign(sr, { s: ep.s, e: ep.e }); }
+    else if (pl) { main = main.filter((b) => b !== pl); aio = false; plays = false; }
+  }
+  const b = BROADCASTERS.find((x) => x[0].test(c.name));
+  if (b && (past || on)) {
+    const link = { label: b[1], type: 'link', url: origin + '/go/catch?ch=' + encodeURIComponent(c.id) + '&s=' + pr.s };
+    others = [Object.assign({}, link, { label: 'Catch up on ' + b[1] })].concat(others.filter((x) => x.label.toLowerCase() !== String(b[1]).toLowerCase()));
+    if (!main.some((x) => x.id === 'play')) main.unshift(Object.assign({}, link, { id: 'play', label: 'Play on ' + b[1], primary: !on }));
+  }
+  main = main.filter((x) => x.id !== 'sources');
+  if (aio || others.length) main.push({ id: 'sources', label: 'Sources', type: 'sources', s: ep && d && d.kind === 'tv' ? ep.s : 0, e: ep && d && d.kind === 'tv' ? ep.e : 0 });
+  if (on) { main.forEach((x) => { x.primary = false; }); main.unshift({ id: 'live', label: 'Live \u00b7 ' + lab(c), type: 'channel', chId: String(c.id), chName: c.name, primary: true }); }
+  if (d) main.push({ id: 'details', label: d.kind === 'tv' ? 'Series page' : 'Film page', type: 'title', kind: d.kind, tmdb: d.tmdb });
+  const same = titles.get(norm(pr.t)) || [], show = (x) => ({ label: dayName(x.p.s) + ' ' + hhmm(x.p.s) + ' \u00b7 ' + lab(x.c), sub: [x.p.ep || '', x.p.st || ''].filter(Boolean).join(' \u00b7 '), ch: String(x.c.id), s: x.p.s, on: x.p.s <= now && x.p.e > now });
+  const coming = same.filter((x) => x.p.e > now && !(x.c === c && x.p === pr)).sort((x, y) => x.p.s - y.p.s).slice(0, 12).map(show);
+  const dn = dayName(pr.s);
+  return Object.assign(base, {
+    kind: 'prog', tmdb: 0, ch: String(c.id), s: pr.s, title: pr.t,
+    kicker: (on ? 'On now' : past ? 'Shown ' + low(dn) + ', ' + hhmm(pr.s) : dn + ', ' + hhmm(pr.s)) + ' \u00b7 ' + lab(c),
+    meta: [mins + ' min', ep ? 'S' + ep.s + ' E' + ep.e : (pr.ep || ''), pr.st || ''].concat(d ? [d.cert || '', (d.genres || []).slice(0, 2).join(', ')] : []).filter(Boolean).map(String),
+    desc: pr.d || (d && d.overview) || '',
+    by: dn + ', ' + hhmm(pr.s) + ' to ' + hhmm(pr.e) + (past ? ', already shown' : on ? ', ' + Math.max(1, Math.round((pr.e - now) / 60000)) + ' min left' : ''),
+    back: pr.i || base.back || artFor(pr) || '', buttons: main, others, aio, plays, seasons: [], season: 0, episode: 0, showings: coming,
+  });
 }
 
 // The For you page as rows of cards ready to draw, for the native Discover screen in the TVphile-based app (0.43.0).
@@ -3325,6 +3425,12 @@ async function handle(req, res) {
     const t = await titleById(kind, url.searchParams.get('tmdb'), '', now);
     return t ? json(res, 200, discoverTitle(t, now, 'http://' + (req.headers.host || 'localhost'), Number(url.searchParams.get('v')) || 0)) : json(res, 404, { error: 'not found' });
   }
+  if (p === '/api/discover/prog') {
+    const c = state.byId.get(url.searchParams.get('ch')), start = parseInt(url.searchParams.get('s'), 10);
+    const pr = c && progsFor(c).find((x) => x.s === start);
+    if (!pr) return json(res, 404, { error: 'unknown programme' });
+    return json(res, 200, await discoverProg(c, pr, now, 'http://' + (req.headers.host || 'localhost'), Number(url.searchParams.get('v')) || 0));
+  }
   if (p === '/api/discover/season') {
     const id = parseInt(url.searchParams.get('tmdb'), 10), n = parseInt(url.searchParams.get('n'), 10);
     if (!id || isNaN(n)) return json(res, 404, { error: 'unknown season' });
@@ -3497,33 +3603,12 @@ async function handle(req, res) {
     return json(res, 200, { now, img: TMDB_IMG, list: (found || []).map((x) => Object.assign({}, x, { seen: (x.kind === 'tv' ? seenS : seenF).has(x.tmdb), listed: wl.has(x.kind + '|' + x.tmdb),
       tv: marks.get(x.kind + '|' + x.tmdb) || null })) });
   }
-  if (p === '/api/person') {
-    // One cast member: what they have been in, best known first, marked with what he has seen, listed, or can see on TV.
+  if (p === '/api/person' || p === '/api/discover/person') {
     const id = Number(url.searchParams.get('id')) || 0;
     if (!TMDB_KEY || !id) return json(res, 404, { error: 'not found' });
-    const d = await cached('person2|' + id, async () => {
-      const r = await tmdbGet('/person/' + id + '?language=en-GB&append_to_response=combined_credits');
-      if (!r) return r;
-      const acting = !/direct|writ|creat|produc/i.test(r.known_for_department || ''), cc = r.combined_credits || {}, by = new Map();
-      const add = (x, role, w) => {
-        if ((x.media_type !== 'movie' && x.media_type !== 'tv') || !(x.title || x.name)) return;
-        if (x.media_type === 'tv' && ((x.genre_ids || []).some((g) => g === 10767 || g === 10763) || /^(self|himself|herself|themselves|host)\b/i.test(role || ''))) return;   // chat shows, news, appearing as themselves
-        const k = x.media_type + '|' + x.id, votes = x.vote_count || 0;
-        const score = Math.log10(1 + votes) * w * (x.media_type === 'tv' ? Math.min(1.6, 0.5 + (x.episode_count || 1) / 15) : 1);   // a series counts by how much of it they are in
-        const o = by.get(k);
-        if (!o || score > o.score) by.set(k, { kind: x.media_type, tmdb: x.id, title: String(x.title || x.name), year: Number(yearOf(x.release_date || x.first_air_date)) || 0, poster: x.poster_path || '',
-          role: String(role || '').slice(0, 60), rating: votes > 20 ? Math.round(x.vote_average * 10) / 10 : 0, votes, eps: x.episode_count || 0, score });
-      };
-      for (const x of cc.cast || []) add(x, x.character, x.media_type === 'movie' ? (x.order == null ? 0.8 : x.order < 2 ? 1.6 : x.order < 4 ? 1.2 : x.order < 8 ? 0.8 : 0.5) : 1);   // a lead counts for much more than a small part in a big film
-      for (const x of cc.crew || []) if (/^(Director|Screenplay|Writer|Creator|Novel|Story)$/.test(x.job || '')) add(x, x.job, acting ? 0.6 : 1.3);
-      return { id: r.id, name: String(r.name || ''), photo: r.profile_path || '', known: String(r.known_for_department || ''), born: r.birthday || '', died: r.deathday || '', place: String(r.place_of_birth || ''),
-        bio: String(r.biography || '').slice(0, 600), list: [...by.values()].sort((a, b) => b.score - a.score).slice(0, 80).map((x) => { delete x.score; return x; }) };
-    }, 7 * 86400000);
+    const d = await personData(id, now, tvMarks);
     if (!d) return json(res, d === null ? 404 : 502, { error: d === null ? 'not found' : 'TMDB could not be reached' });
-    const seenF = new Set(me.films.map((x) => x.tmdb).filter(Boolean)), seenS = new Set(me.shows.map((x) => x.tmdb).filter(Boolean)), wl = new Set(me.watchlist.map((x) => x.kind + '|' + x.tmdb));
-    const marks = await tvMarks(d.list);
-    return json(res, 200, Object.assign({ now, img: TMDB_IMG }, d, { list: d.list.map((x) => Object.assign({}, x, { seen: (x.kind === 'tv' ? seenS : seenF).has(x.tmdb), listed: wl.has(x.kind + '|' + x.tmdb),
-      tv: marks.get(x.kind + '|' + x.tmdb) || null })) }));
+    return json(res, 200, p === '/api/person' ? d : discoverPerson(d));
   }
   if (p === '/api/title') {
     const kind = url.searchParams.get('kind') === 'tv' ? 'tv' : 'movie';

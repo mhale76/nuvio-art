@@ -218,7 +218,8 @@ fun DiscoverHomeScreen() {
         Crossfade(shown?.back?.takeIf { it.isNotEmpty() }, animationSpec = if (ThemeState.animations) tween(450) else snap(), label = "discover_hero") { image ->
             if (image != null) {
                 Box(Modifier.fillMaxWidth().fillMaxHeight(0.62f)) {
-                    RemoteImage(image, Modifier.fillMaxSize())
+                    // Kept from its top edge: this space is shallower than the picture, and heads are at the top of it.
+                    TopImage(image, Modifier.fillMaxSize())
                     Box(Modifier.fillMaxSize().background(Brush.horizontalGradient(0f to Tokens.Background, 0.38f to Tokens.Background.copy(alpha = 0.85f), 1f to Tokens.Background.copy(alpha = 0.15f))))
                     Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0.45f to Tokens.Background.copy(alpha = 0f), 1f to Tokens.Background)))
                 }
@@ -345,15 +346,21 @@ private fun DiscoverRow(row: DRow, wide: Dp, poster: Dp, startKey: String?, star
     // The card the screen opens on; if it is not among the cards showing, the first of them.
     val startOn = if (startKey == null) null else if (shown.any { it.key == startKey }) startKey else shown.firstOrNull()?.key
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text(row.title, maxLines = 1, overflow = TextOverflow.Ellipsis, style = TextStyle(color = Tokens.Text, fontSize = 17.sp, fontWeight = FontWeight.Bold))
-        if (row.chips.isNotEmpty()) {
-            LazyRow(Modifier.roomForFocus(), contentPadding = FocusRoom, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                items(row.chips, key = { it.first }) { chip ->
-                    FocusSurface(
-                        onClick = { picked = chip.first; HomeTv.chips[row.id] = chip.first },
-                        container = if (chip.first == sel) Tokens.Selected else Tokens.Raised, shape = Tokens.PillShape, scale = 1.03f,
-                    ) {
-                        Text(chip.second, Modifier.padding(horizontal = 12.dp, vertical = 5.dp), maxLines = 1, style = TextStyle(color = if (chip.first == sel) Tokens.Cyan else Tokens.Text, fontSize = Tokens.CaptionSize, fontWeight = FontWeight.SemiBold))
+        // The row's name; a row with chips has them on the same line, so the row is no taller than the others (build 6
+        // had them on a line of their own: the row no longer fitted under the hero and the screen jumped about).
+        if (row.chips.isEmpty()) {
+            Text(row.title, maxLines = 1, overflow = TextOverflow.Ellipsis, style = TextStyle(color = Tokens.Text, fontSize = 17.sp, fontWeight = FontWeight.Bold))
+        } else {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text(row.title, maxLines = 1, style = TextStyle(color = Tokens.Text, fontSize = 17.sp, fontWeight = FontWeight.Bold))
+                LazyRow(Modifier.weight(1f), contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    items(row.chips, key = { it.first }) { chip ->
+                        FocusSurface(
+                            onClick = { picked = chip.first; HomeTv.chips[row.id] = chip.first },
+                            container = if (chip.first == sel) Tokens.Selected else Tokens.Raised, shape = Tokens.PillShape, scale = 1.03f,
+                        ) {
+                            Text(chip.second, Modifier.padding(horizontal = 12.dp, vertical = 5.dp), maxLines = 1, style = TextStyle(color = if (chip.first == sel) Tokens.Cyan else Tokens.Text, fontSize = Tokens.CaptionSize, fontWeight = FontWeight.SemiBold))
+                        }
                     }
                 }
             }

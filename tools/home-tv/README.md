@@ -989,6 +989,26 @@ Nothing changes for a browser, a phone or the thin app. Tested on the stand-in a
 19). **Not tested against the real add-on**: what it answers is read as the usual Stremio stream list (`streams[]` with
 `url`, `name`, `description`, `behaviorHints`), which is what its documentation and other players use.
 
+### 0.46.0: programme and cast pages for the app, three main buttons (1 Jan 2027)
+
+For build 7 of the app (`tools/home-tv-base`), which says so with `v=7`. Builds 5 and 6 are given what they had.
+
+- `GET /api/discover/title?...&v=7`: `buttons` is now three at most, **Live** (when it is on now), **Play** (the
+  add-on in the app's player; with no add-on address, Nuvio; with neither, the first service) and **Sources**.
+  New beside it: `icons` (Trailer, Watchlist, Watched), `others` (Nuvio and the services' links, for the Sources
+  list), `also` (the services as a name and a logo), `later` (when it is on TV, in words), `aio` (the add-on can be
+  asked) and `pk`, `pt` (what Play and the marks are about).
+- `GET /api/discover/prog?ch=&s=&v=7`: one programme of the guide as a page ready to draw, in the same shape. Matched
+  to a film or series it carries that title's ratings, cast, icons and ways to watch; the words at the top, the picture
+  and the times are the showing's own. Live is the showing's channel. Play and Sources are for the episode the guide
+  names. A broadcaster's channel adds its catch-up app. `showings` lists when else it is on.
+- `GET /api/discover/person?id=`: a cast member as a page ready to draw: a line about them, chips with counts, and
+  each title with its poster and the part they played. The web page's `/api/person` is unchanged (both use
+  `personData`).
+- Tested on the stand-in: t51, 18 of 18; t49 and t50 unchanged. One check of t48 fails with or without this change:
+  it opens the web page of whichever title is first in a row, and at some times of day that is one the stand-in has
+  no details for.
+
 ### 0.45.0: Sources, series Play, watched reports, service chips (1 Jan 2027)
 
 For build 5 of the app (`tools/home-tv-base`). Build 4 keeps working: it is given what it already understands, and

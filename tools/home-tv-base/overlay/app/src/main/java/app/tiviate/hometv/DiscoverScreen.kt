@@ -39,6 +39,9 @@ object HomeTv {
     /** Title pages already read, so one opens at once when it is come back to (from the player, say). */
     internal val titles: HashMap<String, TTitle> = HashMap()
 
+    /** Cast members' pages already read. */
+    internal val people: HashMap<Long, PPerson> = HashMap()
+
     /** The chip picked on a row that has chips (New on your services), by the row's id. */
     internal val chips: HashMap<String, String> = HashMap()
 
