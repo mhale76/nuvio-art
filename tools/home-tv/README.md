@@ -1080,6 +1080,7 @@ For build 11 of the app. Agreed by Mark on 1 Jan 2027 ("Yep") as a wider write t
   - One question at a time with a gap (`LIST_GAP_MS`, 400); a search is kept three days, a programme's episodes six
     hours; asked only for a programme that is on an ITV or 5 channel, or that TMDB lists on the service. `/health`
     `listings` counts the questions and the failures. Nothing is played or downloaded from either service.
+- **0.50.1, seen on the real system.** itv.com's programme pages do not answer this app (every request timed out, nine seconds each), so they are not asked unless `ITVX_PAGES=1`: an ITV series goes to its programme page by ITVX's id, a one-off to the programme itself, not to the exact episode of a series. 5: a guide title with the episode after a colon ("World's Strongest Man: 2026: The Final") is matched to the show and the episode's name; with no number and no name, an episode is taken by when 5 added it, only if exactly one fits the showing's time.
 
 ### 0.47.0: the app's search, and a film's showing is the film's page (1 Jan 2027)
 
