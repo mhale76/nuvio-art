@@ -81,7 +81,7 @@ const os = require('os');
 const crypto = require('crypto');
 const { spawn, spawnSync } = require('child_process');
 
-const VERSION = '0.48.1';
+const VERSION = '0.48.2';
 const DISPATCHARR = (process.env.DISPATCHARR_URL || 'http://192.168.1.29:9191').replace(/\/$/, '');
 const PORT = parseInt(process.env.PORT || '8412', 10);
 const REFRESH_MS = parseInt(process.env.REFRESH_MINUTES || '30', 10) * 60000;
@@ -2951,11 +2951,14 @@ async function discoverProg(c, pr, now, origin, v) {
     if (ep) { if (pl) Object.assign(pl, { label: 'Play S' + ep.s + ' E' + ep.e, s: ep.s, e: ep.e }); if (sr) Object.assign(sr, { s: ep.s, e: ep.e }); }
     else if (pl) { main = main.filter((b) => b !== pl); aio = false; plays = false; }
   }
+  // A series whose episode the guide does not name: nothing can be played from here, so the series page is the main button
+  // and the broadcaster's app is a choice under Sources ("Play is still the preferred option ... source apps are a choice").
+  const tvNoPlay = !!d && d.kind === 'tv' && !main.some((x) => x.id === 'play');
   const b = BROADCASTERS.find((x) => x[0].test(c.name));
   if (b && (past || on)) {
     const link = { label: b[1], type: 'link', url: origin + '/go/catch?ch=' + encodeURIComponent(c.id) + '&s=' + pr.s };
     others = [Object.assign({}, link, { label: 'Catch up on ' + b[1] })].concat(others.filter((x) => x.label.toLowerCase() !== String(b[1]).toLowerCase()));
-    if (!main.some((x) => x.id === 'play')) main.unshift(Object.assign({}, link, { id: 'play', label: 'Play on ' + b[1], primary: !on }));
+    if (!main.some((x) => x.id === 'play') && !tvNoPlay) main.unshift(Object.assign({}, link, { id: 'play', label: 'Play on ' + b[1], primary: !on }));
   }
   main = main.filter((x) => x.id !== 'sources');
   if (aio || others.length) main.push({ id: 'sources', label: 'Sources', type: 'sources', s: ep && d && d.kind === 'tv' ? ep.s : 0, e: ep && d && d.kind === 'tv' ? ep.e : 0 });
@@ -2963,7 +2966,8 @@ async function discoverProg(c, pr, now, origin, v) {
   // A film's showing is the film's own page with the showing on it (no second page to go to: Mark, 1 Jan 2027, "what is
   // the difference"). An episode's showing is about that episode, so the series has its own page, one press away.
   const film = !!d && d.kind === 'movie';
-  if (d && !film) main.push({ id: 'details', label: 'Series page', type: 'title', kind: d.kind, tmdb: d.tmdb });
+  if (d && !film) { const det = { id: 'details', label: 'Series page', type: 'title', kind: d.kind, tmdb: d.tmdb };
+    if (tvNoPlay && !on) main.unshift(Object.assign(det, { primary: true })); else main.push(det); }
   const same = titles.get(norm(pr.t)) || [], show = (x) => ({ label: dayName(x.p.s) + ' ' + hhmm(x.p.s) + ' \u00b7 ' + lab(x.c), sub: [x.p.ep || '', x.p.st || ''].filter(Boolean).join(' \u00b7 '), ch: String(x.c.id), s: x.p.s, on: x.p.s <= now && x.p.e > now });
   const coming = same.filter((x) => x.p.e > now && !(x.c === c && x.p === pr)).sort((x, y) => x.p.s - y.p.s).slice(0, 12).map(show);
   const dn = dayName(pr.s);
@@ -3040,7 +3044,9 @@ function discoverRows(j, now, origin) {
       !f.on && f.tmdb ? { go: { type: 'page', hash: '#/title/movie/' + f.tmdb } } : {}))));
   row('catch', 'Catch up', 'wide', (j.catchUp || []).map((m) => chItem('catch:ch:' + m.ch + ':' + m.s, { id: m.ch, num: m.num, name: m.name, logo: m.logo, img: m.wide ? j.img + 'w780' + m.wide : m.img, t: m.t, s: m.s, e: m.e },
     (on && m.why) || 'Shown ' + dayName(m.s).toLowerCase(), { tag: m.svc || '', sub: dayName(m.s) + ', ' + hhmm(m.s) + ' \u00b7 ' + lab(m), live: false, bar: null,
-      go: { type: 'link', url: origin + '/go/catch?ch=' + encodeURIComponent(m.ch) + '&s=' + m.s } })));
+      // OK opens that showing's own page (Play first, the broadcaster's app under Sources): Mark, 1 Jan 2027, "I thought
+      // they would jump to the series page first rather than straight to itvx". Until 0.48.2 it opened the app at once.
+      go: { type: 'page', hash: '#/prog/' + m.ch + '/' + m.s } })));
   if (on) {
     row('soon', 'New episodes coming', 'wide', (j.soon || []).map((x) => tItem('soon', x, 'New episode on ' + date(x.soon), { img: pic(x, x.still), sub: [ep(x), date(x.soon)].filter(Boolean).join(' \u00b7 ') })));
     row('recent', 'Watched lately', 'wide', (j.recent || []).map((x) => tItem('recent', x, 'Watched ' + ago(x.at).toLowerCase(), { tag: x.tv ? 'On TV' : '', sub: ago(x.at) })));

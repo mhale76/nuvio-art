@@ -166,6 +166,9 @@ internal fun DiscoverBrowseScreen() {
             }
         } else {
             val listState = rememberLazyListState(initialFirstVisibleItemIndex = h.collections.indexOfFirst { c -> start.startsWith(c.c.toString() + "|") }.coerceAtLeast(0))
+            // The collection with the focus sits at the top of the list, its name showing; moving along it moves nothing.
+            var rowAt by remember { mutableStateOf(-1) }
+            RowToTop(listState, rowAt)
             Column(Modifier.fillMaxSize().padding(horizontal = Tokens.SafeMargin).padding(top = Tokens.SafeMargin), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Column(Modifier.fillMaxWidth(0.58f).height(170.dp), verticalArrangement = Arrangement.spacedBy(8.dp, Alignment.Bottom)) {
                     Text("Browse  \u00b7  " + shownIn, maxLines = 1, overflow = TextOverflow.Ellipsis, style = TextStyle(color = Tokens.Cyan, fontSize = Tokens.CaptionSize, fontWeight = FontWeight.Bold))
@@ -175,9 +178,9 @@ internal fun DiscoverBrowseScreen() {
                     if (f != null) Text(f.title + "  \u00b7  " + f.rows + (if (f.rows == 1) " row" else " rows"), maxLines = 1, style = TextStyle(color = Tokens.TextSecondary, fontSize = Tokens.BodySize))
                     if (!h.ready) Text("The rows inside need the Xperience link set on the NAS.", maxLines = 1, style = TextStyle(color = Tokens.TextSecondary, fontSize = Tokens.CaptionSize))
                 }
-                LazyColumn(Modifier.weight(1f).fillMaxWidth(), state = listState, verticalArrangement = Arrangement.spacedBy(14.dp), contentPadding = PaddingValues(top = 6.dp, bottom = 28.dp)) {
+                StillList { usual -> LazyColumn(Modifier.weight(1f).fillMaxWidth(), state = listState, verticalArrangement = Arrangement.spacedBy(14.dp), contentPadding = PaddingValues(top = 6.dp, bottom = 28.dp)) {
                     itemsIndexed(h.collections, key = { _, c -> c.c }) { ci, c ->
-                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        UsualScroll(usual) { Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             Text(c.title, maxLines = 1, overflow = TextOverflow.Ellipsis, style = TextStyle(color = Tokens.Text, fontSize = 17.sp, fontWeight = FontWeight.Bold))
                             val rowState = rememberLazyListState(initialFirstVisibleItemIndex = c.folders.indexOfFirst { f -> c.c.toString() + "|" + f.f == start }.coerceAtLeast(0))
                             LazyRow(Modifier.roomForFocus(), state = rowState, contentPadding = FocusRoom, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -192,8 +195,7 @@ internal fun DiscoverBrowseScreen() {
                                             if (it.hasFocus) {
                                                 shown = f
                                                 shownIn = c.title
-                                                // The row's name comes into view with it (the list alone only shows the tile).
-                                                scope.launch { delay(120); listState.animateScrollToItem(ci) }
+                                                rowAt = ci
                                             }
                                         },
                                         shape = RoundedCornerShape(14.dp), scale = 1.05f,
@@ -205,9 +207,9 @@ internal fun DiscoverBrowseScreen() {
                                     }
                                 }
                             }
-                        }
+                        } }
                     }
-                }
+                } }
             }
         }
     }
@@ -233,6 +235,9 @@ internal fun DiscoverFolderScreen(c: Int, f: Int) {
     var focused by remember(here) { mutableStateOf(false) }
     val first = remember(here) { FocusRequester() }
     val listState = rememberLazyListState()
+    // The row with the focus sits at the top of the list, its name showing; moving along it moves nothing.
+    var rowAt by remember(here) { mutableStateOf(-1) }
+    RowToTop(listState, rowAt)
 
     LaunchedEffect(here) {
         var p = page
@@ -284,10 +289,10 @@ internal fun DiscoverFolderScreen(c: Int, f: Int) {
                     if (x != null && x.desc.isNotBlank()) Text(x.desc, maxLines = 2, overflow = TextOverflow.Ellipsis, style = TextStyle(color = Tokens.TextSecondary, fontSize = Tokens.BodySize, lineHeight = 22.sp))
                     if (!p.ready) Text("The rows need the Xperience link set on the NAS.", maxLines = 1, style = TextStyle(color = Tokens.TextSecondary, fontSize = Tokens.BodySize))
                 }
-                LazyColumn(Modifier.weight(1f).fillMaxWidth(), state = listState, verticalArrangement = Arrangement.spacedBy(14.dp), contentPadding = PaddingValues(top = 6.dp, bottom = 28.dp)) {
+                StillList { usual -> LazyColumn(Modifier.weight(1f).fillMaxWidth(), state = listState, verticalArrangement = Arrangement.spacedBy(14.dp), contentPadding = PaddingValues(top = 6.dp, bottom = 28.dp)) {
                     itemsIndexed(p.rows) { r, name ->
                         val list = rows[r]
-                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        UsualScroll(usual) { Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             Text(name, maxLines = 1, overflow = TextOverflow.Ellipsis, style = TextStyle(color = Tokens.Text, fontSize = 17.sp, fontWeight = FontWeight.Bold))
                             if (list == null || list.isEmpty()) {
                                 Text(if (list == null) "Reading" else "Nothing here just now", style = TextStyle(color = Tokens.TextSecondary, fontSize = Tokens.CaptionSize))
@@ -305,7 +310,7 @@ internal fun DiscoverFolderScreen(c: Int, f: Int) {
                                                 if (it.hasFocus) {
                                                     shown = x
                                                     focused = true
-                                                    scope.launch { delay(120); listState.animateScrollToItem(r) }
+                                                    rowAt = r
                                                 }
                                             },
                                             shape = RoundedCornerShape(14.dp), scale = 1.05f,
@@ -328,9 +333,9 @@ internal fun DiscoverFolderScreen(c: Int, f: Int) {
                                     }
                                 }
                             }
-                        }
+                        } }
                     }
-                }
+                } }
             }
         }
     }

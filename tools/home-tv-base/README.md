@@ -66,6 +66,14 @@ label and signing key. It is the first step of the plan to put Home TV's discove
 - **Nuvio** in the side menu: opens the Nuvio app.
 - **Back**: from a channel started on Discover, Back returns to Discover. Back on the bare TV guide goes to Discover.
 - Problem reports are not sent to TVphile's developer from this build.
+- **Build 10 (1 Jan 2027):** **the rows keep still.** Mark, on builds 8 and 9: in Browse "when I scroll left and
+  right through the cards, the row jumps up and down again", and on New on your services "the pill and the row jump to
+  different heights". Cause: TVphile's rule for lists (`ComfortableScroll` in `ui/theme/Theme.kt`) moves a list so the
+  focused thing keeps a fifth of the list's height clear round it. In a list of rows that is the focused chip or card,
+  not its row, so a chip and a poster of one row wanted two different places; and Browse also put the row in place
+  itself after every press, so the two fought. Now (`StillList`, `UsualScroll`, `RowToTop` in `DiscoverParts.kt`) the
+  up-and-down list of Discover and of both Browse screens never moves by itself; the screen puts the row that has the
+  focus at the top of the list, and moving along a row moves only that row. Nothing else in the app uses this.
 
 Where it lives: `overlay/` holds our own files (`app/tiviate/hometv/`: `DiscoverHome.kt`, `DiscoverTitle.kt`, `DiscoverScreen.kt`, and
 `HomeTvView.java`, ported from the thin app), copied into their code. `edits/` holds the few changes to their files, each a find-and-replace

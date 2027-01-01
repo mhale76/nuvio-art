@@ -257,6 +257,8 @@ private fun DiscoverRows(
     var focusedRow by remember { mutableStateOf<Any?>(null) }
     fun Modifier.homeRow(key: Any) = onFocusChanged { if (it.hasFocus) focusedRow = key }
         .focusGroup()
+    // The focused row sits at the top of the list, whichever part of it has the focus (its chips or a card).
+    RowToTop(listState, rows.indexOfFirst { it.id == focusedRow })
 
     BoxWithConstraints(modifier) {
         val wide: Dp = 208.dp
@@ -296,20 +298,24 @@ private fun DiscoverRows(
                     }
                     .focusGroup(),
             ) {
-                LazyColumn(
-                    state = listState,
-                    modifier = Modifier.fillMaxSize()
-                        .focusRequester(rowsFocus)
-                        .focusRestorer()
-                        .focusGroup(),
-                    verticalArrangement = Arrangement.spacedBy(16.dp), contentPadding = PaddingValues(top = 8.dp, bottom = 24.dp),
-                ) {
-                    items(rows, key = { it.id }) { row ->
-                        Box(Modifier.homeRow(row.id)) {
-                            DiscoverRow(row, wide, poster, if (row.id == start.first) start.second else null, startFocus, onOpen) { c ->
-                                HomeTv.lastRow = row.id
-                                HomeTv.lastCard = c.key
-                                onFocus(c)
+                StillList { usual ->
+                    LazyColumn(
+                        state = listState,
+                        modifier = Modifier.fillMaxSize()
+                            .focusRequester(rowsFocus)
+                            .focusRestorer()
+                            .focusGroup(),
+                        verticalArrangement = Arrangement.spacedBy(16.dp), contentPadding = PaddingValues(top = 8.dp, bottom = 24.dp),
+                    ) {
+                        items(rows, key = { it.id }) { row ->
+                            Box(Modifier.homeRow(row.id)) {
+                                UsualScroll(usual) {
+                                    DiscoverRow(row, wide, poster, if (row.id == start.first) start.second else null, startFocus, onOpen) { c ->
+                                        HomeTv.lastRow = row.id
+                                        HomeTv.lastCard = c.key
+                                        onFocus(c)
+                                    }
+                                }
                             }
                         }
                     }

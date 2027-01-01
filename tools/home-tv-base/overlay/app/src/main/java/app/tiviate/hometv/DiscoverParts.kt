@@ -1,5 +1,8 @@
 package app.tiviate.hometv
 
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.gestures.BringIntoViewSpec
+import androidx.compose.foundation.gestures.LocalBringIntoViewSpec
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -10,8 +13,11 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
@@ -107,4 +113,35 @@ fun FilmTile(tag: String, title: String, value: String?, modifier: Modifier = Mo
             if (value != null) Text(value, maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center, style = TextStyle(color = Tokens.TextSecondary, fontSize = 11.sp))
         }
     }
+}
+
+/**
+ * A list of rows that keeps still. The app's usual rule moves a list so the focused thing keeps a margin round it; in a
+ * list of rows that put a chip and a poster of one row at two different heights, and fought a row that the screen had
+ * put in place itself, so the rows jumped at every press (Mark, 1 Jan 2027, builds 8 and 9). Inside [StillList] the
+ * up-and-down list never moves by itself: the screen puts the focused row at the top with [RowToTop]. Each row wraps
+ * its own content in [UsualScroll], so moving sideways along a row works as everywhere else in the app.
+ */
+@OptIn(ExperimentalFoundationApi::class)
+private val StillScroll = object : BringIntoViewSpec {
+    override fun calculateScrollDistance(offset: Float, size: Float, containerSize: Float): Float = 0f
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+internal fun StillList(content: @Composable (usual: BringIntoViewSpec) -> Unit) {
+    val usual = LocalBringIntoViewSpec.current
+    CompositionLocalProvider(LocalBringIntoViewSpec provides StillScroll) { content(usual) }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+internal fun UsualScroll(usual: BringIntoViewSpec, content: @Composable () -> Unit) {
+    CompositionLocalProvider(LocalBringIntoViewSpec provides usual) { content() }
+}
+
+/** Puts row [index] at the top of its list (under the list's own top padding) whenever the focus moves to another row. */
+@Composable
+internal fun RowToTop(listState: LazyListState, index: Int) {
+    LaunchedEffect(index) { if (index >= 0) listState.animateScrollToItem(index) }
 }

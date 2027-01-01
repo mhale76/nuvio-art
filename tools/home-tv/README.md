@@ -1008,6 +1008,20 @@ For build 9 of the app. Nothing older changes.
 - If the folders change in Xperience or Nuvio, the layout has to be handed over again; the rows follow by themselves.
 - Tested on the stand-in against a stand-in add-on: t53, 14 of 14; t50, t51, t52 unchanged.
 
+
+### 0.48.1 and 0.48.2 (1 Jan 2027)
+
+- **0.48.1:** the Browse layout keeps catalogues whose names have `=` or `?` in them (19 of his 381 were left out by
+  0.48.0's rule for what a name may look like). They are only ever sent encoded.
+- **0.48.2:** **a Catch up card opens that showing's own page**, not the broadcaster's app (Mark: "I thought they would
+  jump to the series page first rather than straight to itvx. Play is still the preferred option to watch, source apps
+  are a choice"). The card's `go` is `{type:'page', hash:'#/prog/<ch>/<s>'}`, which the app from build 7 draws itself.
+  On that page: Play for the episode the guide names, then Sources (the broadcaster's app is first in its "other apps"
+  part, as "Catch up on ..."), then Series page. For a series whose episode the guide does not name, nothing can be
+  played from the showing, so **Series page is the main button** and there is no "Play on ITVX" button; the app stays
+  under Sources. A programme Home TV cannot match to a title still gets "Play on <app>", as nothing else can play it.
+  The web page's own Catch up row is unchanged.
+
 ### 0.47.0: the app's search, and a film's showing is the film's page (1 Jan 2027)
 
 For build 8 of the app. Nothing older changes.
