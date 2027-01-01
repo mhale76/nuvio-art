@@ -293,16 +293,31 @@ internal suspend fun followLink(graph: AppGraph, context: Context, nav: Navigato
 }
 
 /**
- * After the app's player has closed: if what it was given was played to its end, Home TV is told, and marks it watched
- * on the MDBList account (agreed 1 Jan 2027). Gives what was played and Home TV's answer (which names the episode that
- * follows), or null when there is nothing to report.
+ * After the app's player has closed. If what it was given was played to its end, Home TV is told, and marks it watched
+ * on the MDBList account (agreed 1 Jan 2027). If it was stopped part-way, Home TV is told where (build 11): it keeps
+ * the place, shows it in Continue watching, gives it to any TV that plays the same thing, and saves it on MDBList so
+ * Nuvio has it too (Mark, 1 Jan 2027: "it should appear in the continue"). Gives what was played and Home TV's answer
+ * (which, after the end, names the episode that follows), or null when there is nothing to report.
  */
 internal suspend fun reportPlayed(graph: AppGraph, context: Context, base: String): Pair<Played, JSONObject>? {
     val p = HomeTv.played ?: return null
     HomeTv.played = null
     val row = graph.db.vod().progress(p.pid, p.itemKey) ?: return null
     // Only this play's own record counts: one left from an earlier time is older than the moment Play was pressed.
-    if (!row.finished || row.updatedAt < p.at) return null
+    if (row.updatedAt < p.at) return null
+    if (!row.finished) {
+        if (row.positionMs <= 0L || row.durationMs <= 0L) return null
+        val where = JSONObject().put("kind", p.kind).put("tmdb", p.tmdb).put("s", p.s).put("e", p.e).put("pos", row.positionMs).put("dur", row.durationMs).toString()
+        val a = homePost(graph, "$base/api/discover/progress", "play", where) ?: return null
+        val what = p.kind + " " + p.tmdb + (if (p.kind == "tv") " S" + p.s + " E" + p.e else "") + " at " + (row.positionMs / 60_000L) + " of " + (row.durationMs / 60_000L) + " min"
+        HomeTvView.note(
+            context, "position",
+            what + (if (!a.optBoolean("kept")) " not kept" else if (a.optBoolean("sent")) " kept, on MDBList" else " kept, not on MDBList") + " " + a.optString("error"),
+            !a.optBoolean("kept") || a.optBoolean("sent"),
+        )
+        HomeTv.titles.remove(p.kind + "|" + p.tmdb)
+        return p to a
+    }
     val body = JSONObject().put("kind", p.kind).put("tmdb", p.tmdb).put("s", p.s).put("e", p.e).toString()
     val j = homePost(graph, "$base/api/discover/watched", "play", body) ?: return null
     HomeTvView.note(context, "watched", p.kind + " " + p.tmdb + (if (p.kind == "tv") " S" + p.s + " E" + p.e else "") + (if (j.optBoolean("sent")) " sent" else " not sent") + " " + j.optString("error"), j.optBoolean("confirmed") || !j.optBoolean("sent"))
@@ -444,14 +459,17 @@ private fun TitlePage(kind: String, tmdb: Long) {
             }
             val pid = graph.settings.settings.first().activePlaylistId
             if (pid == null) { HomeTvView.tell(context, "Add a playlist in the app first"); return@launch }
-            // Where it was stopped: this app's own record of it first, else how far Home TV says it was watched.
+            // Where it was stopped: whichever is the later of this app's own record of it and what Home TV holds (the
+            // place another TV stopped it, to the second; else how far MDBList says it was watched, as a share of its length).
             val itemKey = j.optString("key").ifEmpty { "hometv:$pk:$pt" }
             val saved = graph.db.vod().progress(pid, itemKey)
             val runtimeMs = j.optLong("runtime") * 60_000L
-            val startAt: Long = if (saved != null) {
+            val heldAt = j.optLong("at")
+            val held: Long = if (j.optLong("pos") > 0L) j.optLong("pos") else (runtimeMs * j.optDouble("pct", 0.0) / 100.0).toLong()
+            val startAt: Long = if (saved != null && (saved.updatedAt >= heldAt || held <= 0L)) {
                 if (saved.finished) 0L else saved.positionMs
             } else {
-                ((runtimeMs * j.optDouble("pct", 0.0) / 100.0).toLong() - 10_000L).coerceAtLeast(0L)
+                (held - 10_000L).coerceAtLeast(0L)
             }
             HomeTvView.note(context, "playfilm", j.optString("title") + " | " + j.optString("via") + " | " + (top?.optString("text") ?: ""), true)
             val poster = j.optString("poster")

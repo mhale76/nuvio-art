@@ -1022,6 +1022,26 @@ For build 9 of the app. Nothing older changes.
   under Sources. A programme Home TV cannot match to a title still gets "Play on <app>", as nothing else can play it.
   The web page's own Catch up row is unchanged.
 
+
+### 0.49.0: part-watched positions from the app's player (1 Jan 2027)
+
+For build 11 of the app. Agreed by Mark on 1 Jan 2027 ("Yep") as a wider write to his MDBList account.
+
+- `POST /api/discover/progress` (header `X-Home-TV: play`), body `{kind, tmdb, s, e, pos, dur}` in milliseconds. Under a
+  minute in, under 1%, or past 95% is not kept (the end of a play is `/api/discover/watched`).
+- **Kept on the NAS** in `POS_FILE` (default `/data/positions.json`): one place per film, one per series (the latest
+  episode). Dropped when the title is watched later, when MDBList's list had it and no longer does (finished or taken
+  off in Nuvio), when MDBList holds a later, different place (carried on in Nuvio), or after 120 days.
+- **Saved on MDBList** as a paused playback: `POST /scrobble/start` then `POST /scrobble/pause`, body
+  `{movie:{ids}, progress}` or `{show:{ids, season:{number, episode:{number}}}, progress}` (percent). Neither call marks
+  anything watched. If MDBList does not take it, the place is still kept here and the answer says so.
+- The places kept here are folded into the part-watched list read from MDBList, so Continue watching, a title's page
+  ("Resume") and Play all see one list. Play's answer gains `pos` (milliseconds, 0 when only a percentage is known) and
+  `at` (when that was noted).
+- `/health`: `positions` (how many are kept) and `position_report` (the last one: what, percent, sent or not, the shape
+  of MDBList's answer, never a key).
+- Nothing is sent for live TV, and nothing for Nuvio's own plays (Nuvio reports those itself).
+
 ### 0.47.0: the app's search, and a film's showing is the film's page (1 Jan 2027)
 
 For build 8 of the app. Nothing older changes.

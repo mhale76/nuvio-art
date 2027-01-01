@@ -43,6 +43,7 @@
                        watchlist (add, take off) and a film's watched mark. Empty: off
      MDBLIST_READONLY  optional. 1: never change anything on the MDBList account (the buttons are not shown)
      ME_FILE           where that is kept, default /data/me.json
+     POS_FILE          where part-watched positions from the app's player are kept, default /data/positions.json
      TMDB_KEY          optional. A TMDB API key (v3) or read access token (v4).
      STREAM_KEY        optional. A key for the Streaming Availability API (Movie of the Night).
                        Gives each service's own page for a title and for an episode. Empty: off.
@@ -81,7 +82,7 @@ const os = require('os');
 const crypto = require('crypto');
 const { spawn, spawnSync } = require('child_process');
 
-const VERSION = '0.48.2';
+const VERSION = '0.49.0';
 const DISPATCHARR = (process.env.DISPATCHARR_URL || 'http://192.168.1.29:9191').replace(/\/$/, '');
 const PORT = parseInt(process.env.PORT || '8412', 10);
 const REFRESH_MS = parseInt(process.env.REFRESH_MINUTES || '30', 10) * 60000;
@@ -1720,7 +1721,7 @@ async function refreshMe() {
     const w = await step('watched', () => mdbPages('/sync/watched', { append_to_response: 'poster' }));
     if (w) { me.shape.watched = shapeOf(w[0], 3); const p = parseWatched(w); me.films = p.films; me.shows = p.shows; }
     const pb = await step('playback', () => mdbGet('/sync/playback'));
-    if (pb) { me.shape.playback = shapeOf(pb, 3); me.playback = parsePlayback(pb); }
+    if (pb) { me.shape.playback = shapeOf(pb, 3); me.playback = parsePlayback(pb); mergePositions(true); }
     const wl = await step('watchlist', () => mdbPages('/watchlist/items', { unified: 'true', append_to_response: 'poster,description,genres' }));
     if (wl) { me.shape.watchlist = shapeOf(wl[0], 2); me.watchlist = parseListItems(wl); }
     const ls = await step('lists', () => mdbGet('/lists/user', { unified: 'false', sort: 'ranked' }));
@@ -2717,6 +2718,80 @@ async function aioSources(kind, imdb, s, e) {
   aio.cache.set(key, { at: 0, job });
   return job;
 }
+// ---------- part-watched positions from the app's own player (0.49.0) ----------
+// When a film or an episode is stopped part-way in the app, the app says where. Home TV keeps that here, on the NAS
+// (POS_FILE), shows it in Continue watching, gives it back to any TV that plays the same thing, and saves it on the
+// MDBList account as a paused playback, so Nuvio's Continue watching has it too (Mark, 1 Jan 2027: "it should appear in
+// the continue. Are we not writing to mdb?", then "Yep"). Nothing is sent for live TV. MDBList's part-watched list stays
+// the one list everything reads (me.playback); positions kept here are folded into it.
+const POS_FILE = process.env.POS_FILE || '/data/positions.json';
+const positions = new Map();    // 'movie:<tmdb>' or 'tv:<tmdb>:<s>:<e>' -> { kind, tmdb, imdb, title, year, poster, backdrop, s, e, epTitle, pos, dur, at, sent, listed }
+const posKey = (kind, tmdb, sn, en) => (kind === 'tv' ? 'tv:' + tmdb + ':' + sn + ':' + en : 'movie:' + tmdb);
+const posPct = (x) => Math.round(1000 * x.pos / Math.max(1, x.dur)) / 10;
+let posReport = null;           // the last report, for /health
+try { const j = JSON.parse(fs.readFileSync(POS_FILE, 'utf8')); for (const x of (j && j.list) || []) if (x && x.kind && x.tmdb > 0 && x.pos > 0 && x.dur > 0) positions.set(posKey(x.kind, x.tmdb, x.s, x.e), x); } catch (e) { /* none yet */ }
+function savePositions() {
+  const list = [...positions.values()].sort((a, b) => b.at - a.at).slice(0, 300);
+  try { fs.writeFileSync(POS_FILE + '.tmp', JSON.stringify({ v: 1, list })); fs.renameSync(POS_FILE + '.tmp', POS_FILE); } catch (e) { log('positions could not be kept:', e.message); }
+}
+// Fold the positions kept here into the part-watched list. `read` is true when that list has just come from MDBList.
+function mergePositions(read) {
+  const now = Date.now();
+  let changed = false;
+  for (const [k, x] of [...positions]) {
+    const same = (y) => y.kind === x.kind && ((y.tmdb && y.tmdb === x.tmdb) || (x.imdb && y.imdb === x.imdb)) && (x.kind !== 'tv' || (y.s === x.s && y.e === x.e));
+    const sameTitleOnly = (y) => (y.tmdb && y.tmdb === x.tmdb) || (x.imdb && y.imdb === x.imdb);
+    const i = me.playback.findIndex(same), cur = i >= 0 ? me.playback[i] : null;
+    // watched since (here or anywhere), or too old to matter: the position is done with
+    const seenAt = x.kind === 'movie' ? ((me.films.find(sameTitleOnly) || {}).at || 0) : ((((me.shows.find(sameTitleOnly) || {}).eps) || {})[x.s + ':' + x.e] || 0);
+    if (seenAt > x.at || now - x.at > 120 * 86400000) { positions.delete(k); changed = true; if (cur && cur.local) me.playback.splice(i, 1); continue; }
+    const entry = { imdb: x.imdb || '', tmdb: x.tmdb, title: x.title, year: x.year || 0, poster: x.poster || '', backdrop: x.backdrop || '', kind: x.kind, pct: posPct(x), at: x.at,
+      s: x.kind === 'tv' ? x.s : null, e: x.kind === 'tv' ? x.e : null, epTitle: x.epTitle || '', runtime: Math.round(x.dur / 60000), local: true, pos: x.pos, dur: x.dur };
+    if (cur && !cur.local) {
+      // MDBList holds one for it. Later than ours and somewhere else in it: carried on in Nuvio, so theirs stands.
+      if (cur.at > x.at + 60000 && Math.abs(cur.pct - posPct(x)) > 1) { positions.delete(k); changed = true; continue; }
+      if (read && !x.listed) { x.listed = true; changed = true; }
+      me.playback[i] = Object.assign({}, cur, { pct: entry.pct, at: Math.max(cur.at, x.at), runtime: cur.runtime || entry.runtime, pos: x.pos, dur: x.dur });
+    } else if (!cur) {
+      // It was on MDBList's list and is not now: finished or taken off in Nuvio. (Read well after we sent it.)
+      if (read && x.listed && now - x.at > 30000) { positions.delete(k); changed = true; continue; }
+      me.playback.push(entry);
+    } else me.playback[i] = entry;
+  }
+  me.playback.sort((a, b) => b.at - a.at);
+  if (changed) savePositions();
+}
+// The app stopped something part-way: keep where, and save it on MDBList as a paused playback.
+async function keepPosition(kind, t, sn, en, epTitle, pos, dur) {
+  const at = Date.now(), k = posKey(kind, t.tmdb, sn, en);
+  const x = { kind, tmdb: t.tmdb, imdb: t.imdb || '', title: t.title, year: parseInt(t.year, 10) || 0, poster: t.poster ? TMDB_IMG + 'w342' + t.poster : '', backdrop: t.backdrop ? TMDB_IMG + 'w780' + t.backdrop : '',
+    s: kind === 'tv' ? sn : 0, e: kind === 'tv' ? en : 0, epTitle: epTitle || '', pos, dur, at, sent: false, listed: false };
+  // another episode of the same series kept here is behind this one now
+  if (kind === 'tv') for (const [k2, y] of [...positions]) if (y.kind === 'tv' && y.tmdb === t.tmdb && k2 !== k) { positions.delete(k2); me.playback = me.playback.filter((z) => !(z.local && z.kind === 'tv' && z.tmdb === t.tmdb && z.s === y.s && z.e === y.e)); }
+  positions.set(k, x);
+  mergePositions(false); savePositions(); saveMe(); fy.at = 0;
+  const out = { kept: true, pct: posPct(x), sent: false, error: '', answer: '' };
+  if (!MDB_WRITE) out.error = MDB_KEY ? 'changes are switched off' : 'MDBList is not connected';
+  else {
+    const ids = {};
+    if (t.imdb) ids.imdb = t.imdb;
+    ids.tmdb = t.tmdb;
+    const body = kind === 'tv' ? { show: { ids, season: { number: sn, episode: { number: en } } }, progress: out.pct } : { movie: { ids }, progress: out.pct };
+    try {
+      // "start" says what is playing and where; "pause" is what saves the place to resume from. Neither marks anything watched.
+      try { await mdbPost('/scrobble/start', body); } catch (e) { if (/key rejected/.test(e.message)) throw e; }
+      const r = await mdbPost('/scrobble/pause', body);
+      out.sent = true; out.answer = shapeOf(r, 2); x.sent = true; savePositions();
+      setTimeout(() => { refreshMe().catch(() => {}); }, 20000);   // then read the account again: is it on MDBList's list?
+    } catch (e) { out.error = e.message || 'MDBList did not take it'; }
+  }
+  log('position kept for "' + t.title + '"' + (kind === 'tv' ? ' S' + sn + ' E' + en : '') + ': ' + out.pct + '%' + (out.sent ? ', saved on MDBList' : ', not on MDBList (' + out.error + ')'));
+  return out;
+}
+function dropPosition(kind, tmdb, sn, en) {
+  if (positions.delete(posKey(kind, tmdb, sn, en))) savePositions();
+  me.playback = me.playback.filter((z) => !(z.local && z.kind === kind && z.tmdb === tmdb && (kind !== 'tv' || (z.s === sn && z.e === en))));
+}
 // An episode played to its end in the app is marked watched on the MDBList account (agreed 1 Jan 2027), as a film is.
 // The body is the one the account's own watched list comes back in: the show, its season, the episode and when.
 async function markEpisode(t, sn, en) {
@@ -3493,7 +3568,7 @@ async function handle(req, res) {
       service_links: !STREAM_KEY ? 'key not set' : saState.error || (saState.ok ? 'connected' : 'not used yet'), service_links_today: saState.used,
       tv_priority: !tv.on ? 'off: ' + tv.error : tv.error ? 'error: ' + tv.error : tv.cursor ? 'on' : 'starting',
       tv_given: tv.yields, tv_last: tv.last,
-      mdblist: meStatus(), mdblist_counts: MDB_KEY ? meCounts() : undefined, aiostreams: aio.state, series_fix: aio.fix, xperience: browse.state, browse_layout: browse.layout ? { collections: browse.layout.length, folders: browse.layout.reduce((n, c) => n + c.folders.length, 0), at: browse.at } : 'none', played_report: aio.report || undefined,
+      mdblist: meStatus(), mdblist_counts: MDB_KEY ? meCounts() : undefined, aiostreams: aio.state, series_fix: aio.fix, xperience: browse.state, positions: positions.size, position_report: posReport || undefined, browse_layout: browse.layout ? { collections: browse.layout.length, folders: browse.layout.reduce((n, c) => n + c.folders.length, 0), at: browse.at } : 'none', played_report: aio.report || undefined,
       viewing_log: { plays: view.plays.length, taps: view.taps.length, from_tvs: view.plays.filter((p) => p.src === 'tv').length },
       tv_watch: !tv.on ? 'off: sign-in details not set' : tvw.error ? 'error: ' + tvw.error : tvw.at ? { watching_now: tvw.views.size, read_at: tvw.at } : 'starting',
       addon: { requests: ad.hits, streams_asked: ad.streams, last_request: ad.last || null, last_stream: ad.lastStream || null },
@@ -3548,11 +3623,33 @@ async function handle(req, res) {
     let name = '', still = '', rt = 0;
     if (kind === 'tv') { try { const se = await season(t.tmdb, sn), ep = se && (se.episodes || []).find((x) => x.n === en); if (ep) { name = ep.name || ''; still = ep.still || ''; rt = ep.rt || 0; } } catch (e) { /* the number is enough */ } }
     const pb = kind === 'tv' ? (t.mine && t.mine.next && t.mine.next.resume && t.mine.next.s === sn && t.mine.next.e === en ? t.mine.pct : 0) : ((t.mine && t.mine.pct) || 0);
+    const pe = !pb ? null : me.playback.find((x) => x.kind === kind && ((x.tmdb && x.tmdb === t.tmdb) || (t.imdb && x.imdb === t.imdb)) && (kind !== 'tv' || (x.s === sn && x.e === en)) && x.pct >= 1 && x.pct < 95);
     return json(res, 200, { ready: v.ready, error: v.error, count: v.list.length, via: v.via,
       title: kind === 'tv' ? t.title + ' \u00b7 S' + sn + ' E' + en + (name ? ' \u00b7 ' + name : '') : t.title + (t.year ? ' (' + t.year + ')' : ''),
       poster: still ? TMDB_IMG + 'w300' + still : t.poster ? TMDB_IMG + 'w342' + t.poster : '', runtime: kind === 'tv' ? rt : (t.runtime || 0), pct: pb || 0,
+      // where exactly it was stopped in the app's player on any TV (0: not known, use pct), and when that was noted
+      pos: pe && pe.pos ? pe.pos : 0, at: pe ? pe.at : 0,
       s: kind === 'tv' ? sn : 0, e: kind === 'tv' ? en : 0, key: kind === 'tv' ? 'hometv:tv:' + t.tmdb + ':' + sn + ':' + en : 'hometv:movie:' + t.tmdb,
       top: top ? { url: top.url, name: top.name, text: [top.plain, gb(top.size)].filter(Boolean).join(' \u00b7 ').slice(0, 300), picked: !!want && top.id === want } : null });
+  }
+  // The app stopped a film or an episode part-way: where it stopped is kept here and saved on MDBList (agreed 1 Jan 2027).
+  // Only the app says so (the header). Under a minute in, or all but finished, is not a place worth keeping.
+  if (p === '/api/discover/progress' && req.method === 'POST') {
+    if (req.headers['x-home-tv'] !== 'play') return json(res, 403, { error: 'not from Home TV' });
+    let raw = '';
+    for await (const chunk of req) { raw += chunk; if (raw.length > 2000) return json(res, 413, { error: 'too long' }); }
+    let b = {};
+    try { b = JSON.parse(raw); } catch (e) { return json(res, 400, { error: 'bad request' }); }
+    const kind = b.kind === 'tv' ? 'tv' : 'movie', sn = Number(b.s), en = Number(b.e), pos = Math.round(Number(b.pos)), dur = Math.round(Number(b.dur));
+    if (!(Number(b.tmdb) > 0) || (kind === 'tv' && !(sn >= 0 && en >= 1)) || !(pos >= 0) || !(dur > 0) || pos > dur) return json(res, 400, { error: 'bad request' });
+    if (pos < 60000 || pos < dur * 0.01 || pos >= dur * 0.95) return json(res, 200, { ok: true, kept: false, sent: false, error: '' });
+    const t = await titleById(kind, Number(b.tmdb), '', now);
+    if (!t) return json(res, 404, { error: 'unknown title' });
+    let name = '';
+    if (kind === 'tv') { try { const se = await season(t.tmdb, sn), ep = se && (se.episodes || []).find((x) => x.n === en); if (ep) name = ep.name || ''; } catch (e) { /* the number is enough */ } }
+    const r = await keepPosition(kind, t, sn, en, name, pos, dur);
+    posReport = { at: now, what: t.title + (kind === 'tv' ? ' S' + sn + ' E' + en : ''), pct: r.pct, sent: r.sent, error: r.error, answer: r.answer };
+    return json(res, 200, { ok: true, kept: true, pct: r.pct, sent: r.sent, error: r.error });
   }
   // The app played a film or an episode to its end: it is marked watched on the MDBList account (agreed 1 Jan 2027).
   // Only the app says so (the header); one already marked is not sent again. The answer names the episode that follows.
@@ -3574,6 +3671,7 @@ async function handle(req, res) {
         const r = await markEpisode({ id: t.tmdb, imdb: t.imdb, title: t.title, year: t.year }, sn, en); out.sent = true; out.confirmed = !!r.confirmed;
       }
     } catch (e) { out.ok = false; out.error = e.message || 'could not be changed'; }
+    if (out.ok) dropPosition(kind, t.tmdb, sn, en);
     if (kind === 'tv') out.next = await episodeAfter(t.tmdb, sn, en, now);
     aio.report = { at: now, what: t.title + (kind === 'tv' ? ' S' + sn + ' E' + en : ''), sent: out.sent, confirmed: out.confirmed, error: out.error };
     return json(res, 200, out);
@@ -4005,6 +4103,7 @@ loadCache();
 loadTracks();
 loadHistory();
 loadMe();
+mergePositions(false);
 if (MDB_KEY) { refreshMe(); setInterval(refreshMe, ME_REFRESH_MS).unref(); }
 if (TMDB_KEY) tmdbGet('/configuration').then(() => log('TMDB:', tmdbState.ok ? 'connected' : tmdbState.error));
 refresh();
