@@ -1083,6 +1083,9 @@ on main event. I should have been offered both", then "it needs to be more detai
   household's own channels; kept a day); `POST /api/sports` with header `X-Home-TV: sports` and `act` of `level`,
   `add`, `remove` or `set`. `/health` has `sports`.
 - **The page:** Settings, Sports, "Sports and favourites" (`#/sports`) on the phone and PC page.
+- **0.52.1, seen on the real system:** a "big" event is read from the title alone (a description that mentioned a
+  Wimbledon champion made an ordinary tennis tie big); a competition's names also include the one without its
+  organiser in front ("World Darts Championship" for "PDC World Darts Championship").
 - Why not SofaScore or TheSportsDB: SofaScore offers no API and keeps favourites inside its account; TheSportsDB's
   free key gives one exact-name result per search. Wikidata is open and was already used here. Test: t58.
 

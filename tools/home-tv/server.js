@@ -85,7 +85,7 @@ const os = require('os');
 const crypto = require('crypto');
 const { spawn, spawnSync } = require('child_process');
 
-const VERSION = '0.52.0';
+const VERSION = '0.52.1';
 const DISPATCHARR = (process.env.DISPATCHARR_URL || 'http://192.168.1.29:9191').replace(/\/$/, '');
 const PORT = parseInt(process.env.PORT || '8412', 10);
 const REFRESH_MS = parseInt(process.env.REFRESH_MINUTES || '30', 10) * 60000;
@@ -2943,8 +2943,10 @@ function sportOf(title, desc, chName) {
 // A "big" event of a sport set to big events only: on one of the five main channels, a final, or one of that sport's majors.
 const SPORT_MAJORS = { tennis: /\b(wimbledon|australian open|french open|roland garros|us open)\b/, golf: /\b(masters|the open|us open|pga championship|ryder cup)\b/,
   cricket: /\b(ashes|world cup)\b/, snooker: /\b(world championship|crucible|masters|uk championship)\b/, cycling: /\b(tour de france)\b/, racing: /\b(grand national|gold cup|derby|royal ascot)\b/ };
+// Read from the title alone: a description names majors in passing ("Wimbledon champion Linda Noskova makes her United
+// Cup debut", 2 Jan 2027, which made an ordinary tie "big").
 function bigSport(sp, title, desc, mainCh) {
-  const text = norm(title || '') + ' ' + norm(desc || '');
+  const text = norm(title || '');
   return !!mainCh || /(?<!semi |quarter )\bfinals?\b/.test(text) || !!(SPORT_MAJORS[sp] && SPORT_MAJORS[sp].test(text));
 }
 const sportsPrefs = { levels: {}, favs: [] };     // levels: sport id -> always | big | never; favs: [{ id, kind, name, sport, words, ch, level, at }]
@@ -3020,7 +3022,7 @@ function sportsSeen() {
 }
 // A name looked up for the favourites search: teams, players and competitions from Wikidata (only entries that name a
 // sport), and the household's own channels. Kept a day.
-const FAV_GENERIC = new Set(['united', 'city', 'town', 'rovers', 'county', 'athletic', 'wanderers', 'albion', 'reds', 'blues', 'saints', 'premiership', 'championship', 'league', 'masters', 'open', 'the championships']);
+const FAV_GENERIC = new Set(['world cup', 'world championship', 'united', 'city', 'town', 'rovers', 'county', 'athletic', 'wanderers', 'albion', 'reds', 'blues', 'saints', 'premiership', 'championship', 'league', 'masters', 'open', 'the championships']);
 function favWords(label, aliases) {
   const out = [];
   for (const raw of [label].concat(aliases || [])) {
@@ -3028,6 +3030,9 @@ function favWords(label, aliases) {
     if (!w || out.indexOf(w) >= 0 || FAV_GENERIC.has(w) || /\b(19|20)\d\d\b/.test(w)) continue;
     if (w.indexOf(' ') < 0 && w.length < 5) continue;                  // a short single word says too little ("AFC", "Ars")
     out.push(w);
+    // without its organiser in front, which a guide leaves out: "PDC World Darts Championship", "UEFA Champions League"
+    const m = /^([A-Z]{2,6})\s+(\S+\s+\S.*)$/.exec(String(raw || '').trim()), rest = m ? norm(m[2]) : '';
+    if (rest && out.indexOf(rest) < 0 && !FAV_GENERIC.has(rest)) out.push(rest);
     if (out.length >= 8) break;
   }
   return out;
@@ -3037,7 +3042,7 @@ async function sportsSearch(q) {
   if (k.length < 2) return [];
   const own = state.channels.filter((c) => !c.empty && norm(c.name).includes(k)).sort((a, b) => (/sport/i.test(b.group || '') - /sport/i.test(a.group || ''))).slice(0, 4)
     .map((c) => ({ id: 'ch:' + c.id, kind: 'channel', name: (c.num == null ? '' : c.num + ' ') + c.name, sport: '', about: 'One of your channels: every live event on it', words: [] }));
-  const wd = await cached('sps1|' + k, async () => {
+  const wd = await cached('sps2|' + k, async () => {
     try {
       const found = await getJson(WIKIDATA_API + '?action=wbsearchentities&format=json&language=en&uselang=en&type=item&limit=14&search=' + encodeURIComponent(text));
       const ids = ((found && found.search) || []).map((x) => x.id).filter((x) => /^Q\d+$/.test(x));
