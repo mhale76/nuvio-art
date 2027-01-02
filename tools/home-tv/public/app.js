@@ -536,6 +536,10 @@ window.htvPic = function (u, logoId, esc) {
         else if (x.tv && !favIds.has(x.tv.ch)) liveCards.push(tcard('live', x, x.reason, { tag: 'On now', label: (x.tv.num == null ? '' : x.tv.num + ' ') + x.tv.name, title: x.title, sub: x.reason.replace(/, on now$/, '') }, i + 3));
       });
       rows += nrow('fylive', 'Live now', liveCards);
+      // Your sport: live events of the favourites and chosen sports (Settings, Sports), on now and later today
+      if (j && j.sport && j.sport.length) rows += nrow('fysport', 'Your sport', j.sport.map((x, i) => { const c = x.chan;
+        return card(reg('sport:ch:' + c.id + ':' + c.s, { ch: c, reason: x.reason }), { href: c.on ? '#/watch/' + c.id : '#/prog/' + c.id + '/' + c.s, img: c.img || '', logo: c.logo ? c.id : '', tag: c.on ? 'On now' : x.sport, label: chLabel(c),
+          bar: c.on ? pct(c, now).toFixed(0) : null, title: c.t, sub: (c.on ? 'Until ' + hm(c.e) : dayLabel(c.s) + ', ' + hm(c.s)) + ' \u00b7 ' + (x.fav || x.sport) }, i + 2); }));
     }
     if (on && show('continue')) {
       const partCards = (j.tvPart || []).map((x, i) => { const c = x.chan, why = c.on ? 'Still on, ' + x.left + ' min left' : 'Part-watched on TV';
@@ -1510,6 +1514,8 @@ window.htvPic = function (u, logoId, esc) {
       '<div class="mu" style="font-size:13px;margin:16px 0 8px">Empty event channels</div><div class="seg" role="group" aria-label="Empty event channels">' +
       [['1', 'Hide'], ['0', 'Show']].map((t) => '<button data-he="' + t[0] + '" aria-pressed="' + ((hideEmpty() ? '1' : '0') === t[0]) + '" class="' + ((hideEmpty() ? '1' : '0') === t[0] ? 'on' : '') + '">' + t[1] + '</button>').join('') + '</div>' +
       '<div class="mu" style="font-size:12px;margin-top:8px">Live Sport channels with no event on them, going by their name.</div></div>' +
+      '<div class="sec"><h2>Sports</h2></div><div class="card"><div class="updline">The sports, teams, players, competitions and channels you follow. They are offered first in Picks, Live now and Your sport, on every screen.</div>' +
+      '<div style="margin-top:12px"><a class="btn plain" href="#/sports">Sports and favourites</a></div></div>' +
       '<div class="sec"><h2>About</h2></div><div class="card" id="about"><div class="kv"><span>Home TV</span><span class="mu">checking</span></div></div>' +
       '<div class="sec"><h2>Update</h2></div><div class="card" id="updcard">' + updHtml() + '</div>' +
       '<div class="sec"><h2>Your viewing</h2></div><div class="card"><div class="updline">Read from MDBList, which Nuvio reports to. Home TV only reads it, and never changes it.</div>' +
@@ -1544,6 +1550,95 @@ window.htvPic = function (u, logoId, esc) {
     } catch (e) { /* leave as is */ }
   }
 
+  // ---------- Sports and favourites ----------
+  // One list for every screen, kept on the NAS (/api/sports): a level for each sport (always, big events only, never) and
+  // favourites: a team, a player, a competition, a channel, or words as typed. Picks, Live now and Your sport read it.
+  const SP = { data: null, hits: null, q: '', open: '', err: '', seq: 0, timer: 0 };
+  const spKind = { team: 'Team', player: 'Player', competition: 'Competition', channel: 'Channel', words: 'As typed' };
+  const spPlain = (t) => String(t || '').toLowerCase().normalize('NFKD').replace(/[\u0300-\u036f]/g, '').replace(/&/g, ' and ').replace(/[^a-z0-9]+/g, ' ').trim();
+  const spSport = (id) => { const x = SP.data && SP.data.sports.find((y) => y.id === id); return x ? x.name : ''; };
+  function spHits() {
+    const q = SP.q.trim();
+    if (q.length < 2) return '';
+    const have = new Set(((SP.data && SP.data.favs) || []).map((f) => f.id));
+    const typed = { id: 'w:' + spPlain(q).slice(0, 60), kind: 'words', name: q.slice(0, 80), sport: '', about: 'Any live event with these words in its title or description', words: [q] };
+    const list = (SP.hits || []).concat(spPlain(q).length >= 2 ? [typed] : []);
+    return (SP.hits === null ? '<div class="mu sphint">Looking</div>' : '') + list.map((x, i) => '<div class="sprow"><div class="spname"><b>' + esc(x.name) + '</b><span class="mu">' +
+      esc([spKind[x.kind], spSport(x.sport), x.about].filter(Boolean).join(' \u00b7 ')) + '</span></div>' +
+      (have.has(x.id) ? '<span class="mu spadded">Added</span>' : '<button class="btn spx" data-spadd="' + i + '">Add</button>') + '</div>').join('');
+  }
+  function spDraw() {
+    if (S.page !== 'sports') return;
+    const d = SP.data;
+    const seg = (attr, id, cur, opts) => '<div class="seg spseg" role="group">' + opts.map((o) => '<button ' + attr + '="' + esc(id) + '" data-lv="' + o[0] + '" aria-pressed="' + (cur === o[0]) + '" class="' + (cur === o[0] ? 'on' : '') + '">' + o[1] + '</button>').join('') + '</div>';
+    let h = '<div class="page"><div class="top"><h1>Sports</h1><a class="btn plain" href="#/settings">Done</a></div>' +
+      '<div class="updline">What you follow is offered first in Picks, Live now and Your sport, on the TVs, the phone and the PC. The list is kept on the NAS.</div>' +
+      (SP.err ? '<div class="msg">' + esc(SP.err) + '</div>' : '');
+    if (!d) { view.innerHTML = h + '<div class="msg mu">Reading the list</div></div>'; return; }
+    h += '<div class="sec"><h2>Favourites</h2></div><div class="card">' +
+      '<input class="find spfind" id="spq" type="search" autocomplete="off" spellcheck="false" placeholder="A team, a player, a competition or a channel" value="' + esc(SP.q) + '">' +
+      '<div id="sphits">' + spHits() + '</div></div>' +
+      '<div class="card spcard">' + (d.favs.length ? d.favs.map((f) => '<div class="sprow"><div class="spname"><b>' + esc(f.name) + '</b><span class="mu">' + esc([spKind[f.kind], spSport(f.sport)].filter(Boolean).join(' \u00b7 ')) + '</span></div>' +
+        seg('data-spfav', f.id, f.level, [['always', 'Always'], ['big', 'Big only']]) + '<button class="btn plain spx" data-sprm="' + esc(f.id) + '">Remove</button>' +
+        (f.kind === 'channel' ? '' : SP.open === f.id
+          ? '<div class="spnames"><input class="adurl" id="spwords" autocomplete="off" spellcheck="false" value="' + esc(f.words.join(', ')) + '" aria-label="Names to look for"><button class="btn spx" data-spsave="' + esc(f.id) + '">Save</button></div>' +
+            '<div class="spnames">Names the guide may use, with commas between. A short form helps: PL, Man Utd, Littler.</div>'
+          : '<div class="spnames"><span>Looks for: ' + esc(f.words.join(', ')) + '</span><button class="splink" data-spedit="' + esc(f.id) + '">Change</button></div>') + '</div>').join('')
+        : '<div class="mu sphint">No favourites yet. Search above and add what you follow.</div>') + '</div>' +
+      '<div class="sec"><h2>Sports</h2></div><div class="card"><div class="updline">Always: every live event is offered, on any channel. Big only: finals, majors, and events on BBC One, BBC Two, ITV 1, Channel 4 and 5. Never: not offered, unless a favourite is in it. Press the chosen one again to clear it.</div>' +
+      d.sports.slice().sort((a, b) => (!!b.level - !!a.level) || (b.seen - a.seen) || a.name.localeCompare(b.name)).map((x) => '<div class="sprow"><div class="spname"><b>' + esc(x.name) + '</b>' +
+        (x.seen ? '<span class="mu">Watched live ' + x.seen + (x.seen === 1 ? ' time' : ' times') + '</span>' : '') + '</div>' +
+        seg('data-splv', x.id, x.level, [['always', 'Always'], ['big', 'Big only'], ['never', 'Never']]) + '</div>').join('') + '</div></div>';
+    view.innerHTML = h;
+  }
+  async function spPost(body) {
+    SP.err = '';
+    try {
+      const r = await fetch('/api/sports', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Home-TV': 'sports' }, body: JSON.stringify(body) });
+      const j = await r.json();
+      if (r.ok && j.ok && SP.data) { F.at = 0; SP.data.favs = j.favs; SP.data.sports.forEach((x) => { x.level = j.levels[x.id] || ''; }); if (!j.kept) SP.err = 'Changed, but it could not be written to the NAS.'; }
+      else SP.err = j.error === 'not from Home TV' ? 'Home TV would not take the change.' : 'It could not be saved' + (j.error ? ': ' + j.error : '') + '.';
+    } catch (e) { SP.err = 'Home TV did not answer.'; }
+    spDraw();
+  }
+  async function sportsPage() {
+    SP.err = ''; SP.open = '';
+    spDraw();
+    try { SP.data = await fetch('/api/sports', { cache: 'no-store' }).then((r) => r.json()); } catch (e) { SP.err = 'Home TV did not answer.'; }
+    spDraw();
+  }
+  view.addEventListener('input', (ev) => {
+    if (S.page !== 'sports' || ev.target.id !== 'spq') return;
+    SP.q = ev.target.value; SP.hits = SP.q.trim().length >= 2 ? null : [];
+    const box = document.getElementById('sphits'), n = ++SP.seq;
+    if (box) box.innerHTML = spHits();
+    clearTimeout(SP.timer);
+    if (SP.q.trim().length < 2) return;
+    SP.timer = setTimeout(async () => {
+      let list = [];
+      try { list = (await fetch('/api/sports/search?q=' + encodeURIComponent(SP.q.trim()), { cache: 'no-store' }).then((r) => r.json())).list || []; } catch (e) { list = []; }
+      if (n !== SP.seq) return;
+      SP.hits = list;
+      const b = document.getElementById('sphits'); if (b) b.innerHTML = spHits();
+    }, 450);
+  });
+  view.addEventListener('click', (ev) => {
+    if (S.page !== 'sports') return;
+    const t = ev.target.closest('[data-spadd],[data-sprm],[data-spfav],[data-splv],[data-spedit],[data-spsave]');
+    if (!t || !SP.data) return;
+    const d = t.dataset;
+    if ('spadd' in d) {
+      const q = SP.q.trim(), typed = { id: 'w:' + spPlain(q).slice(0, 60), kind: 'words', name: q.slice(0, 80), sport: '', words: [q] };
+      const x = (SP.hits || []).concat([typed])[+d.spadd];
+      if (x) { SP.q = ''; SP.hits = []; spPost({ act: 'add', fav: { id: x.id, kind: x.kind, name: x.name, sport: x.sport, words: x.words, level: 'always' } }); }
+    }
+    else if ('sprm' in d) spPost({ act: 'remove', id: d.sprm });
+    else if ('spfav' in d) spPost({ act: 'set', id: d.spfav, level: d.lv });
+    else if ('splv' in d) { const x = SP.data.sports.find((y) => y.id === d.splv); spPost({ act: 'level', sport: d.splv, level: x && x.level === d.lv ? '' : d.lv }); }
+    else if ('spedit' in d) { SP.open = d.spedit; spDraw(); const el = document.getElementById('spwords'); if (el) el.focus(); }
+    else if ('spsave' in d) { const el = document.getElementById('spwords'); SP.open = ''; spPost({ act: 'set', id: d.spsave, words: (el ? el.value : '').split(',').map((w) => w.trim()).filter(Boolean) }); }
+  });
+
   // ---------- routing and events ----------
   function route() {
     const parts = location.hash.replace(/^#\/?/, '').split('/');
@@ -1573,6 +1668,7 @@ window.htvPic = function (u, logoId, esc) {
     }
     else if (name === 'prog') prog(parts[1], parseInt(parts[2], 10));
     else if (name === 'settings') settings();
+    else if (name === 'sports') sportsPage();
     else if (name === 'search') search();
     else if (name === 'title') titlePage(parts[1], parts[2]);
     else if (name === 'person') personPage(parts[1]);

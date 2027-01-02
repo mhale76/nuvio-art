@@ -1060,6 +1060,32 @@ For build 11 of the app. Agreed by Mark on 1 Jan 2027 ("Yep") as a wider write t
   Kept answers are asked again (`find4`). A film found under another name keeps the guide's name on its page.
 
 
+### 0.52.0: the household's sports list (2 Jan 2027)
+
+Mark: "I dont watch tennis unless a big tournament ... the darts was on a different channel, whilst a football match was
+on main event. I should have been offered both", then "it needs to be more detailed, teams, players, events, channels".
+
+- **One list for every screen**, kept in `SPORTS_FILE` (`/data/sports.json`): a level for a whole sport (`always`,
+  `big`, `never`, or none) and favourites: a team, a player, a competition, a channel, or words as typed. Each
+  favourite has names to look for and its own level (`always` or `big`).
+- **Matching is against the guide itself.** A live event is a programme of an hour or more whose title starts "Live", on
+  a sports channel (or on one of the five main channels when its title names a sport). Its sport comes from its title,
+  then its description, then the channel's name. A favourite matches when one of its names is in the title or the
+  description as whole words, or the event is on a favourite channel. No fixtures are fetched from anywhere.
+- **What it changes.** A favourite, or a sport set to always, is wanted on any channel: it scores high, may lead Picks
+  while it is on, and is in Live now. A sport set to never is not offered (a favourite in it still is). Big only: on
+  BBC One, BBC Two, ITV 1, Channel 4 or 5, a final, or one of that sport's majors. A sport with no level is scored as
+  before and no longer leads (0.51.0 let any "big" event on a watched channel lead, which put tennis first).
+- **Your sport**, a new row after Live now: wanted events on now and in the next twelve hours, each once, on now first.
+  On the TV app's Discover (`sport`) and on the For you page. It can have titles hidden like any row.
+- **Routes.** `GET /api/sports` (sports with their level and how often each was watched live, and the favourites);
+  `GET /api/sports/search?q=` (teams, players and competitions from Wikidata, only entries that name a sport, plus the
+  household's own channels; kept a day); `POST /api/sports` with header `X-Home-TV: sports` and `act` of `level`,
+  `add`, `remove` or `set`. `/health` has `sports`.
+- **The page:** Settings, Sports, "Sports and favourites" (`#/sports`) on the phone and PC page.
+- Why not SofaScore or TheSportsDB: SofaScore offers no API and keeps favourites inside its account; TheSportsDB's
+  free key gives one exact-name result per search. Wikidata is open and was already used here. Test: t58.
+
 ### 0.51.0: Picks lead with what is on now; a title can be hidden from a row (2 Jan 2027)
 
 From Mark's photos of the evening of 1 Jan ("why is a 11am show on picks for you in the evening? It also led with Not

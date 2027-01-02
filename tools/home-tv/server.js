@@ -45,6 +45,7 @@
      ME_FILE           where that is kept, default /data/me.json
      POS_FILE          where part-watched positions from the app's player are kept, default /data/positions.json
      HIDE_FILE         where titles hidden from a row of Discover are kept, default /data/hidden.json
+     SPORTS_FILE       where the household's sports list (levels and favourites) is kept, default /data/sports.json
      FY_LEAD           0 puts Picks back to score order alone (default: what is on now and is his leads)
      TMDB_KEY          optional. A TMDB API key (v3) or read access token (v4).
      STREAM_KEY        optional. A key for the Streaming Availability API (Movie of the Night).
@@ -84,7 +85,7 @@ const os = require('os');
 const crypto = require('crypto');
 const { spawn, spawnSync } = require('child_process');
 
-const VERSION = '0.51.0';
+const VERSION = '0.52.0';
 const DISPATCHARR = (process.env.DISPATCHARR_URL || 'http://192.168.1.29:9191').replace(/\/$/, '');
 const PORT = parseInt(process.env.PORT || '8412', 10);
 const REFRESH_MS = parseInt(process.env.REFRESH_MINUTES || '30', 10) * 60000;
@@ -2724,7 +2725,7 @@ async function liveCands(now, slot, card, seenShow) {
       if (!p || p.e - now < 10 * 60000 || p.s - now > (sporty ? 60 : 45) * 60000) continue;
       const t = cleanTitle(p.t), k = norm(t), mins = (p.e - p.s) / 60000;
       if (k.length < 2 || dullRacing(t, c, p.d)) continue;
-      const liveEvent = /^live\b/i.test(t) && !/^live:?\s+sky sports\b/i.test(t) && (sporty || /sport/i.test(p.c || '')) && mins >= 60;
+      const liveEvent = isLiveSport(c, p, t);
       if (liveEvent) { let o = [...sport.values()].find((y) => y.k === k || (sameEvent(y.t, t) && overlaps(y.list[0].p, p))); if (!o) { o = { t, k, list: [] }; sport.set(k, o); } o.list.push({ c, p, t }); continue; }
       if (sporty) continue;
       const seed = seeds.some((s) => k === s || k.startsWith(s)), aT = affinity('t|' + k, slot), aC = affinity('c|' + c.id, slot), known = seenShow.has(k);
@@ -2761,14 +2762,22 @@ async function liveCands(now, slot, card, seenShow) {
     out.push({ why: 'live', score: x.base, lead: !!x.his && x.p.s <= now && (now - x.p.s) / (x.p.e - x.p.s) <= 0.5, x: asCard(x, x.tm && x.tm.kind === 'movie' ? 'movie' : 'tv'),
       reason: x.strong ? ((w) => (/^[aeiou]/.test(w) ? 'An ' : 'A ') + w)((slot.day === 'weekday' ? 'weekday ' : slot.day === 'weekend' ? 'weekend ' : '') + partWord[slot.part] + ' regular') : x.seed ? 'Your ' + partWord[slot.part] + ' pick' : (x.p.s <= now ? 'On now' : 'On at ' + hhmm(x.p.s)) });
   }
-  // Live sport: one pick per event. "Big" is the same event on two or more channels, on Sky Sports Main Event, or on a main channel.
+  // Live sport: one pick per event. The household's sports list decides first (0.52.0): a favourite team, player,
+  // competition or channel, or a sport set to always, is wanted on any channel and may lead; a sport set to never, or to
+  // big events only when this is not one, is left out. A sport with no setting is scored as before ("big" is the same
+  // event on two or more channels, on Sky Sports Main Event, or on a main channel) and does not lead.
   for (const o of sport.values()) {
     o.list.sort((a, b) => num(a.c) - num(b.c));
     const first = o.list[0], big = o.list.length >= 2 || o.list.some((y) => /main event/i.test(y.c.name) || mainNum(y.c));
     if (first.t) o.t = first.t;                                   // the wording of the channel that is kept (the lowest number)
+    const v = sportVerdict(o.t, first.p.d, o.list.map((y) => y.c));
+    if (!v) continue;
     const pref = FY_SPORT.some((s) => o.k.includes(s)) || affinity('t|' + o.k, slot).n >= 1.5 || o.list.some((y) => affinity('c|' + y.c.id, slot).n >= 1.5);
-    out.push({ why: 'sport', score: timing(first.p) * (big ? 1.25 : 0.8) * (pref ? 1.6 : 1), x: { chan: chan({ c: first.c, p: first.p, t: o.t }), title: o.t, kind: 'ch' },
-      reason: 'Live sport ' + when(first), big, pref, lead: big && pref && first.p.s <= now, also: o.list.slice(1).map((y) => y.c.num) });
+    const on = first.p.s <= now;
+    out.push({ why: 'sport', score: v.wanted ? timing(first.p) * 1.6 * (v.fav ? 1.5 : 1.2) * (v.major ? 1.15 : 1) : timing(first.p) * (big ? 1.25 : 0.8) * (pref ? 1.6 : 1),
+      x: { chan: chan({ c: first.c, p: first.p, t: o.t }), title: o.t, kind: 'ch' },
+      reason: v.fav ? v.fav.name + ', live ' + (on ? 'now' : 'at ' + hhmm(first.p.s)) : v.wanted ? 'Live ' + v.name.toLowerCase() + ' ' + when(first) : 'Live sport ' + when(first),
+      big, pref, wanted: v.wanted, lead: v.wanted && on, also: o.list.slice(1).map((y) => y.c.num) });
   }
   return out;
 }
@@ -2891,12 +2900,174 @@ async function aioSources(kind, imdb, s, e) {
 // MDBList account as a paused playback, so Nuvio's Continue watching has it too (Mark, 1 Jan 2027: "it should appear in
 // the continue. Are we not writing to mdb?", then "Yep"). Nothing is sent for live TV. MDBList's part-watched list stays
 // the one list everything reads (me.playback); positions kept here are folded into it.
+// ---------- Sports: what the household follows (0.52.0) ----------
+// Mark, 2 Jan 2027: "I dont watch tennis unless a big tournament ... the darts was on a different channel, whilst a
+// football match was on main event. I should have been offered both", and "it needs to be more detailed, teams, players,
+// events, channels". One list for every screen, kept in SPORTS_FILE: a level for a whole sport (always, big events only,
+// never) and favourites (a team, a player, a competition, a channel, or words as typed), each matched against the guide's
+// own titles and descriptions. Names for the search come from Wikidata, which is open and already used here; no fixtures
+// are fetched from anywhere: what is on is read from the guide.
+const SPORTS_FILE = process.env.SPORTS_FILE || '/data/sports.json';
+// Which sport a programme is, from its words (the first that fits; the narrow ones come before football).
+const SPORT_KINDS = [
+  ['nfl', 'American football', /\b(nfl|super bowl|american football|ncaa football)\b/],
+  ['darts', 'Darts', /\b(darts|pdc)\b/],
+  ['snooker', 'Snooker', /\b(snooker|crucible)\b/],
+  ['cricket', 'Cricket', /\b(cricket|odi|t20i?|ipl|bbl|big bash|the hundred|ashes|(1st|2nd|3rd|4th|5th|first|second|third|fourth|fifth) test|test (match|day|series)|county championship)\b/],
+  ['tennis', 'Tennis', /\b(tennis|atp|wta|wimbledon|roland garros|davis cup|united cup|laver cup|billie jean king cup)\b/],
+  ['golf', 'Golf', /\b(golf|pga|lpga|dp world tour|ryder cup|solheim cup|liv golf|the open championship)\b/],
+  ['f1', 'Formula 1', /\b(f1|formula 1|formula one)\b/],
+  ['motorsport', 'Motorsport', /\b(motogp|moto gp|indycar|nascar|formula e|wrc|rally|btcc|superbikes|formula 2|formula 3|f2|f3|le mans|grand prix)\b/],
+  ['boxing', 'Boxing', /\b(boxing|fight night)\b/],
+  ['mma', 'MMA', /\b(ufc|mma|cage warriors|pfl|bellator)\b/],
+  ['rugbyleague', 'Rugby league', /\b(rugby league|super league|nrl|challenge cup)\b/],
+  ['rugby', 'Rugby union', /\b(rugby|urc|six nations|champions cup|top 14|super rugby|premiership rugby|prem rugby|gallagher prem)\b/],
+  ['cycling', 'Cycling', /\b(cycling|cyclo cross|tour de france|giro d italia|vuelta)\b/],
+  ['basketball', 'Basketball', /\b(nba|wnba|basketball|euroleague)\b/],
+  ['icehockey', 'Ice hockey', /\b(nhl|ice hockey|eihl)\b/],
+  ['baseball', 'Baseball', /\b(mlb|baseball)\b/],
+  ['winter', 'Winter sports', /\b(ski|skiing|biathlon|snowboard|bobsleigh|luge|curling|ski jumping|skispringen)\b/],
+  ['athletics', 'Athletics', /\b(athletics|diamond league|marathon)\b/],
+  ['netball', 'Netball', /\bnetball\b/],
+  ['racing', 'Horse racing', /\b(horse racing|racing|cheltenham|grand national|royal ascot)\b/],
+  ['football', 'Football', /\b(football|soccer|premier league|pl|epl|efl|spfl|fa cup|carabao cup|league cup|champions league|europa league|conference league|laliga|la liga|serie a|bundesliga|ligue 1|mls|wsl|snf|mnf|scottish premiership|league one|league two|world cup|euros|nations league|a league|fc)\b/],
+];
+const SPORT_NAME = Object.fromEntries(SPORT_KINDS.map((x) => [x[0], x[1]]));
+const SPORT_CHANNEL = [['football', /football|premier league/i], ['cricket', /cricket/i], ['golf', /golf/i], ['f1', /\bf1\b/i], ['tennis', /tennis/i], ['racing', /racing/i], ['darts', /darts/i], ['nfl', /\bnfl\b/i]];
+// The sport of a programme: its title's words, then its description's, then the channel's name (Sky Sports Golf).
+function sportOf(title, desc, chName) {
+  for (const text of [norm(title || ''), norm(desc || '')]) { if (!text) continue; const k = SPORT_KINDS.find((x) => x[2].test(text)); if (k) return k[0]; }
+  const c = SPORT_CHANNEL.find((x) => x[1].test(chName || ''));
+  return c ? c[0] : '';
+}
+// A "big" event of a sport set to big events only: on one of the five main channels, a final, or one of that sport's majors.
+const SPORT_MAJORS = { tennis: /\b(wimbledon|australian open|french open|roland garros|us open)\b/, golf: /\b(masters|the open|us open|pga championship|ryder cup)\b/,
+  cricket: /\b(ashes|world cup)\b/, snooker: /\b(world championship|crucible|masters|uk championship)\b/, cycling: /\b(tour de france)\b/, racing: /\b(grand national|gold cup|derby|royal ascot)\b/ };
+function bigSport(sp, title, desc, mainCh) {
+  const text = norm(title || '') + ' ' + norm(desc || '');
+  return !!mainCh || /(?<!semi |quarter )\bfinals?\b/.test(text) || !!(SPORT_MAJORS[sp] && SPORT_MAJORS[sp].test(text));
+}
+const sportsPrefs = { levels: {}, favs: [] };     // levels: sport id -> always | big | never; favs: [{ id, kind, name, sport, words, ch, level, at }]
+const FAV_KINDS = ['team', 'player', 'competition', 'channel', 'words'];
+const favWord = (w) => norm(String(w || '')).slice(0, 60);
+function cleanFav(x, now) {
+  if (!x || FAV_KINDS.indexOf(x.kind) < 0 || !/^(Q\d{1,12}|ch:[\w-]{1,40}|w:[a-z0-9 ]{2,60})$/.test(String(x.id || ''))) return null;
+  const name = String(x.name || '').replace(/\s+/g, ' ').trim().slice(0, 80);
+  const words = [...new Set((Array.isArray(x.words) ? x.words : []).map(favWord).filter((w) => w.length >= 2))].slice(0, 12);
+  if (!name || (x.kind !== 'channel' && !words.length)) return null;
+  return { id: String(x.id), kind: x.kind, name, sport: SPORT_NAME[x.sport] ? x.sport : '', words: x.kind === 'channel' ? [] : words, ch: x.kind === 'channel' ? String(x.id).slice(3) : undefined,
+    level: x.level === 'big' ? 'big' : 'always', at: +x.at || now };
+}
+try { const j = JSON.parse(fs.readFileSync(SPORTS_FILE, 'utf8'));
+  for (const [k, v] of Object.entries((j && j.levels) || {})) if (SPORT_NAME[k] && ['always', 'big', 'never'].indexOf(v) >= 0) sportsPrefs.levels[k] = v;
+  for (const x of (j && j.favs) || []) { const f = cleanFav(x, 0); if (f && !sportsPrefs.favs.some((y) => y.id === f.id)) sportsPrefs.favs.push(f); }
+} catch (e) { /* none yet */ }
+function saveSports() {
+  try { fs.writeFileSync(SPORTS_FILE + '.tmp', JSON.stringify({ v: 1, levels: sportsPrefs.levels, favs: sportsPrefs.favs })); fs.renameSync(SPORTS_FILE + '.tmp', SPORTS_FILE); return true; }
+  catch (e) { log('the sports list could not be kept:', e.message); return false; }
+}
+// The favourite a programme is about: one whose name (any of its words, as whole words) is in the title or the description,
+// else a favourite channel it is on. A named favourite comes before a channel.
+function favOf(title, desc, chIds) {
+  if (!sportsPrefs.favs.length) return null;
+  const hay = ' ' + norm(title || '') + ' ' + norm(desc || '') + ' ';
+  return sportsPrefs.favs.find((f) => f.kind !== 'channel' && f.words.some((w) => hay.includes(' ' + w + ' ')))
+    || sportsPrefs.favs.find((f) => f.kind === 'channel' && (chIds || []).some((id) => String(id) === f.ch)) || null;
+}
+// What the list says about one live event: null when it is not to be offered at all (a sport set to never, or to big
+// events only and this is not one); else whether it is wanted, and why.
+function sportVerdict(title, desc, chans) {
+  const first = chans[0], sp = sportOf(title, desc, first && first.name), level = sportsPrefs.levels[sp] || '';
+  const main = chans.some((c) => typeof c.num === 'number' && c.num >= 101 && c.num <= 105);
+  const major = bigSport(sp, title, desc, main), fav0 = favOf(title, desc, chans.map((c) => c.id)), fav = fav0 && (fav0.level !== 'big' || major) ? fav0 : null;
+  if (!fav && (level === 'never' || (level === 'big' && !major))) return null;
+  return { sport: sp, name: SPORT_NAME[sp] || 'Sport', level, major, fav, wanted: !!fav || level === 'always' || (level === 'big' && major) };
+}
+const isLiveSport = (c, p, t) => { const mins = (p.e - p.s) / 60000, sporty = /sport/i.test(c.group || '');
+  return mins >= 60 && /^live\b/i.test(t) && !/^live:?\s+sky sports\b/i.test(t) && (sporty || /sport/i.test(p.c || '') || (typeof c.num === 'number' && c.num >= 101 && c.num <= 105 && !!sportOf(t, '', ''))); };
+// Your sport: wanted live events on now and in the next twelve hours, each once (its lowest channel number), on now first.
+function sportsWanted(now) {
+  if (!sportsPrefs.favs.length && !Object.values(sportsPrefs.levels).some((v) => v === 'always' || v === 'big')) return [];
+  const num = (c) => (typeof c.num === 'number' ? c.num : 1e9), found = [];
+  for (const c of state.channels) {
+    if (c.empty || fySkip(c) || c.group === LIVE_GROUP || isLoop(c) || /timeshift|^plex\b/i.test(c.group || '')) continue;
+    for (const p of progsFor(c)) {
+      if (p.s > now + 12 * 3600000) break;
+      if (p.e - now < 10 * 60000) continue;
+      const t = cleanTitle(p.t);
+      if (norm(t).length < 2 || !isLiveSport(c, p, t) || dullRacing(t, c, p.d)) continue;
+      let o = found.find((y) => (norm(y.t) === norm(t) || sameEvent(y.t, t)) && overlaps(y.list[0].p, p));
+      if (!o) { o = { t, list: [] }; found.push(o); }
+      o.list.push({ c, p });
+    }
+  }
+  const out = [];
+  for (const o of found) {
+    o.list.sort((a, b) => num(a.c) - num(b.c));
+    const first = o.list[0], v = sportVerdict(o.t, first.p.d, o.list.map((y) => y.c));
+    if (!v || !v.wanted) continue;
+    const on = first.p.s <= now;
+    out.push({ chan: { id: first.c.id, num: first.c.num, name: first.c.name, logo: !!first.c.logo, t: o.t, s: first.p.s, e: first.p.e, img: artFor(first.p), on, desc: first.p.d || '' }, title: o.t, kind: 'ch',
+      sport: v.name, fav: v.fav ? v.fav.name : '', reason: (v.fav ? v.fav.name : v.name) + (on ? ', live now' : ', live at ' + hhmm(first.p.s)), also: o.list.slice(1).map((y) => y.c.num) });
+  }
+  return out.sort((a, b) => (b.chan.on - a.chan.on) || (a.chan.on ? (!!b.fav - !!a.fav) || a.chan.e - b.chan.e : a.chan.s - b.chan.s)).slice(0, 18);
+}
+// How often each sport has been watched live (from the viewing log), for the settings page's hints.
+function sportsSeen() {
+  const n = {};
+  for (const p of view.plays) { const c = state.byId.get(p.ch); if (!c || !/sport/i.test(c.group || '') || (p.min || 0) < 10) continue; const sp = sportOf(p.t, '', c.name); if (sp) n[sp] = (n[sp] || 0) + 1; }
+  return n;
+}
+// A name looked up for the favourites search: teams, players and competitions from Wikidata (only entries that name a
+// sport), and the household's own channels. Kept a day.
+const FAV_GENERIC = new Set(['united', 'city', 'town', 'rovers', 'county', 'athletic', 'wanderers', 'albion', 'reds', 'blues', 'saints', 'premiership', 'championship', 'league', 'masters', 'open', 'the championships']);
+function favWords(label, aliases) {
+  const out = [];
+  for (const raw of [label].concat(aliases || [])) {
+    const w = norm(String(raw || '')).replace(/\b(a f c|f c|c f|s c|r f c|afc|fc|cf|sc|rfc|football club|rugby football club|cricket club)\b/g, ' ').replace(/^the /, '').replace(/\s+/g, ' ').trim();
+    if (!w || out.indexOf(w) >= 0 || FAV_GENERIC.has(w) || /\b(19|20)\d\d\b/.test(w)) continue;
+    if (w.indexOf(' ') < 0 && w.length < 5) continue;                  // a short single word says too little ("AFC", "Ars")
+    out.push(w);
+    if (out.length >= 8) break;
+  }
+  return out;
+}
+async function sportsSearch(q) {
+  const text = String(q || '').replace(/\s+/g, ' ').trim().slice(0, 60), k = norm(text);
+  if (k.length < 2) return [];
+  const own = state.channels.filter((c) => !c.empty && norm(c.name).includes(k)).sort((a, b) => (/sport/i.test(b.group || '') - /sport/i.test(a.group || ''))).slice(0, 4)
+    .map((c) => ({ id: 'ch:' + c.id, kind: 'channel', name: (c.num == null ? '' : c.num + ' ') + c.name, sport: '', about: 'One of your channels: every live event on it', words: [] }));
+  const wd = await cached('sps1|' + k, async () => {
+    try {
+      const found = await getJson(WIKIDATA_API + '?action=wbsearchentities&format=json&language=en&uselang=en&type=item&limit=14&search=' + encodeURIComponent(text));
+      const ids = ((found && found.search) || []).map((x) => x.id).filter((x) => /^Q\d+$/.test(x));
+      if (!ids.length) return [];
+      const got = await getJson(WIKIDATA_API + '?action=wbgetentities&format=json&props=labels%7Cdescriptions%7Caliases%7Cclaims&languages=en&ids=' + ids.join('%7C'));
+      const out = [];
+      for (const id of ids) {
+        const e = got && got.entities && got.entities[id];
+        if (!e) continue;
+        const ids2 = (pid) => ((e.claims && e.claims[pid]) || []).map((c) => c.mainsnak && c.mainsnak.datavalue && c.mainsnak.datavalue.value && c.mainsnak.datavalue.value.id).filter(Boolean);
+        const inst = ids2('P31'), label = (e.labels && e.labels.en && e.labels.en.value) || '', about = (e.descriptions && e.descriptions.en && e.descriptions.en.value) || '';
+        // only what names a sport; not a film, a game, a news article, or one season or edition of a competition
+        if (!label || !ids2('P641').length || inst.some((x) => ['Q11424', 'Q7889', 'Q17633526', 'Q27020041', 'Q482994'].indexOf(x) >= 0) || /\b(19|20)\d\d\b/.test(label)) continue;
+        const kind = inst.indexOf('Q5') >= 0 ? 'player' : /\b(club|team|franchise|side)\b/i.test(about) ? 'team' : 'competition';
+        const words = favWords(label, ((e.aliases && e.aliases.en) || []).map((a) => a.value));
+        if (!words.length) continue;
+        out.push({ id, kind, name: label.slice(0, 80), sport: sportOf(label, about, ''), about: about.slice(0, 120), words });
+        if (out.length >= 8) break;
+      }
+      return out;
+    } catch (e) { log('the favourites search did not answer:', e.message); return undefined; }
+  }, 86400000);
+  return (wd || []).concat(own);
+}
 // Titles the household has taken out of a row on Discover (0.51.0; Mark, 2 Jan 2027: "an option to mark a card 'Ignore
 // from row', which you log somewhere, meaning that show/film no longer appears in that particular row", e.g. Coronation
 // Street in Catch up). Kept per row, by the title's plain form, in HIDE_FILE; a title hidden in one row still shows in
 // the others. Set from the TV app (hold OK on a card); the same rows are left out on the phone and PC pages.
 const HIDE_FILE = process.env.HIDE_FILE || '/data/hidden.json';
-const HIDE_ROWS = { picks: 'Picks for now', live: 'Live now', continue: 'Continue watching', upnext: 'Up next', new: 'New on your services',
+const HIDE_ROWS = { picks: 'Picks for now', live: 'Live now', sport: 'Your sport', continue: 'Continue watching', upnext: 'Up next', new: 'New on your services',
   films: 'Films on TV', catch: 'Catch up', soon: 'New episodes coming', recent: 'Watched lately', watchlist: 'Watchlist' };
 const hidden = new Map();       // row id -> Map(plain title -> { t, at })
 try { const j = JSON.parse(fs.readFileSync(HIDE_FILE, 'utf8'));
@@ -3313,6 +3484,9 @@ function discoverRows(j, now, origin) {
   row('picks', 'Picks for now', 'wide', (j.picks || []).filter((x) => on || ['fresh', 'filmtv', 'sport', 'poplive'].indexOf(x.why) >= 0).map(pick));
   row('live', 'Live now', 'wide', (j.liveNow || []).filter((x) => on || ['sport', 'poplive'].indexOf(x.why) >= 0).map((x) => (x.chan ? chItem('live:ch:' + x.chan.id, x.chan, x.reason)
     : x.tv ? tItem('live', x, x.reason, { tag: 'On now', sub: String(x.reason || '').replace(/, on now$/, '') }) : null)));
+  // Your sport: live events of the household's favourites and chosen sports, on now and later today (0.52.0)
+  row('sport', 'Your sport', 'wide', (j.sport || []).map((x) => chItem('sport:ch:' + x.chan.id + ':' + x.chan.s, x.chan, x.reason,
+    { tag: x.chan.on ? 'On now' : x.sport, sub: x.chan.on ? 'Until ' + hhmm(x.chan.e) + ' \u00b7 ' + (x.fav || x.sport) : when(x.chan.s) + ' \u00b7 ' + (x.fav || x.sport) })));
   if (on) {
     // the latest first, whether it was live TV left part-way or a film or episode stopped part-way (0.49.1: the TV ones all came first)
     row('continue', 'Continue watching', 'wide', (j.tvPart || []).map((x) => { const c = x.chan, why = c.on ? 'Still on, ' + x.left + ' min left' : 'Part-watched on TV';
@@ -3550,7 +3724,7 @@ async function forYou(now, hol) {
     next: nextReady.filter((x) => !isHidden('upnext', x.title)), nextFilm: nextFilm.filter((x) => !isHidden('upnext', x.title)),
     filmsTv: filmsTv.filter((f) => !isHidden('films', f.t)), catchUp, soon: soonAll.filter((x) => !isHidden('soon', x.title)).slice(0, 30), watchlistOnTv: wlTv, yoursOnTv, services: svcRows,
     watchlist: wlRest.filter((x) => !isHidden('watchlist', x.title)), watchlistMore: Math.max(0, wl.filter((x) => !x.tv).length - wlRest.length), recent: recent.filter((x) => !isHidden('recent', x.title)),
-    hidden: hiddenList().length };
+    sport: sportsWanted(now).filter((x) => !isHidden('sport', x.title)), hidden: hiddenList().length };
   if (done && arted && tvDone && svcDone && airDone && filmsDone && liveDone && relDone) { fy.at = now; fy.body = body; fy.key = fyKey; }
   return body;
 }
@@ -3825,7 +3999,7 @@ async function handle(req, res) {
       service_links: !STREAM_KEY ? 'key not set' : saState.error || (saState.ok ? 'connected' : 'not used yet'), service_links_today: saState.used,
       tv_priority: !tv.on ? 'off: ' + tv.error : tv.error ? 'error: ' + tv.error : tv.cursor ? 'on' : 'starting',
       tv_given: tv.yields, tv_last: tv.last,
-      mdblist: meStatus(), mdblist_counts: MDB_KEY ? meCounts() : undefined, aiostreams: aio.state, series_fix: aio.fix, xperience: browse.state, hidden_titles: hiddenList().length, listings: LISTINGS ? { asked: listState.asked, failed: listState.failed, last: listState.last || undefined } : 'off', positions: positions.size, position_report: posReport || undefined, browse_layout: browse.layout ? { collections: browse.layout.length, folders: browse.layout.reduce((n, c) => n + c.folders.length, 0), at: browse.at } : 'none', played_report: aio.report || undefined,
+      mdblist: meStatus(), mdblist_counts: MDB_KEY ? meCounts() : undefined, aiostreams: aio.state, series_fix: aio.fix, xperience: browse.state, hidden_titles: hiddenList().length, sports: { favourites: sportsPrefs.favs.length, levels: Object.keys(sportsPrefs.levels).length }, listings: LISTINGS ? { asked: listState.asked, failed: listState.failed, last: listState.last || undefined } : 'off', positions: positions.size, position_report: posReport || undefined, browse_layout: browse.layout ? { collections: browse.layout.length, folders: browse.layout.reduce((n, c) => n + c.folders.length, 0), at: browse.at } : 'none', played_report: aio.report || undefined,
       viewing_log: { plays: view.plays.length, taps: view.taps.length, from_tvs: view.plays.filter((p) => p.src === 'tv').length },
       tv_watch: !tv.on ? 'off: sign-in details not set' : tvw.error ? 'error: ' + tvw.error : tvw.at ? { watching_now: tvw.views.size, read_at: tvw.at } : 'starting',
       addon: { requests: ad.hits, streams_asked: ad.streams, last_request: ad.last || null, last_stream: ad.lastStream || null },
@@ -3891,6 +4065,41 @@ async function handle(req, res) {
   }
   // The app stopped a film or an episode part-way: where it stopped is kept here and saved on MDBList (agreed 1 Jan 2027).
   // Only the app says so (the header). Under a minute in, or all but finished, is not a place worth keeping.
+  // The household's sports list (0.52.0): read it, search for a name to add, change it. Changes need a Home TV header.
+  if (p === '/api/sports' && req.method === 'GET') {
+    const seen = sportsSeen();
+    return json(res, 200, { sports: SPORT_KINDS.map((x) => ({ id: x[0], name: x[1], level: sportsPrefs.levels[x[0]] || '', seen: seen[x[0]] || 0 })), favs: sportsPrefs.favs });
+  }
+  if (p === '/api/sports/search') return json(res, 200, { q: url.searchParams.get('q') || '', list: await sportsSearch(url.searchParams.get('q')) });
+  if (p === '/api/sports' && req.method === 'POST') {
+    if (['sports', 'play'].indexOf(req.headers['x-home-tv']) < 0) return json(res, 403, { error: 'not from Home TV' });
+    let raw = '';
+    for await (const chunk of req) { raw += chunk; if (raw.length > 6000) return json(res, 413, { error: 'too long' }); }
+    let b = {};
+    try { b = JSON.parse(raw); } catch (e) { return json(res, 400, { error: 'bad request' }); }
+    const at = sportsPrefs.favs.findIndex((f) => f.id === String((b.fav && b.fav.id) || b.id || ''));
+    if (b.act === 'level') {
+      if (!SPORT_NAME[b.sport] || ['always', 'big', 'never', ''].indexOf(b.level) < 0) return json(res, 400, { error: 'bad request' });
+      if (b.level) sportsPrefs.levels[b.sport] = b.level; else delete sportsPrefs.levels[b.sport];
+    } else if (b.act === 'add') {
+      const f = cleanFav(b.fav, now);
+      if (!f) return json(res, 400, { error: 'bad request' });
+      if (at < 0 && sportsPrefs.favs.length >= 200) return json(res, 400, { error: 'too many favourites' });
+      if (at >= 0) sportsPrefs.favs[at] = f; else sportsPrefs.favs.unshift(f);
+    } else if (b.act === 'remove') {
+      if (at < 0) return json(res, 404, { error: 'not a favourite' });
+      sportsPrefs.favs.splice(at, 1);
+    } else if (b.act === 'set') {                       // its names, or always / big events only
+      if (at < 0) return json(res, 404, { error: 'not a favourite' });
+      const f = cleanFav(Object.assign({}, sportsPrefs.favs[at], b.words ? { words: b.words } : {}, b.level ? { level: b.level } : {}), now);
+      if (!f) return json(res, 400, { error: 'a favourite needs at least one name' });
+      sportsPrefs.favs[at] = f;
+    } else return json(res, 400, { error: 'bad request' });
+    const kept = saveSports();
+    fy.at = 0;
+    log('sports list changed: ' + b.act + ' ' + (b.sport || (b.fav && b.fav.name) || b.id || ''));
+    return json(res, 200, { ok: true, kept, levels: sportsPrefs.levels, favs: sportsPrefs.favs });
+  }
   // A title taken out of one row of Discover, or put back (0.51.0). Only the app says so (the header). Kept on the NAS.
   if (p === '/api/discover/hidden') return json(res, 200, { rows: HIDE_ROWS, list: hiddenList() });
   if (p === '/api/discover/hide' && req.method === 'POST') {
