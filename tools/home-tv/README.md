@@ -1060,6 +1060,25 @@ For build 11 of the app. Agreed by Mark on 1 Jan 2027 ("Yep") as a wider write t
   Kept answers are asked again (`find4`). A film found under another name keeps the guide's name on its page.
 
 
+### 0.53.0: competitions can be followed one by one, and "big" is a list of events (2 Jan 2027)
+
+Mark: "Big only should not mean BBC1 etc. They have very little sports coverage these days. You'll need to research
+which events are large and see if a match exists in the schedule. Football, how do i select a league? I dont want every
+football game."
+
+- **A catalogue of competitions** per sport (`COMPS`, about 120): each with the forms a guide uses ("PL", "SNF", "EFL",
+  "SPFL", "UCL", "3rd Test") and whether it is big. A programme's competition is read from its title; from its
+  description only by a full name.
+- **Big** is no longer "on one of the five main channels". It is a competition marked big and named in the title, or a
+  final of anything. The big ones come from the UK's listed events (the Olympics, the World Cup and Euros, Wimbledon,
+  the Grand National and the Derby, the Ryder Cup, the Open, the Six Nations, the Rugby World Cup) and each sport's own
+  majors (the tennis and golf majors, the Ashes, the darts World Championship, snooker's three, an F1 race and so on).
+- **Following a competition:** `POST /api/sports` with `act: 'comp'`, `id` and `on`. A followed competition is offered
+  whatever its sport's level, so football can be left with no level and only the Premier League followed. On the page:
+  each sport has Competitions, a set of chips; a dot marks a big one.
+- `GET /api/sports/why?t=&d=&ch=` says what the list makes of one title: its sport, competition, whether it is big, and
+  whether it is offered. For tuning. A new sport, "Olympics and multi-sport games". Test: t58 (46 checks).
+
 ### 0.52.0: the household's sports list (2 Jan 2027)
 
 Mark: "I dont watch tennis unless a big tournament ... the darts was on a different channel, whilst a football match was

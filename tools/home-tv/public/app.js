@@ -1553,7 +1553,7 @@ window.htvPic = function (u, logoId, esc) {
   // ---------- Sports and favourites ----------
   // One list for every screen, kept on the NAS (/api/sports): a level for each sport (always, big events only, never) and
   // favourites: a team, a player, a competition, a channel, or words as typed. Picks, Live now and Your sport read it.
-  const SP = { data: null, hits: null, q: '', open: '', err: '', seq: 0, timer: 0 };
+  const SP = { data: null, hits: null, q: '', open: '', exp: '', err: '', seq: 0, timer: 0 };
   const spKind = { team: 'Team', player: 'Player', competition: 'Competition', channel: 'Channel', words: 'As typed' };
   const spPlain = (t) => String(t || '').toLowerCase().normalize('NFKD').replace(/[\u0300-\u036f]/g, '').replace(/&/g, ' and ').replace(/[^a-z0-9]+/g, ' ').trim();
   const spSport = (id) => { const x = SP.data && SP.data.sports.find((y) => y.id === id); return x ? x.name : ''; };
@@ -1585,10 +1585,16 @@ window.htvPic = function (u, logoId, esc) {
             '<div class="spnames">Names the guide may use, with commas between. A short form helps: PL, Man Utd, Littler.</div>'
           : '<div class="spnames"><span>Looks for: ' + esc(f.words.join(', ')) + '</span><button class="splink" data-spedit="' + esc(f.id) + '">Change</button></div>') + '</div>').join('')
         : '<div class="mu sphint">No favourites yet. Search above and add what you follow.</div>') + '</div>' +
-      '<div class="sec"><h2>Sports</h2></div><div class="card"><div class="updline">Always: every live event is offered, on any channel. Big only: finals, majors, and events on BBC One, BBC Two, ITV 1, Channel 4 and 5. Never: not offered, unless a favourite is in it. Press the chosen one again to clear it.</div>' +
-      d.sports.slice().sort((a, b) => (!!b.level - !!a.level) || (b.seen - a.seen) || a.name.localeCompare(b.name)).map((x) => '<div class="sprow"><div class="spname"><b>' + esc(x.name) + '</b>' +
+      '<div class="sec"><h2>Sports</h2></div><div class="card"><div class="updline">Always: every live event of the sport, on any channel. Big only: its big events (marked with a dot under Competitions) and any final. Never: not offered. Press the chosen one again to clear it. ' +
+      'To follow some of a sport and not all of it, leave its level clear and choose its competitions.</div>' +
+      d.sports.slice().sort((a, b) => ((!!b.level || (b.comps || []).some((c) => c.on)) - (!!a.level || (a.comps || []).some((c) => c.on))) || (b.seen - a.seen) || a.name.localeCompare(b.name)).map((x) => { const cs = x.comps || [], on = cs.filter((c) => c.on);
+        return '<div class="sprow"><div class="spname"><b>' + esc(x.name) + '</b>' +
         (x.seen ? '<span class="mu">Watched live ' + x.seen + (x.seen === 1 ? ' time' : ' times') + '</span>' : '') + '</div>' +
-        seg('data-splv', x.id, x.level, [['always', 'Always'], ['big', 'Big only'], ['never', 'Never']]) + '</div>').join('') + '</div></div>';
+        seg('data-splv', x.id, x.level, [['always', 'Always'], ['big', 'Big only'], ['never', 'Never']]) +
+        (!cs.length ? '' : SP.exp === x.id
+          ? '<div class="spcomps">' + cs.slice().sort((a, b) => a.name.localeCompare(b.name)).map((c) => '<button class="chip spchip' + (c.on ? ' on' : '') + (c.big ? ' big' : '') + '" data-spcomp="' + esc(c.id) + '" aria-pressed="' + c.on + '">' + esc(c.name) + '</button>').join('') + '</div>' +
+            '<div class="spnames"><span>Press one to follow it whatever the level above. A dot marks a big event.</span><button class="splink" data-spexp="">Close</button></div>'
+          : '<div class="spnames"><span>' + (on.length ? 'Following: ' + esc(on.map((c) => c.name).join(', ')) : x.level === 'big' ? 'Big: ' + esc(cs.filter((c) => c.big).map((c) => c.name).join(', ') || 'finals') : 'Competitions') + '</span><button class="splink" data-spexp="' + esc(x.id) + '">' + (on.length || x.level === 'big' ? 'Change' : 'Choose') + '</button></div>') + '</div>'; }).join('') + '</div></div>';
     view.innerHTML = h;
   }
   async function spPost(body) {
@@ -1596,7 +1602,7 @@ window.htvPic = function (u, logoId, esc) {
     try {
       const r = await fetch('/api/sports', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Home-TV': 'sports' }, body: JSON.stringify(body) });
       const j = await r.json();
-      if (r.ok && j.ok && SP.data) { F.at = 0; SP.data.favs = j.favs; SP.data.sports.forEach((x) => { x.level = j.levels[x.id] || ''; }); if (!j.kept) SP.err = 'Changed, but it could not be written to the NAS.'; }
+      if (r.ok && j.ok && SP.data) { F.at = 0; SP.data.favs = j.favs; const on = new Set(j.comps || []); SP.data.sports.forEach((x) => { x.level = j.levels[x.id] || ''; (x.comps || []).forEach((c) => { c.on = on.has(c.id); }); }); if (!j.kept) SP.err = 'Changed, but it could not be written to the NAS.'; }
       else SP.err = j.error === 'not from Home TV' ? 'Home TV would not take the change.' : 'It could not be saved' + (j.error ? ': ' + j.error : '') + '.';
     } catch (e) { SP.err = 'Home TV did not answer.'; }
     spDraw();
@@ -1624,7 +1630,7 @@ window.htvPic = function (u, logoId, esc) {
   });
   view.addEventListener('click', (ev) => {
     if (S.page !== 'sports') return;
-    const t = ev.target.closest('[data-spadd],[data-sprm],[data-spfav],[data-splv],[data-spedit],[data-spsave]');
+    const t = ev.target.closest('[data-spadd],[data-sprm],[data-spfav],[data-splv],[data-spedit],[data-spsave],[data-spexp],[data-spcomp]');
     if (!t || !SP.data) return;
     const d = t.dataset;
     if ('spadd' in d) {
@@ -1635,6 +1641,8 @@ window.htvPic = function (u, logoId, esc) {
     else if ('sprm' in d) spPost({ act: 'remove', id: d.sprm });
     else if ('spfav' in d) spPost({ act: 'set', id: d.spfav, level: d.lv });
     else if ('splv' in d) { const x = SP.data.sports.find((y) => y.id === d.splv); spPost({ act: 'level', sport: d.splv, level: x && x.level === d.lv ? '' : d.lv }); }
+    else if ('spexp' in d) { SP.exp = d.spexp; spDraw(); }
+    else if ('spcomp' in d) spPost({ act: 'comp', id: d.spcomp, on: t.getAttribute('aria-pressed') !== 'true' });
     else if ('spedit' in d) { SP.open = d.spedit; spDraw(); const el = document.getElementById('spwords'); if (el) el.focus(); }
     else if ('spsave' in d) { const el = document.getElementById('spwords'); SP.open = ''; spPost({ act: 'set', id: d.spsave, words: (el ? el.value : '').split(',').map((w) => w.trim()).filter(Boolean) }); }
   });

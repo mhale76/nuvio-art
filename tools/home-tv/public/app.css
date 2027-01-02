@@ -845,3 +845,6 @@ html.nplay #v { visibility: hidden; }
 .sphint { font-size: 13px; padding: 12px 0 0; }
 input.find.spfind { background: var(--card2); }
 #sphits .sprow:first-child { margin-top: 6px; }
+.spcomps { flex: 1 1 100%; display: flex; flex-wrap: wrap; gap: 8px; }
+.spchip { height: 36px; padding: 0 14px; border-radius: 18px; font-size: 12px; background: var(--card2); }
+.spchip.big::before { content: ''; display: inline-block; width: 6px; height: 6px; border-radius: 50%; background: var(--acc); margin-right: 7px; vertical-align: middle; }
