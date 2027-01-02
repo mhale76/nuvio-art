@@ -1076,6 +1076,8 @@ football game."
 - **Following a competition:** `POST /api/sports` with `act: 'comp'`, `id` and `on`. A followed competition is offered
   whatever its sport's level, so football can be left with no level and only the Premier League followed. On the page:
   each sport has Competitions, a set of chips; a dot marks a big one.
+- **0.53.1:** the Catch up row is in time order, the latest showing first (which programmes are in it is still by
+  score); two competition names are plainer on a card (World Darts Championship, EFL).
 - `GET /api/sports/why?t=&d=&ch=` says what the list makes of one title: its sport, competition, whether it is big, and
   whether it is offered. For tuning. A new sport, "Olympics and multi-sport games". Test: t58 (46 checks).
 

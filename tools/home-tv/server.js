@@ -85,7 +85,7 @@ const os = require('os');
 const crypto = require('crypto');
 const { spawn, spawnSync } = require('child_process');
 
-const VERSION = '0.53.0';
+const VERSION = '0.53.1';
 const DISPATCHARR = (process.env.DISPATCHARR_URL || 'http://192.168.1.29:9191').replace(/\/$/, '');
 const PORT = parseInt(process.env.PORT || '8412', 10);
 const REFRESH_MS = parseInt(process.env.REFRESH_MINUTES || '30', 10) * 60000;
@@ -2840,6 +2840,9 @@ async function catchUps(now, seenShow, tvPart, hide) {
     out.push({ ch: x.c.id, num: x.c.num, name: x.c.name, logo: !!x.c.logo, s: x.p.s, e: x.p.e, t: x.t, img: artFor(x.p), wide: (x.tm && x.tm.backdrop) || '', svc: x.svc, why: x.why, score: Math.round(x.score * 100) / 100 });
     if (out.length >= 20) break;
   }
+  // Which programmes make the row is by score, as above; their order in it is by time, the latest showing first
+  // (0.53.1: Mark, 2 Jan 2027, "the most recent should be the first card, oldest the last card").
+  out.sort((a, b) => b.s - a.s);
   if (looked) { catchKept.at = now; catchKept.list = out; }
   return out;
 }
@@ -2960,7 +2963,7 @@ const COMPS = [
   ['football', 'wsl', 'Women\'s Super League', ['wsl', 'womens super league', 'women s super league'], 0],
   ['football', 'spfl', 'Scottish Premiership', ['spfl', 'scottish premiership', 'scottish prem', 'scottish cup'], 0],
   ['football', 'pl', 'Premier League', ['premier league', 'pl', 'epl', 'snf', 'mnf', 'fnf', 'super sunday', 'saturday night football', 'monday night football', 'friday night football'], 0],
-  ['football', 'efl', 'EFL: Championship, League One and Two', ['efl', 'championship', 'league one', 'league two', 'sky bet'], 0],
+  ['football', 'efl', 'EFL', ['efl', 'championship', 'league one', 'league two', 'sky bet'], 0],
   ['football', 'laliga', 'LaLiga', ['laliga', 'la liga'], 0], ['football', 'seriea', 'Serie A', ['serie a'], 0], ['football', 'bundesliga', 'Bundesliga', ['bundesliga'], 0], ['football', 'ligue1', 'Ligue 1', ['ligue 1'], 0],
   ['football', 'mls', 'MLS', ['mls'], 0], ['football', 'aleague', 'A-League', ['a league'], 0], ['football', 'afcon', 'Africa Cup of Nations', ['africa cup of nations', 'afcon'], 0], ['football', 'copa', 'Copa América', ['copa america'], 0],
   ['football', 'england', 'England internationals', ['england'], 0],
@@ -2973,9 +2976,9 @@ const COMPS = [
   ['cricket', 'ashes', 'The Ashes', ['ashes'], 1], ['cricket', 'worldcup', 'World Cup and T20 World Cup', ['world cup', 't20 wc', 'wc'], 1], ['cricket', 'champtrophy', 'Champions Trophy', ['champions trophy'], 1],
   ['cricket', 'hundred', 'The Hundred', ['the hundred', 'hundred'], 0], ['cricket', 'ipl', 'IPL', ['ipl'], 0], ['cricket', 'bbl', 'Big Bash', ['bbl', 'big bash'], 0],
   ['cricket', 'county', 'County cricket', ['county championship', 'vitality blast', 'one day cup'], 0], ['cricket', 'test', 'Test matches', ['test'], 0], ['cricket', 'odi', 'One-day internationals', ['odi'], 0], ['cricket', 't20', 'T20 internationals', ['t20i', 't20'], 0],
-  ['darts', 'worlds', 'World Championship', ['world darts championship', 'world championship'], 1], ['darts', 'premier', 'Premier League Darts', ['premier league'], 1], ['darts', 'matchplay', 'World Matchplay', ['matchplay'], 1],
+  ['darts', 'worlds', 'World Darts Championship', ['world darts championship', 'world championship'], 1], ['darts', 'premier', 'Premier League Darts', ['premier league'], 1], ['darts', 'matchplay', 'World Matchplay', ['matchplay'], 1],
   ['darts', 'grandslam', 'Grand Slam of Darts', ['grand slam'], 0], ['darts', 'ukopen', 'UK Open', ['uk open'], 0], ['darts', 'grandprix', 'World Grand Prix', ['grand prix'], 0], ['darts', 'masters', 'The Masters', ['masters'], 0], ['darts', 'worldcup', 'World Cup of Darts', ['world cup'], 0],
-  ['snooker', 'worlds', 'World Championship', ['world championship', 'world snooker championship', 'crucible'], 1], ['snooker', 'masters', 'The Masters', ['masters'], 1], ['snooker', 'uk', 'UK Championship', ['uk championship'], 1],
+  ['snooker', 'worlds', 'World Snooker Championship', ['world championship', 'world snooker championship', 'crucible'], 1], ['snooker', 'masters', 'The Masters', ['masters'], 1], ['snooker', 'uk', 'UK Championship', ['uk championship'], 1],
   ['f1', 'race', 'Races', ['race', 'grand prix sunday'], 1], ['f1', 'sprint', 'Sprints', ['sprint'], 0], ['f1', 'quali', 'Qualifying', ['qualifying', 'quali'], 0], ['f1', 'practice', 'Practice', ['practice'], 0],
   ['rugby', 'sixnations', 'Six Nations', ['six nations'], 1], ['rugby', 'worldcup', 'Rugby World Cup', ['world cup'], 1], ['rugby', 'lions', 'British and Irish Lions', ['lions'], 1],
   ['rugby', 'autumn', 'Autumn internationals', ['autumn nations', 'autumn international', 'autumn internationals', 'nations series'], 0], ['rugby', 'champions', 'Champions Cup', ['champions cup'], 0],
