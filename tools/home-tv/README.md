@@ -1060,6 +1060,27 @@ For build 11 of the app. Agreed by Mark on 1 Jan 2027 ("Yep") as a wider write t
   Kept answers are asked again (`find4`). A film found under another name keeps the guide's name on its page.
 
 
+### 0.51.0: Picks lead with what is on now; a title can be hidden from a row (2 Jan 2027)
+
+From Mark's photos of the evening of 1 Jan ("why is a 11am show on picks for you in the evening? It also led with Not
+Going Out, a catchup show, when the live darts was near the end of the list") and his request for "an option to mark a
+card 'Ignore from row'".
+
+- **Picks, what leads.** Up to two cards lead because they are on now and are his: on his watchlist, a live regular
+  or a morning seed, a series he follows, a programme he left part-way that is still on, or live sport that is both
+  big (on Main Event, a main channel, or two channels) and on a channel or of a kind he watches. A programme leads
+  only in its first half; sport while it is on. Not when the same title scores higher as something on demand (his
+  next episode beats a repeat). Then the rest by score as before. `FY_LEAD=0` switches it off.
+- **Picks, part-watched TV.** A programme left part-way on a TV is a pick while it is still on and for two hours
+  after it ends. After that it is in Continue watching only (three days, as before).
+- **Hidden titles.** `POST /api/discover/hide` (header `X-Home-TV: play`, body `{row, t, hide}`; `hide:false` puts it
+  back) takes a title out of one row: `picks`, `live`, `continue`, `upnext`, `new`, `films`, `catch`, `soon`,
+  `recent`, `watchlist`. Kept by the title's plain form in `HIDE_FILE` (`/data/hidden.json`), so every episode of a
+  hidden series is hidden in that row; other rows are not touched. Catch up, Picks and New on your services fill the
+  gap with the next title. `GET /api/discover/hidden` lists them; `/api/discover` and `/api/foryou` carry `hidden`
+  (how many); `/health` has `hidden_titles`. The phone and PC page reads the same data, so it leaves them out too;
+  it has no button for it yet. Test: t57.
+
 ### 0.49.3 and 0.50.0: links into the catch-up apps (1 Jan 2027)
 
 - **0.49.3, a test, to be taken out:** a BBC programme's Sources list offers the same episode as five kinds of link

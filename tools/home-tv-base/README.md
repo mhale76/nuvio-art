@@ -90,6 +90,14 @@ label and signing key. It is the first step of the plan to put Home TV's discove
   `DeepLinkActivity` and lands nowhere); and a **probe** note once per start, which asks each catch-up app on the TV
   which of its screens can be started from outside and which kinds of link each takes (made-up example links; nothing
   is opened), so the forms need not be guessed.
+- **Build 13 (2 Jan 2027):** **OK held on a card of Discover opens a short menu for it** (Mark: "on nuvio, I can long
+  press a card which opens a pop up menu ... it would be great to have an option to mark a card 'Ignore from row'").
+  The menu: Open (or Watch now), **Hide from <the row's name>**, and Hidden titles. Hiding takes the title out of that
+  row at once, moves the focus to the next card, and tells Home TV (`POST /api/discover/hide`), which keeps the list on
+  the NAS, so it holds on both TVs; the rows are then asked for again and the gap is filled. Hidden titles lists what
+  is hidden and from which row; OK on one puts it back. Posters in the rows are now our own tile (`PosterTile`),
+  because the app's poster card has no hold. Needs Home TV 0.51.0. Also: an episode with no name of its own is not
+  listed as "Episode 1" twice on a series' page.
 
 Where it lives: `overlay/` holds our own files (`app/tiviate/hometv/`: `DiscoverHome.kt`, `DiscoverTitle.kt`, `DiscoverScreen.kt`, and
 `HomeTvView.java`, ported from the thin app), copied into their code. `edits/` holds the few changes to their files, each a find-and-replace

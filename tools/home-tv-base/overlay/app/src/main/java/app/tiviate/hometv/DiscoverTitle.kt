@@ -779,8 +779,9 @@ private fun EpisodeCard(e: TEpisode, onClick: () -> Unit) {
                     "Episode " + e.n + (if (e.cur) "  ·  you are here" else ""), maxLines = 1,
                     style = TextStyle(color = if (e.cur) Tokens.Cyan else Tokens.TextSecondary, fontSize = Tokens.CaptionSize, fontWeight = FontWeight.SemiBold),
                 )
-                Text(e.name, maxLines = 1, overflow = TextOverflow.Ellipsis, style = TextStyle(color = Tokens.Text, fontSize = Tokens.CaptionSize, fontWeight = FontWeight.Medium))
-                Text(e.desc, maxLines = 2, minLines = 2, overflow = TextOverflow.Ellipsis, style = TextStyle(color = Tokens.TextSecondary, fontSize = Tokens.CaptionSize))
+                // An episode with no name of its own is listed as "Episode 1": not said twice (build 13, from Mark's photo of 1 Jan).
+                if (!e.name.trim().equals("Episode " + e.n, ignoreCase = true)) Text(e.name, maxLines = 1, overflow = TextOverflow.Ellipsis, style = TextStyle(color = Tokens.Text, fontSize = Tokens.CaptionSize, fontWeight = FontWeight.Medium))
+                Text(e.desc, maxLines = if (e.name.trim().equals("Episode " + e.n, ignoreCase = true)) 3 else 2, minLines = if (e.name.trim().equals("Episode " + e.n, ignoreCase = true)) 3 else 2, overflow = TextOverflow.Ellipsis, style = TextStyle(color = Tokens.TextSecondary, fontSize = Tokens.CaptionSize))
                 if (e.foot.isNotEmpty()) Text(e.foot, maxLines = 1, style = TextStyle(color = Tokens.TextSecondary, fontSize = Tokens.CaptionSize))
             }
         }

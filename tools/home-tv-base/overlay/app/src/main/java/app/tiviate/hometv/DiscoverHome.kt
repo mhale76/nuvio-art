@@ -60,6 +60,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.tv.material3.Text
+import app.tiviate.AppGraph
 import app.tiviate.data.AppSettings
 import app.tiviate.ui.LocalGraph
 import app.tiviate.ui.LocalNavigator
@@ -72,7 +73,8 @@ import app.tiviate.ui.components.RemoteImage
 import app.tiviate.ui.components.roomForFocus
 import app.tiviate.ui.guide.NavRail
 import app.tiviate.ui.library.MetaLine
-import app.tiviate.ui.library.PosterCard
+import app.tiviate.ui.player.Choice
+import app.tiviate.ui.player.ChoiceDialog
 import app.tiviate.ui.player.focusSoon
 import app.tiviate.ui.theme.ThemeState
 import app.tiviate.ui.theme.Tokens
@@ -94,6 +96,24 @@ internal class DCard(
 
 /** One row of Discover: its name and its cards, wide (16:9) or posters, and its chips (id to name) when it has them. */
 internal class DRow(val id: String, val title: String, val poster: Boolean, val items: List<DCard>, val chips: List<Pair<String, String>>)
+
+/** A title that was taken out of a row ("Hide from this row"): the row's id and name, and the title as it was shown. */
+internal class DHidden(val row: String, val name: String, val title: String)
+
+/** The titles hidden from Discover's rows, as Home TV keeps them; none when it does not answer. */
+internal suspend fun readHidden(graph: AppGraph, base: String): List<DHidden> {
+    val text = homeGet(graph, "$base/api/discover/hidden")
+    val out = ArrayList<DHidden>()
+    if (text == null) return out
+    val list = runCatching { JSONObject(text).optJSONArray("list") }.getOrNull()
+    if (list != null) {
+        for (i in 0 until list.length()) {
+            val x = list.optJSONObject(i) ?: continue
+            out.add(DHidden(x.optString("row"), x.optString("name"), x.optString("t")))
+        }
+    }
+    return out
+}
 
 /** Home TV's answer as rows; an answer that cannot be read gives none. */
 internal fun parseDiscover(text: String): List<DRow> {
@@ -137,7 +157,9 @@ internal fun parseDiscover(text: String): List<DRow> {
  * under it. What is in the rows, and why, is worked out by the Home TV server (/api/discover); this screen only draws
  * them, with the app's own cards, colours and focus. OK on a channel that is on now plays it in the app's player;
  * OK on a film or a series opens its page ([DiscoverTitleScreen]); OK on a later programme opens Home TV's own page
- * for it, in the web Discover screen.
+ * for it, in the web Discover screen. OK held on a card opens a short menu for it (build 13): open it, hide its title
+ * from that row for good (Home TV keeps the list on the NAS, so it holds on every TV), or see what is hidden and put
+ * one back.
  */
 @Composable
 fun DiscoverHomeScreen() {
@@ -156,6 +178,13 @@ fun DiscoverHomeScreen() {
     val rowsFocus = remember { FocusRequester() }      // the rows as a whole: gives the focus back to the card that had it
     val startFocus = remember { FocusRequester() }     // the card the focus starts on when the screen opens
     var opened by remember { mutableStateOf(false) }
+    // OK held on a card: the row and the card the menu is for; whether the list of hidden titles is showing, and the list.
+    var held by remember { mutableStateOf<Pair<DRow, DCard>?>(null) }
+    var hiddenOpen by remember { mutableStateOf(false) }
+    var hiddenList by remember { mutableStateOf<List<DHidden>?>(null) }
+    // Raised when the focus has to go to a named card (the one next to a card that was just hidden).
+    var epoch by remember { mutableStateOf(0) }
+    val toStart = remember { booleanArrayOf(false) }
     LaunchedEffect(Unit) { HomeTvView.started(context) }
     // Back from the app's player by another way than a title's page: what was played is still reported. And when
     // something was reported a moment ago (here, or on the title's page just left, perhaps still on its way), the rows
@@ -190,11 +219,13 @@ fun DiscoverHomeScreen() {
         }
     }
     val list = rows
-    LaunchedEffect(menu, list != null) {
-        if (menu || list == null) return@LaunchedEffect
-        // First time: the card to start on. After the menu closes: whichever card had the focus.
-        focusSoon(if (opened) rowsFocus else startFocus)
+    LaunchedEffect(menu, list != null, held != null, epoch) {
+        if (menu || list == null || held != null) return@LaunchedEffect
+        // First time: the card to start on. After the menu or a card's menu closes: whichever card had the focus.
+        // After a card was hidden: the card next to it, which is now the one to start on.
+        focusSoon(if (opened && !toStart[0]) rowsFocus else startFocus)
         opened = true
+        toStart[0] = false
     }
 
     fun openPage(hash: String) {
@@ -216,6 +247,41 @@ fun DiscoverHomeScreen() {
         }
     }
     fun openMenu() { menu = true }
+    // Takes a title out of one row. It goes from the screen at once and the focus moves to the next card (the one
+    // before, at the end of a row); Home TV is told, keeps it, and the rows are asked for again so the gap is filled.
+    fun hide(row: DRow, c: DCard) {
+        val all = rows
+        val at = row.items.indexOfFirst { it.key == c.key }
+        val left = row.items.filter { it.title != c.title }
+        val next = row.items.drop(at + 1).firstOrNull { it.title != c.title } ?: row.items.take(at.coerceAtLeast(0)).lastOrNull { it.title != c.title }
+        val now = all?.mapNotNull { r -> if (r.id != row.id) r else if (left.isEmpty()) null else DRow(r.id, r.title, r.poster, left, r.chips) }
+        if (now != null && now.isNotEmpty()) {
+            val to = next ?: now.first().items.first()
+            HomeTv.lastRow = if (next != null) row.id else now.first().id
+            HomeTv.lastCard = to.key
+            rows = now
+            HomeTv.rows = now
+            shown = to
+            toStart[0] = true
+            epoch++
+        }
+        held = null
+        scope.launch {
+            val a = homePost(graph, "$base/api/discover/hide", "play", JSONObject().put("row", row.id).put("t", c.title).put("hide", true).toString())
+            val kept = a != null && a.optBoolean("ok")
+            HomeTvView.note(context, "hide", row.title + " | " + c.title + (if (kept) "" else " | not kept " + (a?.optString("error") ?: "no answer")), kept)
+            again++
+        }
+    }
+    fun putBack(x: DHidden) {
+        hiddenList = hiddenList?.filter { !(it.row == x.row && it.title == x.title) }
+        scope.launch {
+            val a = homePost(graph, "$base/api/discover/hide", "play", JSONObject().put("row", x.row).put("t", x.title).put("hide", false).toString())
+            val done = a != null && a.optBoolean("ok")
+            HomeTvView.note(context, "hide", x.name + " | " + x.title + " | put back" + (if (done) "" else ", not kept " + (a?.optString("error") ?: "no answer")), done)
+            again++
+        }
+    }
 
     // Back opens the side menu, as Left does at the start of a row; Back again there asks before leaving the app.
     BackHandler(enabled = LocalScreenActive.current && !menu) { openMenu() }
@@ -240,20 +306,47 @@ fun DiscoverHomeScreen() {
                 )
             }
         } else {
-            DiscoverRows(list, shown, rowsFocus, startFocus, Modifier.fillMaxSize().padding(horizontal = Tokens.SafeMargin).padding(top = Tokens.SafeMargin), onFocus = { shown = it }, onOpen = { open(it) }, onLeft = { openMenu() })
+            DiscoverRows(
+                list, shown, rowsFocus, startFocus, epoch, Modifier.fillMaxSize().padding(horizontal = Tokens.SafeMargin).padding(top = Tokens.SafeMargin),
+                onFocus = { shown = it }, onOpen = { open(it) }, onHold = { r, c -> hiddenOpen = false; held = Pair(r, c) }, onLeft = { openMenu() },
+            )
         }
         if (menu) DiscoverMenu(onClose = { menu = false })
+        // A card's own menu (OK held on it). Back closes the list of hidden titles first, then the menu.
+        val h = held
+        if (h != null) {
+            BackHandler { if (hiddenOpen) hiddenOpen = false else held = null }
+            if (!hiddenOpen) {
+                ChoiceDialog(
+                    h.second.title,
+                    listOf(
+                        Choice(if (h.second.goType == "channel") "Watch now" else "Open", false, null) { held = null; open(h.second) },
+                        Choice("Hide from " + h.first.title, false, "It will not be shown in this row again") { hide(h.first, h.second) },
+                        Choice("Hidden titles", false, "See what is hidden, and put one back") { hiddenList = null; hiddenOpen = true },
+                    ),
+                    onDismiss = { held = null },
+                )
+            } else {
+                LaunchedEffect(Unit) { hiddenList = readHidden(graph, base) }
+                val hl = hiddenList
+                val lines = if (hl == null) listOf(Choice("Reading the list", false, null) { hiddenOpen = false })
+                else if (hl.isEmpty()) listOf(Choice("Nothing is hidden", false, "OK closes this") { hiddenOpen = false })
+                else hl.map { x -> Choice(x.title, false, "Hidden from " + x.name + ". OK puts it back") { putBack(x) } }
+                ChoiceDialog("Hidden titles", lines, onDismiss = { hiddenOpen = false })
+            }
+        }
     }
 }
 
 /** The hero and, under it, the rows: one row and the start of the next show at a time, as in the app's Movies & Series. */
 @Composable
 private fun DiscoverRows(
-    rows: List<DRow>, shown: DCard?, rowsFocus: FocusRequester, startFocus: FocusRequester, modifier: Modifier,
-    onFocus: (DCard) -> Unit, onOpen: (DCard) -> Unit, onLeft: () -> Unit,
+    rows: List<DRow>, shown: DCard?, rowsFocus: FocusRequester, startFocus: FocusRequester, epoch: Int, modifier: Modifier,
+    onFocus: (DCard) -> Unit, onOpen: (DCard) -> Unit, onHold: (DRow, DCard) -> Unit, onLeft: () -> Unit,
 ) {
     // Where to start: the row and card the focus was last on, if they are still here; else the first card of all.
-    val start = remember {
+    // Worked out again when a card has been hidden ([epoch]): the card next to it is then the one to start on.
+    val start = remember(epoch) {
         val row = rows.firstOrNull { r -> r.id == HomeTv.lastRow && r.items.any { it.key == HomeTv.lastCard } }
         if (row != null) row.id to HomeTv.lastCard else rows.first().id to rows.first().items.first().key
     }
@@ -317,7 +410,7 @@ private fun DiscoverRows(
                         items(rows, key = { it.id }) { row ->
                             Box(Modifier.homeRow(row.id)) {
                                 UsualScroll {
-                                    DiscoverRow(row, wide, poster, if (row.id == start.first) start.second else null, startFocus, onOpen) { c ->
+                                    DiscoverRow(row, wide, poster, if (row.id == start.first) start.second else null, startFocus, onOpen, { c -> onHold(row, c) }) { c ->
                                         HomeTv.lastRow = row.id
                                         HomeTv.lastCard = c.key
                                         onFocus(c)
@@ -353,7 +446,7 @@ private fun DiscoverHero(c: DCard, modifier: Modifier, full: Boolean) {
 
 /** A row of cards with its name. */
 @Composable
-private fun DiscoverRow(row: DRow, wide: Dp, poster: Dp, startKey: String?, startFocus: FocusRequester, onOpen: (DCard) -> Unit, onFocus: (DCard) -> Unit) {
+private fun DiscoverRow(row: DRow, wide: Dp, poster: Dp, startKey: String?, startFocus: FocusRequester, onOpen: (DCard) -> Unit, onHold: (DCard) -> Unit, onFocus: (DCard) -> Unit) {
     // A row with chips (New on your services): "All" shows the mixed cards, a service's chip shows its own. The choice is kept.
     var picked by remember(row.id) { mutableStateOf(HomeTv.chips[row.id] ?: "all") }
     val sel = if (row.chips.any { it.first == picked }) picked else "all"
@@ -388,9 +481,9 @@ private fun DiscoverRow(row: DRow, wide: Dp, poster: Dp, startKey: String?, star
                     // The card the screen opens on carries the requester that gives it the focus.
                     val start = if (c.key == startOn) Modifier.focusRequester(startFocus) else Modifier
                     if (row.poster) {
-                        Box(start) { PosterCard(c.title, c.poster.ifEmpty { null }, "discover_" + row.id, { if (it) onFocus(c) }, width = poster) { onOpen(c) } }
+                        PosterTile(c, poster, start, { onFocus(c) }, { onHold(c) }) { onOpen(c) }
                     } else {
-                        WideCard(c, wide, start, { onFocus(c) }) { onOpen(c) }
+                        WideCard(c, wide, start, { onFocus(c) }, { onHold(c) }) { onOpen(c) }
                     }
                 }
             }
@@ -400,9 +493,9 @@ private fun DiscoverRow(row: DRow, wide: Dp, poster: Dp, startKey: String?, star
 
 /** A 16:9 card: the picture (or the channel's logo), a tag, how far through it is, and two lines of words. */
 @Composable
-private fun WideCard(c: DCard, width: Dp, modifier: Modifier, onFocus: () -> Unit, onClick: () -> Unit) {
+private fun WideCard(c: DCard, width: Dp, modifier: Modifier, onFocus: () -> Unit, onHold: () -> Unit, onClick: () -> Unit) {
     FocusSurface(
-        onClick = onClick,
+        onClick = onClick, onLongClick = onHold,
         modifier = modifier.width(width).onFocusChanged { if (it.hasFocus) onFocus() },
         shape = RoundedCornerShape(14.dp),
     ) {
@@ -426,6 +519,27 @@ private fun WideCard(c: DCard, width: Dp, modifier: Modifier, onFocus: () -> Uni
                 Text(c.title, maxLines = 1, overflow = TextOverflow.Ellipsis, style = TextStyle(color = Tokens.Text, fontSize = Tokens.CaptionSize, fontWeight = FontWeight.Medium))
                 Text(c.sub.ifEmpty { c.ch }, maxLines = 1, overflow = TextOverflow.Ellipsis, style = TextStyle(color = Tokens.TextSecondary, fontSize = Tokens.CaptionSize))
             }
+        }
+    }
+}
+
+/** A poster with its title under it, as the app's own poster card, with OK held as well (that card has no hold). */
+@Composable
+private fun PosterTile(c: DCard, width: Dp, modifier: Modifier, onFocus: () -> Unit, onHold: () -> Unit, onClick: () -> Unit) {
+    FocusSurface(
+        onClick = onClick, onLongClick = onHold,
+        modifier = modifier.width(width).onFocusChanged { if (it.hasFocus) onFocus() },
+        shape = RoundedCornerShape(14.dp), scale = 1.05f,
+    ) {
+        Column {
+            Box(Modifier.fillMaxWidth().aspectRatio(2f / 3f).background(Tokens.Raised), contentAlignment = Alignment.Center) {
+                Text(c.title.take(1), style = TextStyle(color = Tokens.TextSecondary, fontSize = Tokens.TitleSize))
+                if (c.poster.isNotEmpty()) RemoteImage(c.poster, Modifier.fillMaxSize())
+            }
+            Text(
+                c.title, maxLines = 1, minLines = 1, overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.padding(horizontal = 9.dp, vertical = 8.dp), style = TextStyle(color = Tokens.Text, fontSize = 13.sp, fontWeight = FontWeight.Medium),
+            )
         }
     }
 }

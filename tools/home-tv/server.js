@@ -44,6 +44,8 @@
      MDBLIST_READONLY  optional. 1: never change anything on the MDBList account (the buttons are not shown)
      ME_FILE           where that is kept, default /data/me.json
      POS_FILE          where part-watched positions from the app's player are kept, default /data/positions.json
+     HIDE_FILE         where titles hidden from a row of Discover are kept, default /data/hidden.json
+     FY_LEAD           0 puts Picks back to score order alone (default: what is on now and is his leads)
      TMDB_KEY          optional. A TMDB API key (v3) or read access token (v4).
      STREAM_KEY        optional. A key for the Streaming Availability API (Movie of the Night).
                        Gives each service's own page for a title and for an episode. Empty: off.
@@ -82,7 +84,7 @@ const os = require('os');
 const crypto = require('crypto');
 const { spawn, spawnSync } = require('child_process');
 
-const VERSION = '0.50.1';
+const VERSION = '0.51.0';
 const DISPATCHARR = (process.env.DISPATCHARR_URL || 'http://192.168.1.29:9191').replace(/\/$/, '');
 const PORT = parseInt(process.env.PORT || '8412', 10);
 const REFRESH_MS = parseInt(process.env.REFRESH_MINUTES || '30', 10) * 60000;
@@ -2309,6 +2311,7 @@ const FY_SEEDS = (() => {
   for (const seg of src.split(';')) { const i = seg.indexOf(':'); if (i > 0) out[seg.slice(0, i).trim()] = seg.slice(i + 1).split('|').map((t) => norm(t)).filter(Boolean); }
   return out;
 })();
+const FY_LEAD = !/^(0|false|no)$/i.test(process.env.FY_LEAD || '');   // what is on now and is his leads Picks; FY_LEAD=0 puts it back to score order alone
 const FY_ORDER = process.env.FY_ORDER === 'fixed' ? 'fixed' : 'slots';   // 'fixed' puts the hero back to its set order
 const VIEW_MIN_MS = +process.env.VIEW_MIN_MS || 5 * 60000;   // a play shorter than this is not logged
 const view = { plays: [], taps: [], dirty: false };
@@ -2727,7 +2730,7 @@ async function liveCands(now, slot, card, seenShow) {
       const seed = seeds.some((s) => k === s || k.startsWith(s)), aT = affinity('t|' + k, slot), aC = affinity('c|' + c.id, slot), known = seenShow.has(k);
       if (isFilm(p, c)) { if (p.s > now || (now - p.s) / (p.e - p.s) <= 0.35) raw.push({ why: 'filmtv', c, p, t, k, base: timing(p) }); continue; }
       if (seed || aT.strong || (aT.n >= 1.5 && aT.f > 1.2) || (aC.strong && aC.f > 1.2)) {
-        raw.push({ why: 'live', c, p, t, k, base: timing(p) * (seed ? 1.5 : 1) * Math.max(aT.f, aC.strong ? aC.f : 0, 1), seed, strong: aT.strong || aC.strong });
+        raw.push({ why: 'live', c, p, t, k, base: timing(p) * (seed ? 1.5 : 1) * Math.max(aT.f, aC.strong ? aC.f : 0, 1), seed, strong: aT.strong || aC.strong, his: seed || aT.strong || (aT.n >= 1.5 && aT.f > 1.2) });
       } else if (mainNum(c) && mins >= 25) raw.push({ why: 'poplive', c, p, t, k, base: timing(p) * (known ? 1.3 : 1), known });
     }
   }
@@ -2752,10 +2755,10 @@ async function liveCands(now, slot, card, seenShow) {
   for (const x of pops) {
     const r = x.tm && x.tm.kind === 'tv' ? x.tm.rating || 0 : 0;
     if (!x.known && r < 7) continue;                                  // something he follows, or well rated
-    out.push({ why: 'poplive', score: x.base * (r >= 8 ? 1.2 : r >= 7 ? 1 : 0.8), x: asCard(x, 'tv'), reason: x.p.s <= now ? 'On now' : 'On at ' + hhmm(x.p.s) });
+    out.push({ why: 'poplive', score: x.base * (r >= 8 ? 1.2 : r >= 7 ? 1 : 0.8), x: asCard(x, 'tv'), reason: x.p.s <= now ? 'On now' : 'On at ' + hhmm(x.p.s), lead: !!x.known && x.p.s <= now && (now - x.p.s) / (x.p.e - x.p.s) <= 0.5 });
   }
   for (const x of lives) {
-    out.push({ why: 'live', score: x.base, x: asCard(x, x.tm && x.tm.kind === 'movie' ? 'movie' : 'tv'),
+    out.push({ why: 'live', score: x.base, lead: !!x.his && x.p.s <= now && (now - x.p.s) / (x.p.e - x.p.s) <= 0.5, x: asCard(x, x.tm && x.tm.kind === 'movie' ? 'movie' : 'tv'),
       reason: x.strong ? ((w) => (/^[aeiou]/.test(w) ? 'An ' : 'A ') + w)((slot.day === 'weekday' ? 'weekday ' : slot.day === 'weekend' ? 'weekend ' : '') + partWord[slot.part] + ' regular') : x.seed ? 'Your ' + partWord[slot.part] + ' pick' : (x.p.s <= now ? 'On now' : 'On at ' + hhmm(x.p.s)) });
   }
   // Live sport: one pick per event. "Big" is the same event on two or more channels, on Sky Sports Main Event, or on a main channel.
@@ -2765,7 +2768,7 @@ async function liveCands(now, slot, card, seenShow) {
     if (first.t) o.t = first.t;                                   // the wording of the channel that is kept (the lowest number)
     const pref = FY_SPORT.some((s) => o.k.includes(s)) || affinity('t|' + o.k, slot).n >= 1.5 || o.list.some((y) => affinity('c|' + y.c.id, slot).n >= 1.5);
     out.push({ why: 'sport', score: timing(first.p) * (big ? 1.25 : 0.8) * (pref ? 1.6 : 1), x: { chan: chan({ c: first.c, p: first.p, t: o.t }), title: o.t, kind: 'ch' },
-      reason: 'Live sport ' + when(first), big, pref, also: o.list.slice(1).map((y) => y.c.num) });
+      reason: 'Live sport ' + when(first), big, pref, lead: big && pref && first.p.s <= now, also: o.list.slice(1).map((y) => y.c.num) });
   }
   return out;
 }
@@ -2888,6 +2891,23 @@ async function aioSources(kind, imdb, s, e) {
 // MDBList account as a paused playback, so Nuvio's Continue watching has it too (Mark, 1 Jan 2027: "it should appear in
 // the continue. Are we not writing to mdb?", then "Yep"). Nothing is sent for live TV. MDBList's part-watched list stays
 // the one list everything reads (me.playback); positions kept here are folded into it.
+// Titles the household has taken out of a row on Discover (0.51.0; Mark, 2 Jan 2027: "an option to mark a card 'Ignore
+// from row', which you log somewhere, meaning that show/film no longer appears in that particular row", e.g. Coronation
+// Street in Catch up). Kept per row, by the title's plain form, in HIDE_FILE; a title hidden in one row still shows in
+// the others. Set from the TV app (hold OK on a card); the same rows are left out on the phone and PC pages.
+const HIDE_FILE = process.env.HIDE_FILE || '/data/hidden.json';
+const HIDE_ROWS = { picks: 'Picks for now', live: 'Live now', continue: 'Continue watching', upnext: 'Up next', new: 'New on your services',
+  films: 'Films on TV', catch: 'Catch up', soon: 'New episodes coming', recent: 'Watched lately', watchlist: 'Watchlist' };
+const hidden = new Map();       // row id -> Map(plain title -> { t, at })
+try { const j = JSON.parse(fs.readFileSync(HIDE_FILE, 'utf8'));
+  for (const x of (j && j.list) || []) if (x && HIDE_ROWS[x.row] && norm(x.t)) { if (!hidden.has(x.row)) hidden.set(x.row, new Map()); hidden.get(x.row).set(norm(x.t), { t: String(x.t).slice(0, 200), at: +x.at || 0 }); }
+} catch (e) { /* none yet */ }
+const hiddenList = () => [...hidden.entries()].flatMap(([row, m]) => [...m.values()].map((x) => ({ row, name: HIDE_ROWS[row], t: x.t, at: x.at }))).sort((a, b) => b.at - a.at);
+function saveHidden() {
+  try { fs.writeFileSync(HIDE_FILE + '.tmp', JSON.stringify({ v: 1, list: hiddenList().map((x) => ({ row: x.row, t: x.t, at: x.at })) })); fs.renameSync(HIDE_FILE + '.tmp', HIDE_FILE); return true; }
+  catch (e) { log('hidden titles could not be kept:', e.message); return false; }
+}
+const isHidden = (row, t) => { const m = hidden.get(row); return !!(m && m.size && m.has(norm(t || ''))); };
 const POS_FILE = process.env.POS_FILE || '/data/positions.json';
 const positions = new Map();    // 'movie:<tmdb>' or 'tv:<tmdb>:<s>:<e>' -> { kind, tmdb, imdb, title, year, poster, backdrop, s, e, epTitle, pos, dur, at, sent, listed }
 const posKey = (kind, tmdb, sn, en) => (kind === 'tv' ? 'tv:' + tmdb + ':' + sn + ':' + en : 'movie:' + tmdb);
@@ -3327,7 +3347,7 @@ function discoverRows(j, now, origin) {
     row('recent', 'Watched lately', 'wide', (j.recent || []).map((x) => tItem('recent', x, 'Watched ' + ago(x.at).toLowerCase(), { tag: x.tv ? 'On TV' : '', sub: ago(x.at) })));
     row('watchlist', 'Watchlist', 'poster', (j.watchlist || []).map((x) => tItem('wl', x, 'On your watchlist', { tag: x.seen ? 'Seen' : '', sub: kindYear(x) })));
   }
-  return { now, connected: on, status: (j.me && j.me.status) || '', rows };
+  return { now, connected: on, status: (j.me && j.me.status) || '', hidden: j.hidden || 0, rows };
 }
 
 async function forYou(now, hol) {
@@ -3397,7 +3417,7 @@ async function forYou(now, hol) {
       const items = (await fyService(svc, now)) || [];
       const cards = items.map((m) => {
         const seen = seenTmdb[m.kind].has(m.tmdb) || seenTitle[m.kind].has(m.kind === 'tv' ? norm(m.title) : norm(m.title) + '|' + m.year);
-        return (m.kind === 'movie' && seen) || hid(m) ? null : card(m.kind, m, { desc: m.desc, rating: m.rating, svc: svc.name, seen });
+        return (m.kind === 'movie' && seen) || hid(m) || isHidden('new', m.title) ? null : card(m.kind, m, { desc: m.desc, rating: m.rating, svc: svc.name, seen });
       }).filter(Boolean).slice(0, 14);
       if (cards.length) services[i] = { id: svc.id, name: svc.name, items: cards };
     }).then(() => { svcDone = true; }), new Promise((r) => setTimeout(r, 7000))]);
@@ -3417,7 +3437,9 @@ async function forYou(now, hol) {
   const pr = Object.assign({}, PRIOR[slot.part]), od = odBoost(slot), lv = liveBoost(slot), cands = [];
   const tvPart = livePart(now).filter((x) => !hid(x));
   for (const x of tvPart) { const p = progsFor(state.byId.get(x.chan.id)).find((q) => q.s === x.chan.s); x.chan.img = p ? artFor(p) : ''; }
-  tvPart.slice(0, 2).forEach((x, i) => cands.push({ why: 'tvpart', score: pr.resume * (x.chan.on ? 1.1 : 0.85) * Math.pow(0.9, i), x, reason: x.chan.on ? 'Still on, ' + x.left + ' min left' : 'Part-watched on TV' }));
+  // A programme left part-way on a TV is a pick while it is still on and for two hours after it ends; after that it is in
+  // Continue watching only (0.51.0: Mark, 2 Jan 2027, "why is a 11am show on picks for you in the evening?").
+  tvPart.filter((x) => x.chan.on || now - x.chan.e < 2 * 3600000).slice(0, 2).forEach((x, i) => cands.push({ why: 'tvpart', lead: x.chan.on, score: pr.resume * (x.chan.on ? 1.1 : 0.85) * Math.pow(0.9, i), x, reason: x.chan.on ? 'Still on, ' + x.left + ' min left' : 'Part-watched on TV' }));
   if (slot.day !== 'weekday') { pr.filmtv *= 1.15; pr.sport *= 1.15; if (slot.part === 'morning') pr.live *= 0.9; }
   const keyOf = (x) => (x.chan ? 'ch|' + x.chan.id : x.kind + '|' + meKey(x));
   const regular = (x, base) => { const a = affinity('t|' + norm(x.title), slot); return { f: a.f, reason: a.strong ? base + ', ' + (/^[aeiou]/.test(partWord[slot.part]) ? 'an ' : 'a ') + partWord[slot.part] + ' regular' : base }; };
@@ -3426,7 +3448,7 @@ async function forYou(now, hol) {
     cands.push({ why: 'next', score: pr.next * od * a.f * (age <= 14 ? 1.2 : age > 60 ? 0.7 : 1) * Math.pow(0.95, i), x, reason: a.reason }); });
   nextFilm.slice(0, 3).forEach((x, i) => cands.push({ why: 'nextfilm', score: pr.nextfilm * od * Math.pow(0.9, i), x, reason: reason.nextfilm(x) }));
   tonight.slice(0, 6).forEach((x) => { const soon = x.tv.on || x.tv.s - now < 2 * 3600000;
-    cands.push({ why: 'tonight', score: pr.tonight * (x.tv.on ? 1.2 : soon ? 1 : 0.45), x: soon ? Object.assign({}, x, { live: true }) : x, reason: reason.tonight(x) }); });
+    cands.push({ why: 'tonight', lead: !!x.tv.on && (now - x.tv.s) / Math.max(1, x.tv.e - x.tv.s) <= 0.5, score: pr.tonight * (x.tv.on ? 1.2 : soon ? 1 : 0.45), x: soon ? Object.assign({}, x, { live: true }) : x, reason: reason.tonight(x) }); });
   fresh.slice(0, 6).forEach((x, i) => cands.push({ why: 'fresh', score: pr.fresh * od * Math.pow(0.93, i), x, reason: reason.fresh(x) }));
   let liveDone = false, liveAll = [];
   await Promise.race([liveCands(now, slot, card, seenTitle.tv).then((l0) => { const l = l0.filter((c) => !hid(c.x)); liveAll = l; for (const c of l) { c.score *= pr[c.why] * lv; cands.push(c); } liveDone = true; }, (e) => { liveDone = true; log('live picks failed:', e && e.message); }), new Promise((r) => setTimeout(r, 7000))]);
@@ -3439,15 +3461,30 @@ async function forYou(now, hol) {
     for (let i = 0; i < 2; i++) { take('resume', resume[i]); take('next', nextReady[i]); if (i === 0) take('nextfilm', nextFilm[0]); take('tonight', tonight[i]); take('fresh', fresh[i]); }
   }
   const tookTitle = new Set();      // a programme once, whether it came as a title or as a channel
-  for (const c of FY_ORDER === 'fixed' ? [] : cands) {
+  // What is on now and is his leads, up to two: it will not wait, and a box set will (0.51.0: Mark, 2 Jan 2027, "It also led
+  // with Not Going Out, a catchup show, when the live darts was near the end of the list"). "His": on his watchlist, a live
+  // regular or a morning seed, a series he follows, a programme he left part-way that is still on, or live sport that is
+  // both big and on a channel or of a kind he watches. A programme leads only in its first half; sport and one he left, while
+  // they are on. Then the rest by score, as before. A title hidden from this row is left out.
+  const take = (c, asLead) => {
     const k = keyOf(c.x), tk = norm(c.x.title || '');
-    if (picks.length >= 6 || took.has(k) || (tk && tookTitle.has(tk)) || (per[c.why] || 0) >= FY_CAP[c.why] || (c.x.chan && picks.some((y) => y.chan && sameEvent(y.title || '', c.x.title || '') && overlaps(y.chan, c.x.chan)))) continue;
+    if (isHidden('picks', c.x.title)) return false;
+    if (picks.length >= 6 || took.has(k) || (tk && tookTitle.has(tk)) || (per[c.why] || 0) >= FY_CAP[c.why] || (c.x.chan && picks.some((y) => y.chan && sameEvent(y.title || '', c.x.title || '') && overlaps(y.chan, c.x.chan)))) return false;
     took.add(k); tookTitle.add(tk); per[c.why] = (per[c.why] || 0) + 1;
-    picks.push(Object.assign({}, c.x, { reason: c.reason, why: c.why, score: Math.round(c.score * 100) / 100 }));
+    picks.push(Object.assign({}, c.x, { reason: c.reason, why: c.why, lead: asLead || undefined, score: Math.round(c.score * 100) / 100 }));
+    return true;
+  };
+  if (FY_ORDER !== 'fixed') {
+    let leads = 0;
+    // (not when the same title scores higher as something to watch on demand: his next episode beats a repeat that happens to be on)
+    const topOf = new Map();
+    for (const c of cands) { const tk = norm(c.x.title || ''); if (tk && !topOf.has(tk)) topOf.set(tk, c); }
+    if (FY_LEAD) for (const c of cands) { if (leads >= 2) break; const top = topOf.get(norm(c.x.title || '')); if (c.lead && (!top || top.lead) && take(c, true)) leads++; }
+    for (const c of cands) take(c, false);
   }
   // Something different: not what the pattern would offer. Unseen titles further down the service rows and the watchlist,
   // one chosen per slot (the same one all morning, another in the afternoon).
-  const diffPool = svcRows.flatMap((r) => r.items.slice(1, 8).filter((x) => !x.seen && x.backdrop)).concat(wlRest.filter((x) => !x.seen && x.backdrop).slice(0, 30)).filter((x) => !took.has(keyOf(x)) && !tookTitle.has(norm(x.title || '')));
+  const diffPool = svcRows.flatMap((r) => r.items.slice(1, 8).filter((x) => !x.seen && x.backdrop)).concat(wlRest.filter((x) => !x.seen && x.backdrop).slice(0, 30)).filter((x) => !took.has(keyOf(x)) && !tookTitle.has(norm(x.title || '')) && !isHidden('picks', x.title));
   // A recent film on the watchlist may still be in cinemas only: those are not offered here.
   const thisYear = new Date(now).getFullYear();
   let relDone = !TMDB_KEY;
@@ -3462,7 +3499,7 @@ async function forYou(now, hol) {
   }
   // Live now: what is on at this moment that is his (watchlist, series he watches) or worth a look (the live picks). Films have their own row.
   const liveNow = [], lnSeen = new Set();
-  const addLive = (x, why, why2) => { const k = norm(x.title || ''); if (!k || lnSeen.has(k) || liveNow.length >= 14 || liveNow.some((y) => sameEvent(y.title || '', x.title || ''))) return; lnSeen.add(k); liveNow.push(Object.assign({}, x, { reason: why, why: why2, live: true })); };
+  const addLive = (x, why, why2) => { const k = norm(x.title || ''); if (!k || lnSeen.has(k) || isHidden('live', x.title) || liveNow.length >= 14 || liveNow.some((y) => sameEvent(y.title || '', x.title || ''))) return; lnSeen.add(k); liveNow.push(Object.assign({}, x, { reason: why, why: why2, live: true })); };
   wlTv.filter((x) => x.tv.on && !x.tv.loop).forEach((x) => addLive(x, 'On your watchlist, on now', 'tonight'));
   liveAll.filter((c) => c.why !== 'filmtv' && (c.x.chan ? c.x.chan.on : c.x.tv && c.x.tv.on)).sort((a, b) => b.score - a.score).slice(0, 10).forEach((c) => addLive(c.x, c.reason, c.why));
   yoursOnTv.filter((x) => x.tv.on).forEach((x) => addLive(x, 'You watch this series, on now', 'live'));
@@ -3478,9 +3515,10 @@ async function forYou(now, hol) {
       const q = f.rating >= 7.5 ? 1.3 : f.rating >= 6.5 ? 1 : f.rating ? 0.7 : 0.6, v = f.tmdb ? stand.get('movie|' + f.tmdb) || 0 : 0, seen = !!f.tmdb && seenTmdb.movie.has(f.tmdb);
       return Object.assign({}, f, { seen, listed: v > 0, score: Math.round(100 * time * q * (1 + Math.min(1, v) * 0.5) * (seen ? 0.7 : 1)) / 100 });
     }).sort((a, b) => b.score - a.score || a.s - b.s);
-    catchUp = await Promise.race([catchUps(now, seenTitle.tv, tvPart, hideT), new Promise((r) => setTimeout(() => r(catchKept.list), 9000))]);
+    catchUp = await Promise.race([catchUps(now, seenTitle.tv, tvPart, hidden.get('catch') && hidden.get('catch').size ? new Set([...hideT, ...hidden.get('catch').keys()]) : hideT), new Promise((r) => setTimeout(() => r(catchKept.list), 9000))]);
+    catchUp = (catchUp || []).filter((m) => !isHidden('catch', m.t));
   } catch (e) { log('films and catch-up rows failed:', e && e.message); }
-  fy.debug = { slot, od: Math.round(od * 100) / 100, live: Math.round(lv * 100) / 100, different_pool: diffPool.length, cands: cands.slice(0, 30).map((c) => ({ why: c.why, title: c.x.title, score: Math.round(c.score * 100) / 100, reason: c.reason })) };
+  fy.debug = { slot, od: Math.round(od * 100) / 100, live: Math.round(lv * 100) / 100, different_pool: diffPool.length, cands: cands.slice(0, 30).map((c) => ({ why: c.why, title: c.x.title, score: Math.round(c.score * 100) / 100, reason: c.reason, lead: c.lead || undefined })) };
   // New episodes coming: the next episode of any series followed to its latest or previous run, due within 45 days.
   const soonKeys = new Set(), soonAll = [];
   const addSoon = (x) => { const k = meKey(x); if (!hid(x) && !soonKeys.has(k)) { soonKeys.add(k); soonAll.push(x); } };
@@ -3508,8 +3546,11 @@ async function forYou(now, hol) {
   }
   soonAll.sort((x, y) => (x.soon < y.soon ? -1 : x.soon > y.soon ? 1 : 0));
   const body = { now, slot: { part: slot.part, day: slot.day }, img: TMDB_IMG, me: { status: meStatus(), connected: !!me.at, user: me.user, read_at: me.at || null, counts: meCounts() },
-    picks, liveNow, resume, tvPart, next: nextReady, nextFilm, filmsTv, catchUp, soon: soonAll.slice(0, 30), watchlistOnTv: wlTv, yoursOnTv, services: svcRows,
-    watchlist: wlRest, watchlistMore: Math.max(0, wl.filter((x) => !x.tv).length - wlRest.length), recent };
+    picks, liveNow, resume: resume.filter((x) => !isHidden('continue', x.title)), tvPart: tvPart.filter((x) => !isHidden('continue', x.title)),
+    next: nextReady.filter((x) => !isHidden('upnext', x.title)), nextFilm: nextFilm.filter((x) => !isHidden('upnext', x.title)),
+    filmsTv: filmsTv.filter((f) => !isHidden('films', f.t)), catchUp, soon: soonAll.filter((x) => !isHidden('soon', x.title)).slice(0, 30), watchlistOnTv: wlTv, yoursOnTv, services: svcRows,
+    watchlist: wlRest.filter((x) => !isHidden('watchlist', x.title)), watchlistMore: Math.max(0, wl.filter((x) => !x.tv).length - wlRest.length), recent: recent.filter((x) => !isHidden('recent', x.title)),
+    hidden: hiddenList().length };
   if (done && arted && tvDone && svcDone && airDone && filmsDone && liveDone && relDone) { fy.at = now; fy.body = body; fy.key = fyKey; }
   return body;
 }
@@ -3784,7 +3825,7 @@ async function handle(req, res) {
       service_links: !STREAM_KEY ? 'key not set' : saState.error || (saState.ok ? 'connected' : 'not used yet'), service_links_today: saState.used,
       tv_priority: !tv.on ? 'off: ' + tv.error : tv.error ? 'error: ' + tv.error : tv.cursor ? 'on' : 'starting',
       tv_given: tv.yields, tv_last: tv.last,
-      mdblist: meStatus(), mdblist_counts: MDB_KEY ? meCounts() : undefined, aiostreams: aio.state, series_fix: aio.fix, xperience: browse.state, listings: LISTINGS ? { asked: listState.asked, failed: listState.failed, last: listState.last || undefined } : 'off', positions: positions.size, position_report: posReport || undefined, browse_layout: browse.layout ? { collections: browse.layout.length, folders: browse.layout.reduce((n, c) => n + c.folders.length, 0), at: browse.at } : 'none', played_report: aio.report || undefined,
+      mdblist: meStatus(), mdblist_counts: MDB_KEY ? meCounts() : undefined, aiostreams: aio.state, series_fix: aio.fix, xperience: browse.state, hidden_titles: hiddenList().length, listings: LISTINGS ? { asked: listState.asked, failed: listState.failed, last: listState.last || undefined } : 'off', positions: positions.size, position_report: posReport || undefined, browse_layout: browse.layout ? { collections: browse.layout.length, folders: browse.layout.reduce((n, c) => n + c.folders.length, 0), at: browse.at } : 'none', played_report: aio.report || undefined,
       viewing_log: { plays: view.plays.length, taps: view.taps.length, from_tvs: view.plays.filter((p) => p.src === 'tv').length },
       tv_watch: !tv.on ? 'off: sign-in details not set' : tvw.error ? 'error: ' + tvw.error : tvw.at ? { watching_now: tvw.views.size, read_at: tvw.at } : 'starting',
       addon: { requests: ad.hits, streams_asked: ad.streams, last_request: ad.last || null, last_stream: ad.lastStream || null },
@@ -3850,6 +3891,25 @@ async function handle(req, res) {
   }
   // The app stopped a film or an episode part-way: where it stopped is kept here and saved on MDBList (agreed 1 Jan 2027).
   // Only the app says so (the header). Under a minute in, or all but finished, is not a place worth keeping.
+  // A title taken out of one row of Discover, or put back (0.51.0). Only the app says so (the header). Kept on the NAS.
+  if (p === '/api/discover/hidden') return json(res, 200, { rows: HIDE_ROWS, list: hiddenList() });
+  if (p === '/api/discover/hide' && req.method === 'POST') {
+    if (req.headers['x-home-tv'] !== 'play') return json(res, 403, { error: 'not from Home TV' });
+    let raw = '';
+    for await (const chunk of req) { raw += chunk; if (raw.length > 2000) return json(res, 413, { error: 'too long' }); }
+    let b = {};
+    try { b = JSON.parse(raw); } catch (e) { return json(res, 400, { error: 'bad request' }); }
+    const row = String(b.row || ''), t = String(b.t || '').replace(/\s+/g, ' ').trim().slice(0, 200), k = norm(t);
+    if (!HIDE_ROWS[row] || k.length < 2) return json(res, 400, { error: 'bad request' });
+    if (!hidden.has(row)) hidden.set(row, new Map());
+    const m = hidden.get(row), was = m.has(k);
+    if (b.hide === false) m.delete(k);
+    else { if (!was && m.size >= 300) return json(res, 400, { error: 'too many hidden in this row' }); if (!was) m.set(k, { t, at: now }); }
+    const kept = saveHidden();
+    fy.at = 0;                                  // the rows are worked out again on the next ask
+    log((b.hide === false ? 'put back in ' : 'hidden from ') + HIDE_ROWS[row] + ': ' + t);
+    return json(res, 200, { ok: true, kept, row, name: HIDE_ROWS[row], t, hidden: m.has(k), count: hiddenList().length });
+  }
   if (p === '/api/discover/progress' && req.method === 'POST') {
     if (req.headers['x-home-tv'] !== 'play') return json(res, 403, { error: 'not from Home TV' });
     let raw = '';
