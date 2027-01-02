@@ -98,6 +98,11 @@ label and signing key. It is the first step of the plan to put Home TV's discove
   is hidden and from which row; OK on one puts it back. Posters in the rows are now our own tile (`PosterTile`),
   because the app's poster card has no hold. Needs Home TV 0.51.0. Also: an episode with no name of its own is not
   listed as "Episode 1" twice on a series' page.
+  Also in build 13: **a "Now watching" card** (Discover names the channel the app stopped when it opened, through a new
+  `stoppedChannel()` on the player, and Home TV puts its card first in Picks; it has no Hide in its menu and is not
+  remembered between visits); and **a channel card is looked for in every playlist of the app**, the one in use first,
+  so a Live-profile channel plays once that login has been added as a second playlist (opening it makes that playlist
+  the one in use; the next Lounge channel switches back). Needs Home TV 0.54.0.
 
 Where it lives: `overlay/` holds our own files (`app/tiviate/hometv/`: `DiscoverHome.kt`, `DiscoverTitle.kt`, `DiscoverScreen.kt`, and
 `HomeTvView.java`, ported from the thin app), copied into their code. `edits/` holds the few changes to their files, each a find-and-replace

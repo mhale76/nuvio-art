@@ -108,6 +108,9 @@ val DEFAULT_MENU_ENTRIES = listOf("rail_discover", "rail_nuvio", "rail_search", 
     /** Home TV: a channel picked on Discover takes over, so the one stopped for that screen does not come back first. */
     fun forgetStopped() { stoppedForScreen = null }
 
+    /** Home TV: the channel that was stopped because a screen without the picture opened: Discover's "Now watching" card. */
+    fun stoppedChannel(): ChannelEntity? = stoppedForScreen?.first
+
     /** Back on a screen with the video: the channel [pauseForScreen] stopped plays again, live. */
     fun resumeAfterScreen() {
 @@ end

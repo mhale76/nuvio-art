@@ -200,18 +200,26 @@ fun DiscoverHomeScreen() {
     }
 
     // The rows, asked for again every two minutes while this screen is up (sooner after a failure).
+    // The channel that was on when this screen opened is named to Home TV, which answers with a "Now watching" card as
+    // the first of Picks (build 13; Mark, 2 Jan 2027: "When I go to discover, it stops the current feed, and I have to go
+    // back to Guide to find it"). The channel stays stopped while browsing; OK on the card goes back to it.
     LaunchedEffect(base, again) {
+        // The app stops the channel a moment after this screen opens: wait for that before the first ask.
+        if (HomeTv.rows != null) delay(350)
         while (true) {
+            val watching: String = graph.player.stoppedChannel()?.name ?: ""
             val got: List<DRow>? = withContext(Dispatchers.IO) {
                 runCatching {
-                    val request = okhttp3.Request.Builder().url("$base/api/discover").build()
+                    val address = if (watching.isEmpty()) "$base/api/discover" else "$base/api/discover?watching=" + java.net.URLEncoder.encode(watching, "UTF-8")
+                    val request = okhttp3.Request.Builder().url(address).build()
                     val text: String? = graph.http.newCall(request).execute().use { r -> if (r.isSuccessful) r.body?.string() else null }
                     if (text == null) null else parseDiscover(text)
                 }.getOrNull()
             }
             if (got != null && got.isNotEmpty()) {
                 rows = got
-                HomeTv.rows = got
+                // Remembered without the "Now watching" card: it is only true while that channel is the one stopped.
+                HomeTv.rows = got.mapNotNull { r -> val keep = r.items.filter { !it.key.startsWith("now:") }; if (keep.isEmpty()) null else if (keep.size == r.items.size) r else DRow(r.id, r.title, r.poster, keep, r.chips) }
                 failed = false
                 if (shown == null) shown = got.first().items.first()
             } else if (rows == null) failed = true
@@ -317,13 +325,13 @@ fun DiscoverHomeScreen() {
         if (h != null) {
             BackHandler { if (hiddenOpen) hiddenOpen = false else held = null }
             if (!hiddenOpen) {
+                // The "Now watching" card is not a title of the row: it cannot be hidden.
+                val first = Choice(if (h.second.goType == "channel") "Watch now" else "Open", false, null) { held = null; open(h.second) }
+                val last = Choice("Hidden titles", false, "See what is hidden, and put one back") { hiddenList = null; hiddenOpen = true }
                 ChoiceDialog(
                     h.second.title,
-                    listOf(
-                        Choice(if (h.second.goType == "channel") "Watch now" else "Open", false, null) { held = null; open(h.second) },
-                        Choice("Hide from " + h.first.title, false, "It will not be shown in this row again") { hide(h.first, h.second) },
-                        Choice("Hidden titles", false, "See what is hidden, and put one back") { hiddenList = null; hiddenOpen = true },
-                    ),
+                    if (h.second.key.startsWith("now:")) listOf(first, last)
+                    else listOf(first, Choice("Hide from " + h.first.title, false, "It will not be shown in this row again") { hide(h.first, h.second) }, last),
                     onDismiss = { held = null },
                 )
             } else {

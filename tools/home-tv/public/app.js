@@ -538,6 +538,7 @@ window.htvPic = function (u, logoId, esc) {
       rows += nrow('fylive', 'Live now', liveCards);
       // Your sport: live events of the favourites and chosen sports (Settings, Sports), on now and later today
       if (j && j.sport && j.sport.length) rows += nrow('fysport', 'Your sport', j.sport.map((x, i) => { const c = x.chan;
+        if (x.club) return card(reg('sport:club:' + c.id, { ch: c, reason: x.reason }), { href: '#/watch/' + c.id, img: '', logo: c.logo ? c.id : '', tag: 'Match channel', label: chLabel(c), bar: null, title: x.fav, sub: 'Match channel' }, i + 2);
         return card(reg('sport:ch:' + c.id + ':' + c.s, { ch: c, reason: x.reason }), { href: c.on ? '#/watch/' + c.id : '#/prog/' + c.id + '/' + c.s, img: c.img || '', logo: c.logo ? c.id : '', tag: c.on ? 'On now' : x.sport, label: chLabel(c),
           bar: c.on ? pct(c, now).toFixed(0) : null, title: c.t, sub: (c.on ? 'Until ' + hm(c.e) : dayLabel(c.s) + ', ' + hm(c.s)) + ' \u00b7 ' + (x.fav || x.sport) }, i + 2); }));
     }

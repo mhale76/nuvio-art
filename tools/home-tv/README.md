@@ -1060,6 +1060,18 @@ For build 11 of the app. Agreed by Mark on 1 Jan 2027 ("Yep") as a wider write t
   Kept answers are asked again (`find4`). A film found under another name keeps the guide's name on its page.
 
 
+### 0.54.0: a "Now watching" card, and a favourite's own match channel (2 Jan 2027)
+
+- **Now watching.** `/api/discover?watching=<channel name>`: the TV app names the channel it stopped when Discover
+  opened, and the answer has a card for it as the first of Picks (what is on it now; OK plays the channel). Any other
+  card in Picks for the same channel gives way. A name Home TV does not know still gets a card that plays it by name.
+  Mark: "When I go to discover, it stops the current feed, and I have to go back to Guide to find it"; he chose the
+  card alone, with the channel still stopped while browsing.
+- **A favourite's match channel.** An event channel of the Live profile named for a favourite ("UK: EPL LIVERPOOL" for
+  the favourite Liverpool) is a card in Your sport, marked "Match channel", after what is on now. The guide holds no
+  fixtures for these channels, so the card is always there. Named favourites only: a followed competition would bring
+  every club's channel. Test: t59.
+
 ### 0.53.0: competitions can be followed one by one, and "big" is a list of events (2 Jan 2027)
 
 Mark: "Big only should not mean BBC1 etc. They have very little sports coverage these days. You'll need to research

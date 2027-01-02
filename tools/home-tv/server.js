@@ -85,7 +85,7 @@ const os = require('os');
 const crypto = require('crypto');
 const { spawn, spawnSync } = require('child_process');
 
-const VERSION = '0.53.1';
+const VERSION = '0.54.0';
 const DISPATCHARR = (process.env.DISPATCHARR_URL || 'http://192.168.1.29:9191').replace(/\/$/, '');
 const PORT = parseInt(process.env.PORT || '8412', 10);
 const REFRESH_MS = parseInt(process.env.REFRESH_MINUTES || '30', 10) * 60000;
@@ -3077,7 +3077,20 @@ function sportsWanted(now) {
     out.push({ chan: { id: first.c.id, num: first.c.num, name: first.c.name, logo: !!first.c.logo, t: o.t, s: first.p.s, e: first.p.e, img: artFor(first.p), on, desc: first.p.d || '' }, title: o.t, kind: 'ch',
       sport: v.name, fav: v.by, comp: v.comp, big: v.major, reason: (v.by || v.comp || v.name) + (on ? ', live now' : ', live at ' + hhmm(first.p.s)), also: o.list.slice(1).map((y) => y.c.num) });
   }
-  return out.sort((a, b) => (b.chan.on - a.chan.on) || (a.chan.on ? (!!b.fav - !!a.fav) || a.chan.e - b.chan.e : a.chan.s - b.chan.s)).slice(0, 18);
+  out.sort((a, b) => (b.chan.on - a.chan.on) || (a.chan.on ? (!!b.fav - !!a.fav) || a.chan.e - b.chan.e : a.chan.s - b.chan.s));
+  // A favourite's own match channel: an event channel of the Live profile named for it ("UK: EPL LIVERPOOL"). The guide has
+  // no fixtures for these, so it cannot be known when the club plays: the card is always there, after what is on now
+  // (0.54.0; Mark, 2 Jan 2027: "Or do we simply monitor the liverpool channel"). Named favourites only: a followed
+  // competition would bring every club's channel.
+  const clubs = [];
+  for (const c of state.channels) {
+    if (c.group !== LIVE_GROUP || c.empty) continue;
+    const hay = ' ' + norm(c.name) + ' ', f = sportsPrefs.favs.find((x) => x.kind !== 'channel' && x.words.some((w) => hay.includes(' ' + w + ' ')));
+    if (f && !clubs.some((y) => y.fav === f.name)) clubs.push({ club: true, chan: { id: c.id, num: c.num, name: c.name, logo: !!c.logo, t: f.name, s: 0, e: 0, img: '', on: true, desc: '' }, title: f.name, kind: 'ch',
+      sport: 'Match channel', fav: f.name, comp: '', reason: f.name + ', match channel' });
+  }
+  const live = out.filter((x) => x.chan.on).length;
+  return out.slice(0, live).concat(clubs.slice(0, 4), out.slice(live)).slice(0, 18);
 }
 // How often each sport has been watched live (from the viewing log), for the settings page's hints.
 function sportsSeen() {
@@ -3517,7 +3530,7 @@ async function discoverProg(c, pr, now, origin, v) {
 // Each card says what it shows (title, a line under it, a tag, a picture), what the hero says when it has the focus
 // (kicker, facts, description, backdrop), and what OK does ("go"): play a channel in the app, open a page of Home TV,
 // follow a link of Home TV's (catch-up), or open another app's link.
-function discoverRows(j, now, origin) {
+function discoverRows(j, now, origin, watching) {
   const U = (p, size) => (/^https?:\/\//.test(p || '') ? p : /^\//.test(p || '') ? j.img + size + p : '');
   const pic = (x, still) => U(still, 'w300') || U(x.backdrop, 'w780') || U(x.poster, 'w342');
   const lab = (c) => (c.num == null ? '' : c.num + ' ') + c.name;
@@ -3555,7 +3568,11 @@ function discoverRows(j, now, origin) {
   row('live', 'Live now', 'wide', (j.liveNow || []).filter((x) => on || ['sport', 'poplive'].indexOf(x.why) >= 0).map((x) => (x.chan ? chItem('live:ch:' + x.chan.id, x.chan, x.reason)
     : x.tv ? tItem('live', x, x.reason, { tag: 'On now', sub: String(x.reason || '').replace(/, on now$/, '') }) : null)));
   // Your sport: live events of the household's favourites and chosen sports, on now and later today (0.52.0)
-  row('sport', 'Your sport', 'wide', (j.sport || []).map((x) => chItem('sport:ch:' + x.chan.id + ':' + x.chan.s, x.chan, x.reason,
+  row('sport', 'Your sport', 'wide', (j.sport || []).map((x) => x.club
+    // a favourite's own match channel (an event channel named for a club): always there, plays when pressed
+    ? chItem('sport:club:' + x.chan.id, x.chan, x.reason, { tag: 'Match channel', sub: lab(x.chan), live: false, bar: null, kicker: x.reason, meta: ['Shows ' + x.fav + '\u2019s matches when they play'],
+      go: { type: 'channel', id: String(x.chan.id), name: x.chan.name, num: x.chan.num == null ? -1 : x.chan.num } })
+    : chItem('sport:ch:' + x.chan.id + ':' + x.chan.s, x.chan, x.reason,
     { tag: x.chan.on ? 'On now' : x.sport, sub: x.chan.on ? 'Until ' + hhmm(x.chan.e) + ' \u00b7 ' + (x.fav || x.comp || x.sport) : when(x.chan.s) + ' \u00b7 ' + (x.fav || x.comp || x.sport) })));
   if (on) {
     // the latest first, whether it was live TV left part-way or a film or episode stopped part-way (0.49.1: the TV ones all came first)
@@ -3590,6 +3607,20 @@ function discoverRows(j, now, origin) {
         : tItem('soon', x, 'New episode on ' + date(x.soon), { img: pic(x, x.still), sub: [ep(x), date(x.soon)].filter(Boolean).join(' \u00b7 ') }); }));
     row('recent', 'Watched lately', 'wide', (j.recent || []).map((x) => tItem('recent', x, 'Watched ' + ago(x.at).toLowerCase(), { tag: x.tv ? 'On TV' : '', sub: ago(x.at) })));
     row('watchlist', 'Watchlist', 'poster', (j.watchlist || []).map((x) => tItem('wl', x, 'On your watchlist', { tag: x.seen ? 'Seen' : '', sub: kindYear(x) })));
+  }
+  // Now watching: the channel the TV app stopped when Discover opened, as the first card of Picks (0.54.0). OK goes back
+  // to it. Any other card in Picks for the same channel, on now, gives way to it.
+  if (watching) {
+    const want = norm(watching), c = state.channels.find((x) => norm(x.name) === want);
+    let card;
+    if (c) { const p = nowNext(c, now).cur;
+      card = chItem('now:ch:' + c.id, { id: c.id, num: c.num, name: c.name, logo: !!c.logo, img: p ? artFor(p) : '', t: p ? cleanTitle(p.t) : c.name, s: p ? p.s : 0, e: p ? p.e : 0, desc: (p && p.d) || '' }, 'Now watching',
+        { tag: 'Watching', sub: 'Back to ' + lab(c), live: true, go: { type: 'channel', id: String(c.id), name: c.name, num: c.num == null ? -1 : c.num } }); }
+    else card = { k: 'now:ch:' + want, t: String(watching).slice(0, 80), sub: 'Back to it', tag: 'Watching', ch: String(watching).slice(0, 80), bar: null, img: '', poster: '', logo: '', live: true, kicker: 'Now watching',
+      where: String(watching).slice(0, 80), meta: [], desc: '', back: '', go: { type: 'channel', id: '', name: String(watching).slice(0, 80), num: -1 } };
+    let pk = rows.find((r) => r.id === 'picks');
+    if (!pk) { pk = { id: 'picks', title: 'Picks for now', shape: 'wide', items: [] }; rows.unshift(pk); }
+    pk.items = [card].concat(pk.items.filter((x) => !(c && x.go && x.go.type === 'channel' && x.go.id === String(c.id))));
   }
   return { now, connected: on, status: (j.me && j.me.status) || '', hidden: j.hidden || 0, rows };
 }
@@ -4242,7 +4273,7 @@ async function handle(req, res) {
     aio.report = { at: now, what: t.title + (kind === 'tv' ? ' S' + sn + ' E' + en : ''), sent: out.sent, confirmed: out.confirmed, error: out.error };
     return json(res, 200, out);
   }
-  if (p === '/api/discover') return json(res, 200, discoverRows(await forYou(fyNow, url.searchParams.get('hol') === '1'), fyNow, 'http://' + (req.headers.host || 'localhost')));
+  if (p === '/api/discover') return json(res, 200, discoverRows(await forYou(fyNow, url.searchParams.get('hol') === '1'), fyNow, 'http://' + (req.headers.host || 'localhost'), (url.searchParams.get('watching') || '').slice(0, 120)));
   if (p === '/api/fy/tap' && req.method === 'POST') {
     let raw = '';
     for await (const chunk of req) { raw += chunk; if (raw.length > 2000) return json(res, 413, { error: 'too long' }); }

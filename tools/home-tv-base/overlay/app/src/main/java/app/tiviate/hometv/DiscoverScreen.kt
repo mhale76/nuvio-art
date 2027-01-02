@@ -86,8 +86,12 @@ object HomeTv {
      */
     fun play(graph: AppGraph, context: Context, id: String?, name: String?, nav: Navigator? = null) {
         graph.appScope.launch {
+            // Every playlist of the app, the one in use first (build 13): the Live profile's channels sit in a second
+            // playlist, and a card for one of them must find it. Opening it makes its playlist the one in use.
             val pid = graph.settings.settings.first().activePlaylistId
-            val all: List<app.tiviate.data.db.ChannelEntity> = if (pid == null) emptyList() else graph.db.channels().allInPlaylist(pid).filter { !it.hidden }
+            val lists: List<Long> = graph.db.playlists().all().filter { it.enabled }.map { it.id }.sortedBy { if (it == pid) 0 else 1 }
+            val all = ArrayList<app.tiviate.data.db.ChannelEntity>()
+            for (one in lists) all.addAll(graph.db.channels().allInPlaylist(one).filter { !it.hidden })
             val want = HomeTvView.plain(name)
             val found = all.firstOrNull { want.isNotEmpty() && HomeTvView.plain(it.name) == want }
                 ?: all.firstOrNull { !id.isNullOrEmpty() && it.stableKey == id }
